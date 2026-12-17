@@ -138,10 +138,10 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 |-------------------------------------|----------|
 | Tamaño de `widget.json`             | 256 KB |
 | Nodos en el árbol `ui`              | 256 |
-| Profundidad de anidamiento del JSON | 64 |
+| Profundidad del árbol `ui`          | 16 niveles (el JSON en sí, 128: límite de `serde_json`) |
 | `size.w`, `size.h`                  | 40–1600 px lógicos |
 | Intervalo mínimo de cada proveedor  | ver §4 |
-| Peso total de `assets/`             | 2 MB (propuesto) |
+| Peso total de `assets/`             | 2 MB; no se admiten enlaces simbólicos |
 | Imagen decodificada                 | se reduce al tamaño final al cargar; máximo 1024×1024 (propuesto) |
 | Respuesta de `http-json`            | 256 KB (propuesto) |
 
@@ -166,21 +166,17 @@ Sobre `glass`: con una ventana con capas (`UpdateLayeredWindow`) Windows no
 aplica el desenfoque Acrylic/Mica del sistema, así que de momento es un panel
 translúcido sin desenfoque.
 
-### Lectura del JSON: sin dependencias
+### Lectura del JSON
 
-El motor usa un lector JSON propio (`src/json.rs`, ~300 líneas con pruebas)
-que produce un árbol de valores genérico. Medido en build release (LTO,
-`opt-level = "s"`), frente a la misma lógica con `serde_json` 1.0.157
-(`serde_json::Value`, sin derive):
+`widget.json` viene de terceros, así que lo analiza `serde_json` (biblioteca
+probada y muy usada) a un `serde_json::Value`, y no un lector propio. El orden
+de comprobación es:
 
-| Variante                         | Binario       | Crates nuevos |
-|----------------------------------|---------------|---------------|
-| Lector propio                    | 178.688 B     | 0 |
-| `serde_json::Value`              | 197.632 B (+18,5 KB) | serde, serde_core, serde_derive (en compilación), serde_json, itoa, memchr, ryu… |
+1. Tamaño del manifiesto (≤ 256 KB), antes de leerlo y antes de analizarlo.
+2. Sintaxis JSON con `serde_json` (que además corta el anidamiento a 128).
+3. Límites del formato: versión, tamaño, intervalos, número de nodos,
+   profundidad de `ui` y peso de `assets/`.
 
-En memoria no hay diferencia apreciable: el JSON se lee una vez al cargar y el
-árbol de valores se libera en cuanto se construye el widget.
-
-Además, el lector propio convierte los números sin `str::parse::<f64>`, que
-por sí solo añadía 17 KB; la conversión es exacta para mantisas < 2⁵³ y
-exponentes decimales de ±22, lo que cubre los valores de un widget.
+Coste: unos 24 KB de binario. En memoria no hay diferencia apreciable,
+porque el JSON se analiza una vez al cargar y el árbol de valores se libera
+en cuanto se construye el widget.

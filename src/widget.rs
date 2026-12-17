@@ -3,15 +3,23 @@
 //! La carga valida todo de una vez y resuelve las plantillas `{{fuente.campo}}`
 //! a índices, de modo que en ejecución no se busca nada por nombre.
 
-use crate::json::{self, Value};
+use std::path::Path;
+
+use serde_json::Value;
+
 use crate::time;
 
 /// Límites que impone el motor, sea cual sea el widget.
 pub const MAX_JSON_BYTES: u64 = 256 * 1024;
+pub const MAX_ASSETS_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_NODES: usize = 256;
+/// Profundidad máxima del árbol `ui` (la raíz es 1). `serde_json` además
+/// corta el JSON a 128 niveles, así que el análisis no agota la pila.
+pub const MAX_UI_DEPTH: usize = 16;
 pub const MIN_SIZE: u32 = 40;
 pub const MAX_SIZE: u32 = 1600;
 
+#[derive(Debug)]
 pub struct Widget {
     pub name: String,
     pub w: f32,
@@ -27,6 +35,7 @@ pub enum Surface {
     Glass,
 }
 
+#[derive(Debug)]
 pub struct Source {
     pub name: String,
     pub provider: Provider,
@@ -79,8 +88,19 @@ pub enum Node {
     Text { tpl: Vec<Seg>, style: Style },
 }
 
+/// Lee y valida un `widget.json`. El texto viene de terceros: primero se
+/// limita su tamaño, después lo analiza `serde_json` y por último se aplican
+/// los límites del formato.
 pub fn load(src: &str) -> Result<Widget, String> {
-    let root = json::parse(src)?;
+    if src.len() as u64 > MAX_JSON_BYTES {
+        return Err(format!(
+            "widget.json supera el límite de {} KB",
+            MAX_JSON_BYTES / 1024
+        ));
+    }
+    // Algunos editores de Windows escriben BOM; serde_json no lo admite.
+    let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+    let root: Value = serde_json::from_str(src).map_err(|e| format!("JSON no válido: {e}"))?;
     let req = |k: &str| root.get(k).ok_or_else(|| format!("falta \"{k}\""));
     let req_str = |k: &str| {
         req(k)?
@@ -115,7 +135,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
 
     let mut sources = Vec::new();
     if let Some(data) = root.get("data") {
-        let data = data.as_obj().ok_or("\"data\" debe ser un objeto")?;
+        let data = data.as_object().ok_or("\"data\" debe ser un objeto")?;
         for (name, def) in data {
             let p = def
                 .get("provider")
@@ -145,7 +165,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
     }
 
     let mut nodes = Vec::new();
-    build(req("ui")?, &mut sources, &mut nodes, "ui")?;
+    build(req("ui")?, &mut sources, &mut nodes, "ui", 1)?;
     Ok(Widget {
         name,
         w,
@@ -154,6 +174,41 @@ pub fn load(src: &str) -> Result<Widget, String> {
         sources,
         nodes,
     })
+}
+
+/// Comprueba el peso total de `assets/` (si existe). Los enlaces simbólicos y
+/// otros puntos de reanálisis se rechazan: un widget no puede apuntar fuera
+/// de su carpeta.
+pub fn check_assets(dir: &Path) -> Result<(), String> {
+    fn walk(dir: &Path, total: &mut u64) -> Result<(), String> {
+        let entries = std::fs::read_dir(dir).map_err(|e| format!("assets: {e}"))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("assets: {e}"))?;
+            let meta =
+                std::fs::symlink_metadata(entry.path()).map_err(|e| format!("assets: {e}"))?;
+            if meta.is_symlink() {
+                return Err("assets: no se admiten enlaces".into());
+            }
+            if meta.is_dir() {
+                walk(&entry.path(), total)?;
+            } else {
+                *total += meta.len();
+                if *total > MAX_ASSETS_BYTES {
+                    return Err(format!(
+                        "assets/ supera el límite de {} MB",
+                        MAX_ASSETS_BYTES / (1024 * 1024)
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+    match std::fs::symlink_metadata(dir) {
+        Err(_) => Ok(()), // sin assets/
+        Ok(m) if m.is_symlink() => Err("assets: no se admiten enlaces".into()),
+        Ok(m) if !m.is_dir() => Err("assets debe ser una carpeta".into()),
+        Ok(_) => walk(dir, &mut 0),
+    }
 }
 
 /// "500ms" no se admite: el formato trabaja en segundos o más.
@@ -173,9 +228,15 @@ fn build(
     sources: &mut [Source],
     nodes: &mut Vec<Node>,
     path: &str,
+    depth: usize,
 ) -> Result<usize, String> {
     if nodes.len() >= MAX_NODES {
         return Err(format!("el widget supera el límite de {MAX_NODES} nodos"));
+    }
+    if depth > MAX_UI_DEPTH {
+        return Err(format!(
+            "{path}: anidamiento de \"ui\" mayor que {MAX_UI_DEPTH}"
+        ));
     }
     let ty = v
         .get("type")
@@ -187,11 +248,17 @@ fn build(
         "column" | "row" => {
             let list = v
                 .get("children")
-                .and_then(Value::as_arr)
+                .and_then(Value::as_array)
                 .ok_or_else(|| format!("{path}: \"{ty}\" necesita \"children\""))?;
             let mut kids = Vec::with_capacity(list.len());
             for (i, c) in list.iter().enumerate() {
-                kids.push(build(c, sources, nodes, &format!("{path}.children[{i}]"))?);
+                kids.push(build(
+                    c,
+                    sources,
+                    nodes,
+                    &format!("{path}.children[{i}]"),
+                    depth + 1,
+                )?);
             }
             if ty == "row" {
                 Node::Row(kids)
@@ -316,5 +383,99 @@ mod tests {
             .replace("{{now.ss}}", "")
             .replace("{{now.date_long}}", "");
         assert!(!load(&src).unwrap().sources[0].used);
+    }
+
+    const BASE: &str = include_str!("../examples/clock/widget.json");
+
+    // Antes en json.rs: ahora comprueban el lector a través de `load`.
+
+    #[test]
+    fn json_escapes_and_utf8() {
+        let src = format!(
+            "\u{feff}{}",
+            BASE.replace("\"Clock\"", r#""Rel\u00f3j \ud83d\ude00\n""#)
+        );
+        assert_eq!(load(&src).unwrap().name, "Relój 😀\n");
+    }
+
+    #[test]
+    fn json_numbers() {
+        for (w, want) in [("2.6e2", 260.0), ("260.5", 260.5), ("1E3", 1000.0)] {
+            let src = BASE.replace("\"w\": 260", &format!("\"w\": {w}"));
+            assert_eq!(load(&src).unwrap().w, want, "{w}");
+        }
+        for w in ["1e999", "-260", "\"260\"", "01"] {
+            let src = BASE.replace("\"w\": 260", &format!("\"w\": {w}"));
+            assert!(load(&src).is_err(), "{w}");
+        }
+    }
+
+    #[test]
+    fn json_malformed() {
+        for bad in [
+            String::new(),
+            "{".into(),
+            BASE.replace("\"name\": \"Clock\",", "\"name\": \"Clock\",,"),
+            BASE.replace("\"1s\" }", "\"1s\", }"),
+            BASE.replace("\"Clock\"", "\"Cl\\xock\""),
+            BASE.replace("\"Clock\"", "\"Cl\nock\""),
+            BASE.replace("\"Clock\"", r#""\ud800""#),
+            format!("{BASE} 2"),
+        ] {
+            assert!(load(&bad).is_err(), "{bad:?}");
+        }
+        let deep = "[".repeat(200) + &"]".repeat(200);
+        assert!(load(&deep).is_err());
+    }
+
+    #[test]
+    fn engine_limits() {
+        // Manifiesto demasiado grande, aunque sea JSON válido.
+        let big = BASE.replacen(
+            '{',
+            &format!("{{\"pad\": \"{}\",", "x".repeat(300 * 1024)),
+            1,
+        );
+        assert!(load(&big).unwrap_err().contains("256 KB"));
+
+        // Anidamiento de la UI.
+        let nest = |n: usize| {
+            let mut ui = r#"{"type":"text","value":"x","style":"caption"}"#.to_string();
+            for _ in 1..n {
+                ui = format!(r#"{{"type":"column","children":[{ui}]}}"#);
+            }
+            let start = BASE.find("\"ui\"").unwrap();
+            format!("{}\"ui\": {ui}\n}}", &BASE[..start])
+        };
+        assert!(load(&nest(MAX_UI_DEPTH)).is_ok());
+        assert!(
+            load(&nest(MAX_UI_DEPTH + 1))
+                .unwrap_err()
+                .contains("anidamiento")
+        );
+
+        // Número de nodos.
+        let kids = vec![r#"{"type":"text","value":"x","style":"caption"}"#; MAX_NODES];
+        let start = BASE.find("\"ui\"").unwrap();
+        let wide = format!(
+            "{}\"ui\": {{\"type\":\"column\",\"children\":[{}]}}\n}}",
+            &BASE[..start],
+            kids.join(",")
+        );
+        assert!(load(&wide).unwrap_err().contains("nodos"));
+    }
+
+    #[test]
+    fn assets_weight() {
+        let dir = std::env::temp_dir().join(format!("harusaka-assets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(check_assets(&dir).is_ok(), "sin assets/ es válido");
+        std::fs::create_dir_all(dir.join("img")).unwrap();
+        std::fs::write(dir.join("img/a.bin"), vec![0u8; 1024 * 1024]).unwrap();
+        assert!(check_assets(&dir).is_ok());
+        std::fs::write(dir.join("b.bin"), vec![0u8; 1024 * 1024 + 1]).unwrap();
+        let err = check_assets(&dir).unwrap_err();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.contains("2 MB"), "{err}");
     }
 }

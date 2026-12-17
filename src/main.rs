@@ -7,7 +7,6 @@
 
 #![windows_subsystem = "windows"]
 
-mod json;
 mod sched;
 mod time;
 mod view;
@@ -110,7 +109,11 @@ fn read_widget(path: &Path) -> std::result::Result<Widget, String> {
         )));
     }
     let src = std::fs::read_to_string(path).map_err(|e| ctx(e.to_string()))?;
-    widget::load(&src).map_err(ctx)
+    let w = widget::load(&src).map_err(ctx)?;
+    if let Some(dir) = path.parent() {
+        widget::check_assets(&dir.join("assets")).map_err(ctx)?;
+    }
+    Ok(w)
 }
 
 fn run(widget: Widget) -> Result<()> {
