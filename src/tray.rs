@@ -73,7 +73,7 @@ impl Tray {
             let Ok(menu) = CreatePopupMenu() else {
                 return 0;
             };
-            let ok = AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widget"))
+            let ok = AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widgets"))
                 .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
                 .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Salir")));
             let mut cmd = 0;

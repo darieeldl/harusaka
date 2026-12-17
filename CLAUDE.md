@@ -45,4 +45,12 @@ Prototipo 1 (el mismo reloj descrito en `examples/clock/widget.json`, leído con
 - Repintado: cada segundo solo el rectángulo de tinta de los segundos.
 - Binario: 198,5 KB (203.264 B).
 
+Prototipo 3 (varios widgets desde `%APPDATA%\Harusaka\widgets`, proveedor `system` compartido, `bar` y `ring`), build release, 96 ppp, Windows 11, 17-12-2026. Mezcla alterna reloj / monitor de sistema (`examples/system`, `every: 2s`):
+- Memoria privada a los 60 s: 3.812 KB con 1 widget, 4.572 KB con 3, 6.064 KB con 10.
+- **Coste por widget extra: unos 250 KB** ((6.064 − 3.812) / 9). Con el techo de 40 MB caben muy por encima del máximo de 32 widgets.
+- CPU en reposo con 3 widgets (2 relojes + 1 monitor, 5 min): 0,099 % de un núcleo (2,07 M ciclos/s), ~24 cambios de contexto/s. Un reloj solo, en la misma sesión: 0,045 %, igual que el P2.
+- Memoria con 3 widgets en 20 min: los bytes privados suben ~360 KB en los 2 primeros minutos y luego se quedan en 7,1–7,3 MB (+216 KB entre el minuto 2 y el 20, a escalones). No es una fuga por tic, pero hay que confirmarlo en una tanda más larga.
+- Binario: 253,5 KB (259.584 B). Sin dependencias nuevas.
+- Lección: compartir un único render target entre ventanas y llamar a `BindDC` en cada repintado subía un reloj de ~0,97 M a ~1,39 M ciclos/s. Cada ventana tiene su render target enlazado una sola vez; fábricas, formatos de texto y trazos sí se comparten.
+
 Una regresión se mide en valores absolutos: memoria privada +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

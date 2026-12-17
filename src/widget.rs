@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::time;
+use crate::{sys, time};
 
 /// Límites que impone el motor, sea cual sea el widget.
 pub const MAX_JSON_BYTES: u64 = 256 * 1024;
@@ -40,31 +40,41 @@ pub struct Source {
     pub name: String,
     pub provider: Provider,
     pub every_ms: u32,
-    /// Lo usa al menos un texto; si no, el proveedor no se arranca.
+    /// Lo usa al menos un componente; si no, el proveedor no se arranca.
     pub used: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Provider {
     Time,
+    System,
 }
 
 impl Provider {
     fn from_name(s: &str) -> Option<Self> {
         match s {
             "time" => Some(Self::Time),
+            "system" => Some(Self::System),
             _ => None,
         }
     }
     pub fn fields(self) -> &'static [&'static str] {
         match self {
             Self::Time => time::FIELDS,
+            Self::System => sys::FIELDS,
+        }
+    }
+    /// El campo es un porcentaje (0–100) y puede alimentar `bar` y `ring`.
+    pub fn is_percent(self, field: usize) -> bool {
+        match self {
+            Self::Time => false,
+            Self::System => sys::PERCENT[field],
         }
     }
     /// Intervalo mínimo permitido para este proveedor.
     fn min_every_ms(self) -> u32 {
         match self {
-            Self::Time => 1000,
+            Self::Time | Self::System => 1000,
         }
     }
 }
@@ -81,11 +91,28 @@ pub enum Seg {
     Var { src: usize, field: usize },
 }
 
+/// Valor numérico de `bar` y `ring`: fijo o un campo porcentual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Num {
+    Const(f32),
+    Var { src: usize, field: usize },
+}
+
 #[derive(Debug)]
 pub enum Node {
     Column(Vec<usize>),
     Row(Vec<usize>),
-    Text { tpl: Vec<Seg>, style: Style },
+    Text {
+        tpl: Vec<Seg>,
+        style: Style,
+    },
+    /// Barra de ancho completo, de 0 a 100.
+    Bar(Num),
+    /// Anillo de 0 a 100 con un texto opcional (estilo `caption`) al centro.
+    Ring {
+        value: Num,
+        label: Vec<Seg>,
+    },
 }
 
 /// Lee y valida un `widget.json`. El texto viene de terceros: primero se
@@ -165,7 +192,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
     }
 
     let mut nodes = Vec::new();
-    build(req("ui")?, &mut sources, &mut nodes, "ui", 1)?;
+    build(req("ui")?, &mut sources, &mut nodes, "ui", 1, false)?;
     Ok(Widget {
         name,
         w,
@@ -229,6 +256,7 @@ fn build(
     nodes: &mut Vec<Node>,
     path: &str,
     depth: usize,
+    in_row: bool,
 ) -> Result<usize, String> {
     if nodes.len() >= MAX_NODES {
         return Err(format!("el widget supera el límite de {MAX_NODES} nodos"));
@@ -258,6 +286,7 @@ fn build(
                     nodes,
                     &format!("{path}.children[{i}]"),
                     depth + 1,
+                    in_row || ty == "row",
                 )?);
             }
             if ty == "row" {
@@ -283,12 +312,63 @@ fn build(
             let tpl = parse_template(value, sources).map_err(|e| format!("{path}: {e}"))?;
             Node::Text { tpl, style }
         }
-        "grid" | "list" | "spacer" | "image" | "input" | "bar" | "ring" | "sparkline"
-        | "heatmap" => return Err(format!("{path}: componente \"{ty}\" aún no implementado")),
+        "bar" => {
+            if in_row {
+                return Err(format!(
+                    "{path}: \"bar\" ocupa todo el ancho y no puede ir dentro de \"row\""
+                ));
+            }
+            Node::Bar(parse_num(v.get("value"), sources).map_err(|e| format!("{path}: {e}"))?)
+        }
+        "ring" => {
+            let value = parse_num(v.get("value"), sources).map_err(|e| format!("{path}: {e}"))?;
+            let label = match v.get("label") {
+                None => Vec::new(),
+                Some(l) => {
+                    let l = l
+                        .as_str()
+                        .ok_or_else(|| format!("{path}: \"label\" debe ser texto"))?;
+                    parse_template(l, sources).map_err(|e| format!("{path}: {e}"))?
+                }
+            };
+            Node::Ring { value, label }
+        }
+        "grid" | "list" | "spacer" | "image" | "input" | "sparkline" | "heatmap" => {
+            return Err(format!("{path}: componente \"{ty}\" aún no implementado"));
+        }
         _ => return Err(format!("{path}: componente \"{ty}\" desconocido")),
     };
     nodes[idx] = node;
     Ok(idx)
+}
+
+/// `value` de `bar` y `ring`: un número de 0 a 100 o exactamente
+/// `"{{fuente.campo}}"` con un campo porcentual.
+fn parse_num(v: Option<&Value>, sources: &mut [Source]) -> Result<Num, String> {
+    const RANGE: &str = "\"value\" debe ser un número de 0 a 100 o \"{{fuente.campo}}\"";
+    match v {
+        None => Err("falta \"value\"".into()),
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .filter(|x| (0.0..=100.0).contains(x))
+            .map(|x| Num::Const(x as f32))
+            .ok_or_else(|| RANGE.into()),
+        Some(Value::String(s)) => match *parse_template(s.trim(), sources)?.as_slice() {
+            [Seg::Var { src, field }] => {
+                if sources[src].provider.is_percent(field) {
+                    Ok(Num::Var { src, field })
+                } else {
+                    Err(format!(
+                        "\"{}.{}\" no es un porcentaje (0–100)",
+                        sources[src].name,
+                        sources[src].provider.fields()[field]
+                    ))
+                }
+            }
+            _ => Err(RANGE.into()),
+        },
+        Some(_) => Err(RANGE.into()),
+    }
 }
 
 /// Parte "a{{src.campo}}b" en segmentos y marca la fuente como usada.
@@ -367,7 +447,7 @@ mod tests {
             ("{{now.ss}}", "{{now.xx}}"),
             ("{{now.ss}}", "{{later.ss}}"),
             ("\"caption\"", "\"huge\""),
-            ("\"row\"", "\"ring\""),
+            ("\"row\"", "\"grid\""),
             ("\"format\": 0", "\"format\": 1"),
             ("\"w\": 260", "\"w\": 5"),
         ] {
@@ -386,6 +466,74 @@ mod tests {
     }
 
     const BASE: &str = include_str!("../examples/clock/widget.json");
+    const SYSTEM: &str = include_str!("../examples/system/widget.json");
+
+    #[test]
+    fn loads_system_example() {
+        let w = load(SYSTEM).unwrap();
+        assert_eq!(w.sources.len(), 1);
+        assert_eq!(w.sources[0].provider, Provider::System);
+        assert!(w.sources[0].used);
+        let bars = w.nodes.iter().filter(|n| matches!(n, Node::Bar(_))).count();
+        assert_eq!(bars, 2);
+        let ring = w.nodes.iter().find_map(|n| match n {
+            Node::Ring { value, label } => Some((*value, label.len())),
+            _ => None,
+        });
+        assert_eq!(ring, Some((Num::Var { src: 0, field: 1 }, 2)));
+    }
+
+    /// Valida `value` de `bar` y `ring`, y dónde puede ir una barra.
+    #[test]
+    fn bar_and_ring_limits() {
+        let with_ui = |ui: &str| {
+            let start = SYSTEM.find("\"ui\"").unwrap();
+            format!("{}\"ui\": {ui}\n}}", &SYSTEM[..start])
+        };
+        let ok = [
+            r#"{"type":"bar","value":0}"#,
+            r#"{"type":"bar","value":100}"#,
+            r#"{"type":"bar","value":"{{sys.disk_free}}"}"#,
+            r#"{"type":"bar","value":" {{ sys.cpu }} "}"#,
+            r#"{"type":"ring","value":42.5}"#,
+            r#"{"type":"row","children":[{"type":"ring","value":"{{sys.mem}}","label":"{{sys.mem}}%"}]}"#,
+        ];
+        for ui in ok {
+            assert!(load(&with_ui(ui)).is_ok(), "{ui}");
+        }
+        let bad = [
+            (r#"{"type":"bar"}"#, "falta"),
+            (r#"{"type":"bar","value":-1}"#, "0 a 100"),
+            (r#"{"type":"bar","value":100.5}"#, "0 a 100"),
+            (r#"{"type":"bar","value":"50"}"#, "0 a 100"),
+            (r#"{"type":"bar","value":true}"#, "0 a 100"),
+            (r#"{"type":"bar","value":"{{sys.cpu}} %"}"#, "0 a 100"),
+            (r#"{"type":"bar","value":"{{sys.mem_mb}}"}"#, "porcentaje"),
+            (r#"{"type":"bar","value":"{{sys.gpu}}"}"#, "campo"),
+            (r#"{"type":"ring","value":5,"label":7}"#, "label"),
+            (r#"{"type":"ring","value":5,"label":"{{sys.x}}"}"#, "campo"),
+            (
+                r#"{"type":"row","children":[{"type":"bar","value":5}]}"#,
+                "row",
+            ),
+            (
+                r#"{"type":"row","children":[{"type":"column","children":[{"type":"bar","value":5}]}]}"#,
+                "row",
+            ),
+        ];
+        for (ui, why) in bad {
+            let err = load(&with_ui(ui)).unwrap_err();
+            assert!(err.contains(why), "{ui}: {err}");
+        }
+        // Un campo de `time` no es un porcentaje.
+        let clock = BASE.replace(
+            r#"{ "type": "text", "value": "{{now.ss}}", "style": "caption" }"#,
+            r#"{ "type": "ring", "value": "{{now.ss}}" }"#,
+        );
+        assert!(load(&clock).unwrap_err().contains("porcentaje"));
+        // El intervalo mínimo de `system` es 1 s.
+        assert!(load(&SYSTEM.replace("\"2s\"", "\"0s\"")).is_err());
+    }
 
     // Antes en json.rs: ahora comprueban el lector a través de `load`.
 

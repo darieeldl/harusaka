@@ -4,6 +4,11 @@
 //! software sobre una DIB de 32 bits que se entrega con
 //! `UpdateLayeredWindowIndirect`. Solo se repinta, y solo se envía al
 //! compositor, el rectángulo que cubre los nodos que cambiaron.
+//!
+//! Lo que no depende del tamaño de la ventana (fábricas, formatos de texto,
+//! pinceles y el propio render target, que se enlaza a la DIB de cada ventana
+//! antes de dibujar) vive una sola vez en [`Gfx`] y lo comparten todos los
+//! widgets. Cada [`View`] solo guarda su DIB, su panel y su layout.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
@@ -14,6 +19,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
+use windows_numerics::Vector2;
 
 use crate::widget::{Node, Style, Surface, Widget};
 
@@ -25,6 +31,15 @@ const ROW_GAP: f32 = 6.0;
 const COLUMN_GAP: f32 = 0.0;
 const GLASS_BG: D2D1_COLOR_F = rgba(0.08, 0.09, 0.11, 0.62);
 const GLASS_EDGE: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.10);
+/// Barras: grosor y margen vertical (por encima y por debajo).
+const BAR_H: f32 = 6.0;
+const BAR_PAD: f32 = 6.0;
+/// Anillos: diámetro exterior y grosor del trazo.
+const RING_D: f32 = 64.0;
+const RING_STROKE: f32 = 6.0;
+/// Fondo de barras y anillos, y relleno (el rosa cerezo del icono).
+const TRACK: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.14);
+const ACCENT: D2D1_COLOR_F = rgba(0.91, 0.38, 0.55, 1.0);
 
 struct StyleDef {
     family: PCWSTR,
@@ -55,76 +70,31 @@ const fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
 
 // ---------------------------------------------------------------------------
 
-/// Caja de un nodo en píxeles. `base` es la línea base relativa a `y`.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-struct Frame {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    base: f32,
-    /// Solo textos: tinta real (izq., arriba, der., abajo) relativa a `x`, `y`.
-    ink: [f32; 4],
-}
-
-struct TextCache {
-    s: String,
-    style: Style,
-    ink: [f32; 4],
-    layout: IDWriteTextLayout,
-    w: f32,
-    h: f32,
-    base: f32,
-}
-
-pub struct View {
-    hwnd: HWND,
-    mem_dc: HDC,
-    dib: HBITMAP,
-    size: SIZE,
-    pos: POINT,
+/// Recursos de dibujo compartidos por todas las ventanas.
+pub struct Gfx {
     scale: f32,
+    d2d: ID2D1Factory,
+    dw: IDWriteFactory,
+    formats: [IDWriteTextFormat; 2],
+    /// Extremos redondeados para el arco de los anillos.
+    round: ID2D1StrokeStyle,
+}
+
+/// Render target de una ventana, enlazado una sola vez a su DIB, y sus
+/// pinceles (que dependen del render target). Volver a enlazar un render
+/// target compartido en cada repintado costaba ~40 % más CPU por tic.
+struct Target {
     rt: ID2D1DCRenderTarget,
-    panel: ID2D1RoundedRectangleGeometry,
     bg: ID2D1SolidColorBrush,
     edge: ID2D1SolidColorBrush,
+    track: ID2D1SolidColorBrush,
+    accent: ID2D1SolidColorBrush,
     brushes: [ID2D1SolidColorBrush; 2],
-    formats: [IDWriteTextFormat; 2],
-    dw: IDWriteFactory,
-    max_text_w: f32,
-    frames: Vec<Frame>,
-    /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
-    old_frames: Vec<Frame>,
-    /// Búfer UTF-16 reutilizado al crear layouts de texto.
-    wide: Vec<u16>,
-    texts: Vec<Option<TextCache>>,
 }
 
-impl View {
-    pub fn new(hwnd: HWND, widget: &Widget, size: SIZE, pos: POINT, scale: f32) -> Result<Self> {
-        let Surface::Glass = widget.surface;
+impl Target {
+    fn new(d2d: &ID2D1Factory, dc: HDC, size: SIZE) -> Result<Self> {
         unsafe {
-            // DIB de 32 bpp con alfa premultiplicado: el destino del render por software.
-            let screen = GetDC(None);
-            let mem_dc = CreateCompatibleDC(Some(screen));
-            ReleaseDC(None, screen);
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: size.cx,
-                    biHeight: -size.cy, // de arriba abajo
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits = std::ptr::null_mut();
-            let dib = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
-            SelectObject(mem_dc, dib.into());
-
-            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: D2D1_PIXEL_FORMAT {
@@ -143,25 +113,26 @@ impl View {
                 right: size.cx,
                 bottom: size.cy,
             };
-            rt.BindDC(mem_dc, &full)?;
+            rt.BindDC(dc, &full)?;
             // Sin ClearType: sobre fondo translúcido solo es válido el gris.
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let brush = |c: &D2D1_COLOR_F| rt.CreateSolidColorBrush(c, None);
+            Ok(Self {
+                bg: brush(&GLASS_BG)?,
+                edge: brush(&GLASS_EDGE)?,
+                track: brush(&TRACK)?,
+                accent: brush(&ACCENT)?,
+                brushes: [brush(&STYLES[0].color)?, brush(&STYLES[1].color)?],
+                rt,
+            })
+        }
+    }
+}
 
-            let r = RADIUS * scale;
-            // Medio píxel hacia dentro para que el borde de 1 px quede nítido.
-            let panel = d2d.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: 0.5,
-                    top: 0.5,
-                    right: size.cx as f32 - 0.5,
-                    bottom: size.cy as f32 - 0.5,
-                },
-                radiusX: r,
-                radiusY: r,
-            })?;
-            let bg = rt.CreateSolidColorBrush(&GLASS_BG, None)?;
-            let edge = rt.CreateSolidColorBrush(&GLASS_EDGE, None)?;
-
+impl Gfx {
+    pub fn new(scale: f32) -> Result<Self> {
+        unsafe {
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let mut locale = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
             if GetUserDefaultLocaleName(&mut locale) == 0 {
                 locale[0] = 0;
@@ -187,12 +158,136 @@ impl View {
                 f.SetTrimming(&trim, &sign)?;
                 Ok(f)
             };
-            let formats = [format(&STYLES[0])?, format(&STYLES[1])?];
-            let brushes = [
-                rt.CreateSolidColorBrush(&STYLES[0].color, None)?,
-                rt.CreateSolidColorBrush(&STYLES[1].color, None)?,
-            ];
+            let round = d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_FLAT,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )?;
+            Ok(Self {
+                scale,
+                formats: [format(&STYLES[0])?, format(&STYLES[1])?],
+                round,
+                d2d,
+                dw,
+            })
+        }
+    }
 
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    fn px(&self, dip: f32) -> f32 {
+        (dip * self.scale).round()
+    }
+}
+
+/// Caja de un nodo en píxeles. `base` es la línea base relativa a `y`.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Frame {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    base: f32,
+    /// Tiene línea base (texto, o contenedor que empieza por texto). Las
+    /// barras y los anillos no: en una fila se centran en vertical.
+    has_base: bool,
+    /// Origen del texto relativo a `x`, `y` (el del anillo va centrado).
+    tx: f32,
+    ty: f32,
+    /// Tinta real del texto (izq., arriba, der., abajo) relativa a `x`, `y`.
+    ink: [f32; 4],
+}
+
+struct TextCache {
+    s: String,
+    style: Style,
+    ink: [f32; 4],
+    layout: IDWriteTextLayout,
+    w: f32,
+    h: f32,
+    base: f32,
+}
+
+pub struct View {
+    hwnd: HWND,
+    mem_dc: HDC,
+    dib: HBITMAP,
+    size: SIZE,
+    pos: POINT,
+    t: Target,
+    panel: ID2D1RoundedRectangleGeometry,
+    max_text_w: f32,
+    frames: Vec<Frame>,
+    /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
+    old_frames: Vec<Frame>,
+    /// Búfer UTF-16 reutilizado al crear layouts de texto.
+    wide: Vec<u16>,
+    /// Textos y etiquetas de anillo, por nodo.
+    texts: Vec<Option<TextCache>>,
+    /// Valor (0–100) de barras y anillos, por nodo. NaN = sin dibujar aún.
+    values: Vec<f32>,
+}
+
+impl View {
+    pub fn new(gfx: &Gfx, hwnd: HWND, widget: &Widget, size: SIZE, pos: POINT) -> Result<Self> {
+        let Surface::Glass = widget.surface;
+        unsafe {
+            let r = RADIUS * gfx.scale;
+            // Medio píxel hacia dentro para que el borde de 1 px quede nítido.
+            let panel = gfx.d2d.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: 0.5,
+                    top: 0.5,
+                    right: size.cx as f32 - 0.5,
+                    bottom: size.cy as f32 - 0.5,
+                },
+                radiusX: r,
+                radiusY: r,
+            })?;
+
+            // DIB de 32 bpp con alfa premultiplicado: el destino del render por software.
+            let screen = GetDC(None);
+            let mem_dc = CreateCompatibleDC(Some(screen));
+            ReleaseDC(None, screen);
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: size.cx,
+                    biHeight: -size.cy, // de arriba abajo
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let dib = match CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+            {
+                Ok(d) => d,
+                Err(e) => {
+                    let _ = DeleteDC(mem_dc);
+                    return Err(e);
+                }
+            };
+            SelectObject(mem_dc, dib.into());
+            let t = match Target::new(&gfx.d2d, mem_dc, size) {
+                Ok(t) => t,
+                Err(e) => {
+                    let _ = DeleteDC(mem_dc);
+                    let _ = DeleteObject(dib.into());
+                    return Err(e);
+                }
+            };
             let n = widget.nodes.len();
             Ok(Self {
                 hwnd,
@@ -200,25 +295,20 @@ impl View {
                 dib,
                 size,
                 pos,
-                scale,
-                rt,
+                t,
                 panel,
-                bg,
-                edge,
-                brushes,
-                formats,
-                dw,
-                max_text_w: (size.cx as f32 - 2.0 * PADDING * scale).max(1.0),
+                max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
                 frames: vec![Frame::default(); n],
                 old_frames: vec![Frame::default(); n],
                 wide: Vec::new(),
                 texts: (0..n).map(|_| None).collect(),
+                values: vec![f32::NAN; n],
             })
         }
     }
 
     /// Cambia el texto de un nodo. Devuelve `true` si era distinto.
-    pub fn set_text(&mut self, node: usize, style: Style, s: &str) -> Result<bool> {
+    pub fn set_text(&mut self, gfx: &Gfx, node: usize, style: Style, s: &str) -> Result<bool> {
         if self.texts[node]
             .as_ref()
             .is_some_and(|t| t.s == s && t.style == style)
@@ -227,9 +317,9 @@ impl View {
         }
         self.wide.clear();
         self.wide.extend(s.encode_utf16());
-        let fmt = &self.formats[style as usize];
+        let fmt = &gfx.formats[style as usize];
         unsafe {
-            let layout = self
+            let layout = gfx
                 .dw
                 .CreateTextLayout(&self.wide, fmt, self.max_text_w, f32::MAX)?;
             let mut m = DWRITE_TEXT_METRICS::default();
@@ -262,26 +352,46 @@ impl View {
         Ok(true)
     }
 
+    /// Cambia el valor (0–100) de una barra o un anillo. Devuelve `true` si
+    /// era distinto. Un valor no numérico se dibuja como 0.
+    pub fn set_value(&mut self, node: usize, v: f32) -> bool {
+        let v = clamp_pct(v);
+        if self.values[node] == v {
+            return false;
+        }
+        self.values[node] = v;
+        true
+    }
+
     /// Recalcula el layout, y repinta y presenta solo lo que cambió: los
-    /// textos de `changed` y los que se hayan movido. Con `full`, todo.
-    pub fn update(&mut self, widget: &Widget, changed: &[usize], full: bool) -> Result<()> {
+    /// nodos de `changed` y los que se hayan movido. Con `full`, todo.
+    pub fn update(
+        &mut self,
+        gfx: &Gfx,
+        widget: &Widget,
+        changed: &[usize],
+        full: bool,
+    ) -> Result<()> {
         std::mem::swap(&mut self.frames, &mut self.old_frames);
         self.frames.fill(Frame::default());
-        self.measure(widget, 0);
+        self.measure(gfx, widget, 0);
         let root = self.frames[0];
-        let pad = (PADDING * self.scale).round();
+        let pad = gfx.px(PADDING);
         // Arriba a la izquierda en horizontal; centrado en vertical.
         let y = ((self.size.cy as f32 - root.h) / 2.0).round().max(pad);
-        self.place(widget, 0, pad, y);
+        self.place(gfx, widget, 0, pad, y);
 
         let dirty = if full {
             None
         } else {
             let mut d: Option<D2D_RECT_F> = None;
-            for (i, (o, n)) in self.old_frames.iter().zip(&self.frames).enumerate() {
-                if self.texts[i].is_some() && (o != n || changed.contains(&i)) {
+            for (i, node) in widget.nodes.iter().enumerate() {
+                let (o, n) = (&self.old_frames[i], &self.frames[i]);
+                if o != n || changed.contains(&i) {
                     for f in [o, n] {
-                        d = Some(union(d, self.ink_rect(f)));
+                        if let Some(r) = self.node_rect(node, i, f) {
+                            d = Some(union(d, r));
+                        }
                     }
                 }
             }
@@ -290,29 +400,51 @@ impl View {
                 None => return Ok(()), // nada visible cambió
             }
         };
-        self.paint(dirty)
+        self.paint(gfx, widget, dirty)
     }
 
-    fn measure(&mut self, widget: &Widget, i: usize) {
+    fn measure(&mut self, gfx: &Gfx, widget: &Widget, i: usize) {
         let f = match &widget.nodes[i] {
             Node::Text { .. } => match &self.texts[i] {
                 Some(t) => Frame {
                     w: t.w,
                     h: t.h,
                     base: t.base,
+                    has_base: true,
                     ink: t.ink,
                     ..Default::default()
                 },
                 None => Frame::default(),
             },
+            Node::Bar(_) => Frame {
+                w: self.max_text_w.floor(),
+                h: gfx.px(BAR_H) + 2.0 * gfx.px(BAR_PAD),
+                ..Default::default()
+            },
+            Node::Ring { .. } => {
+                let d = gfx.px(RING_D);
+                let mut f = Frame {
+                    w: d,
+                    h: d,
+                    ..Default::default()
+                };
+                if let Some(t) = &self.texts[i] {
+                    f.tx = ((d - t.w) / 2.0).round();
+                    f.ty = ((d - t.h) / 2.0).round();
+                    let [l, top, r, b] = t.ink;
+                    f.ink = [l + f.tx, top + f.ty, r + f.tx, b + f.ty];
+                }
+                f
+            }
             Node::Column(kids) => {
-                let gap = (COLUMN_GAP * self.scale).round();
+                let gap = gfx.px(COLUMN_GAP);
                 let mut f = Frame::default();
                 for (n, &k) in kids.iter().enumerate() {
-                    self.measure(widget, k);
+                    self.measure(gfx, widget, k);
                     let c = self.frames[k];
                     if n == 0 {
                         f.base = c.base;
+                        f.has_base = c.has_base;
                     } else {
                         f.h += gap;
                     }
@@ -321,24 +453,33 @@ impl View {
                 }
                 f
             }
-            // Fila: los hijos comparten línea base.
+            // Fila: los hijos con texto comparten línea base; las barras y
+            // los anillos se centran en vertical.
             Node::Row(kids) => {
-                let gap = (ROW_GAP * self.scale).round();
-                let (mut w, mut asc, mut desc) = (0.0f32, 0.0f32, 0.0f32);
+                let gap = gfx.px(ROW_GAP);
+                let (mut w, mut asc, mut desc, mut boxes) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+                let mut has_base = false;
                 for (n, &k) in kids.iter().enumerate() {
-                    self.measure(widget, k);
+                    self.measure(gfx, widget, k);
                     let c = self.frames[k];
                     if n > 0 {
                         w += gap;
                     }
                     w += c.w;
-                    asc = asc.max(c.base);
-                    desc = desc.max(c.h - c.base);
+                    if c.has_base {
+                        has_base = true;
+                        asc = asc.max(c.base);
+                        desc = desc.max(c.h - c.base);
+                    } else {
+                        boxes = boxes.max(c.h);
+                    }
                 }
+                let h = (asc + desc).max(boxes);
                 Frame {
                     w,
-                    h: asc + desc,
-                    base: asc,
+                    h,
+                    base: ((h - asc - desc) / 2.0).round() + asc,
+                    has_base,
                     ..Default::default()
                 }
             }
@@ -346,74 +487,114 @@ impl View {
         self.frames[i] = f;
     }
 
-    fn place(&mut self, widget: &Widget, i: usize, x: f32, y: f32) {
+    fn place(&mut self, gfx: &Gfx, widget: &Widget, i: usize, x: f32, y: f32) {
         self.frames[i].x = x;
         self.frames[i].y = y;
         match &widget.nodes[i] {
-            Node::Text { .. } => {}
+            Node::Text { .. } | Node::Bar(_) | Node::Ring { .. } => {}
             Node::Column(kids) => {
-                let gap = (COLUMN_GAP * self.scale).round();
+                let gap = gfx.px(COLUMN_GAP);
                 let mut cy = y;
                 for &k in kids {
-                    self.place(widget, k, x, cy);
+                    self.place(gfx, widget, k, x, cy);
                     cy += self.frames[k].h + gap;
                 }
             }
             Node::Row(kids) => {
-                let gap = (ROW_GAP * self.scale).round();
-                let base = self.frames[i].base;
+                let gap = gfx.px(ROW_GAP);
+                let Frame { base, h, .. } = self.frames[i];
                 let mut cx = x;
                 for &k in kids {
                     let c = self.frames[k];
-                    self.place(widget, k, cx, y + base - c.base);
+                    let cy = if c.has_base {
+                        y + base - c.base
+                    } else {
+                        y + ((h - c.h) / 2.0).round()
+                    };
+                    self.place(gfx, widget, k, cx, cy);
                     cx += c.w + gap;
                 }
             }
         }
     }
 
-    /// Rectángulo de la tinta del texto (más 1 px de suavizado), en píxeles
-    /// enteros y recortado a la ventana.
-    fn ink_rect(&self, f: &Frame) -> D2D_RECT_F {
-        let [l, t, r, b] = f.ink;
-        D2D_RECT_F {
-            left: (f.x + l - 1.0).floor().max(0.0),
-            top: (f.y + t - 1.0).floor().max(0.0),
-            right: (f.x + r + 1.0).ceil().min(self.size.cx as f32),
-            bottom: (f.y + b + 1.0).ceil().min(self.size.cy as f32),
-        }
+    /// Lo que pinta el nodo `i` con la caja `f`, en píxeles enteros y
+    /// recortado a la ventana. `None` si no pinta nada (contenedores).
+    fn node_rect(&self, node: &Node, i: usize, f: &Frame) -> Option<D2D_RECT_F> {
+        let text = self.texts[i].is_some().then(|| {
+            let [l, t, r, b] = f.ink;
+            [f.x + l, f.y + t, f.x + r, f.y + b]
+        });
+        let shape = [f.x, f.y, f.x + f.w, f.y + f.h];
+        let [l, t, r, b] = match node {
+            Node::Text { .. } => text?,
+            Node::Bar(_) => shape,
+            Node::Ring { .. } => match text {
+                Some(s) => [
+                    s[0].min(shape[0]),
+                    s[1].min(shape[1]),
+                    s[2].max(shape[2]),
+                    s[3].max(shape[3]),
+                ],
+                None => shape,
+            },
+            Node::Column(_) | Node::Row(_) => return None,
+        };
+        // Más 1 px de suavizado.
+        Some(D2D_RECT_F {
+            left: (l - 1.0).floor().max(0.0),
+            top: (t - 1.0).floor().max(0.0),
+            right: (r + 1.0).ceil().min(self.size.cx as f32),
+            bottom: (b + 1.0).ceil().min(self.size.cy as f32),
+        })
     }
 
     /// `dirty = None` repinta la ventana entera.
-    fn paint(&self, dirty: Option<D2D_RECT_F>) -> Result<()> {
+    fn paint(&self, gfx: &Gfx, widget: &Widget, dirty: Option<D2D_RECT_F>) -> Result<()> {
         let clip = dirty.unwrap_or(D2D_RECT_F {
             left: 0.0,
             top: 0.0,
             right: self.size.cx as f32,
             bottom: self.size.cy as f32,
         });
+        let (tg, rt) = (&self.t, &self.t.rt);
         unsafe {
-            self.rt.BeginDraw();
-            self.rt
-                .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
-            self.rt.Clear(None);
-            self.rt.FillGeometry(&self.panel, &self.bg, None);
-            self.rt.DrawGeometry(&self.panel, &self.edge, 1.0, None);
-            for (i, t) in self.texts.iter().enumerate() {
-                let Some(t) = t else { continue };
+            rt.BeginDraw();
+            rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            rt.Clear(None);
+            rt.FillGeometry(&self.panel, &tg.bg, None);
+            rt.DrawGeometry(&self.panel, &tg.edge, 1.0, None);
+            let mut res = Ok(());
+            for (i, node) in widget.nodes.iter().enumerate() {
                 let f = &self.frames[i];
-                if !intersects(&self.ink_rect(f), &clip) {
-                    continue;
+                match self.node_rect(node, i, f) {
+                    Some(r) if intersects(&r, &clip) => {}
+                    _ => continue,
                 }
-                self.rt.DrawTextLayout(
-                    windows_numerics::Vector2 { x: f.x, y: f.y },
-                    &t.layout,
-                    &self.brushes[t.style as usize],
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
+                match node {
+                    Node::Bar(_) => self.draw_bar(gfx, f, self.values[i]),
+                    Node::Ring { .. } => {
+                        if let Err(e) = self.draw_ring(gfx, f, self.values[i]) {
+                            res = Err(e);
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(t) = &self.texts[i] {
+                    rt.DrawTextLayout(
+                        Vector2 {
+                            x: f.x + f.tx,
+                            y: f.y + f.ty,
+                        },
+                        &t.layout,
+                        &tg.brushes[t.style as usize],
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                }
             }
-            self.rt.PopAxisAlignedClip();
-            self.rt.EndDraw(None, None)?;
+            rt.PopAxisAlignedClip();
+            rt.EndDraw(None, None)?;
+            res?;
         }
         self.present(dirty.map(|r| RECT {
             left: r.left as i32,
@@ -421,6 +602,74 @@ impl View {
             right: r.right as i32,
             bottom: r.bottom as i32,
         }))
+    }
+
+    fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32) {
+        let h = gfx.px(BAR_H);
+        let top = f.y + gfx.px(BAR_PAD);
+        let pill = |w: f32| D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: f.x,
+                top,
+                right: f.x + w,
+                bottom: top + h,
+            },
+            radiusX: h.min(w) / 2.0,
+            radiusY: h / 2.0,
+        };
+        let fill = bar_fill(f.w, v);
+        unsafe {
+            self.t.rt.FillRoundedRectangle(&pill(f.w), &self.t.track);
+            if fill > 0.0 {
+                self.t.rt.FillRoundedRectangle(&pill(fill), &self.t.accent);
+            }
+        }
+    }
+
+    fn draw_ring(&self, gfx: &Gfx, f: &Frame, v: f32) -> Result<()> {
+        let stroke = gfx.px(RING_STROKE);
+        let r = (f.w - stroke) / 2.0;
+        let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
+        let circle = D2D1_ELLIPSE {
+            point: Vector2 { x: cx, y: cy },
+            radiusX: r,
+            radiusY: r,
+        };
+        unsafe {
+            self.t.rt.DrawEllipse(&circle, &self.t.track, stroke, None);
+            match ring_arc(v) {
+                Arc::None => {}
+                Arc::Full => self.t.rt.DrawEllipse(&circle, &self.t.accent, stroke, None),
+                Arc::Part { sin, cos, large } => {
+                    let path = gfx.d2d.CreatePathGeometry()?;
+                    let sink = path.Open()?;
+                    sink.BeginFigure(Vector2 { x: cx, y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink.AddArc(&D2D1_ARC_SEGMENT {
+                        point: Vector2 {
+                            x: cx + r * sin,
+                            y: cy - r * cos,
+                        },
+                        size: D2D_SIZE_F {
+                            width: r,
+                            height: r,
+                        },
+                        rotationAngle: 0.0,
+                        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                        arcSize: if large {
+                            D2D1_ARC_SIZE_LARGE
+                        } else {
+                            D2D1_ARC_SIZE_SMALL
+                        },
+                    });
+                    sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink.Close()?;
+                    self.t
+                        .rt
+                        .DrawGeometry(&path, &self.t.accent, stroke, &gfx.round);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Envía la DIB al compositor. `dirty` limita la copia a la región cambiada.
@@ -460,6 +709,46 @@ impl Drop for View {
     }
 }
 
+/// Acota un valor en ejecución a 0–100 (NaN, sin dato, cuenta como 0).
+fn clamp_pct(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(0.0, 100.0) }
+}
+
+/// Ancho en píxeles enteros del relleno de una barra de ancho `w`.
+fn bar_fill(w: f32, v: f32) -> f32 {
+    (w * clamp_pct(v) / 100.0).round()
+}
+
+/// Arco de un anillo, que empieza arriba y avanza en sentido horario.
+#[derive(Debug, PartialEq)]
+enum Arc {
+    None,
+    Full,
+    /// Punto final como seno y coseno del ángulo recorrido; `large` si pasa
+    /// de media vuelta.
+    Part {
+        sin: f32,
+        cos: f32,
+        large: bool,
+    },
+}
+
+fn ring_arc(v: f32) -> Arc {
+    // Por debajo de una décima de punto el arco no se distingue de 0 o 100.
+    if v.is_nan() || v < 0.1 {
+        return Arc::None;
+    }
+    if v > 99.9 {
+        return Arc::Full;
+    }
+    let a = v / 100.0 * std::f32::consts::TAU;
+    Arc::Part {
+        sin: a.sin(),
+        cos: a.cos(),
+        large: v > 50.0,
+    }
+}
+
 fn union(a: Option<D2D_RECT_F>, b: D2D_RECT_F) -> D2D_RECT_F {
     match a {
         None => b,
@@ -474,4 +763,46 @@ fn union(a: Option<D2D_RECT_F>, b: D2D_RECT_F) -> D2D_RECT_F {
 
 fn intersects(a: &D2D_RECT_F, b: &D2D_RECT_F) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bar_widths() {
+        assert_eq!(bar_fill(228.0, 0.0), 0.0);
+        assert_eq!(bar_fill(228.0, 50.0), 114.0);
+        assert_eq!(bar_fill(228.0, 100.0), 228.0);
+        assert_eq!(bar_fill(228.0, 33.0), 75.0); // 75,24
+        // Fuera de rango se acota.
+        assert_eq!(bar_fill(228.0, 140.0), 228.0);
+        assert_eq!(bar_fill(228.0, -5.0), 0.0);
+    }
+
+    #[test]
+    fn ring_arcs() {
+        assert_eq!(ring_arc(0.0), Arc::None);
+        assert_eq!(ring_arc(f32::NAN), Arc::None);
+        assert_eq!(ring_arc(100.0), Arc::Full);
+        let close = |a: Arc, s: f32, c: f32, l: bool| match a {
+            Arc::Part { sin, cos, large } => {
+                (sin - s).abs() < 1e-5 && (cos - c).abs() < 1e-5 && large == l
+            }
+            _ => false,
+        };
+        // Un cuarto: a las 3; la mitad: abajo; tres cuartos: a las 9.
+        assert!(close(ring_arc(25.0), 1.0, 0.0, false));
+        assert!(close(ring_arc(50.0), 0.0, -1.0, false));
+        assert!(close(ring_arc(75.0), -1.0, 0.0, true));
+        assert!(matches!(ring_arc(50.1), Arc::Part { large: true, .. }));
+    }
+
+    #[test]
+    fn runtime_values_are_clamped() {
+        assert_eq!(clamp_pct(42.0), 42.0);
+        assert_eq!(clamp_pct(120.0), 100.0);
+        assert_eq!(clamp_pct(-3.0), 0.0);
+        assert_eq!(clamp_pct(f32::NAN), 0.0);
+    }
 }
