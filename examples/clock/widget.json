@@ -1,0 +1,21 @@
+{
+  "format": 0,
+  "id": "dev.harusaka.clock",
+  "name": "Clock",
+  "version": "1.0.0",
+  "size": { "w": 260, "h": 120 },
+  "surface": "glass",
+  "data": {
+    "now": { "provider": "time", "every": "1s" }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "row", "children": [
+        { "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display" },
+        { "type": "text", "value": "{{now.ss}}", "style": "caption" }
+      ]},
+      { "type": "text", "value": "{{now.date_long}}", "style": "caption" }
+    ]
+  }
+}

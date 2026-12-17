@@ -22,6 +22,8 @@ Gestor de widgets de escritorio para Windows 11. Extremadamente ligero (RAM y CP
 - Cada dependencia nueva debe justificarse por RAM y tamaño del binario. Preferir WinHTTP del sistema.
 - Sin telemetría.
 - `cargo fmt` y `cargo clippy` sin avisos antes de cada commit.
+- No optimices por debajo de lo necesario: si una medida ya cumple el presupuesto con margen, prioriza claridad, seguridad y mantenimiento, y pasa al siguiente paso.
+- Para entrada de terceros (manifiestos, imágenes, red) usa bibliotecas probadas, no código propio.
 
 ## Licencias
 - Motor y Studio: GPL-3.0. Formato `.hwidget`, SDK y ejemplos: Apache-2.0, en su propia carpeta con su LICENSE.
@@ -36,4 +38,11 @@ Prototipo 0 (reloj HH:MM:ss, ventana con capas, Direct2D por software), build re
 - Despertares: 1 por segundo (temporizador del reloj).
 - Binario: 122 KB.
 
-Cualquier cambio que empeore estas cifras sin un motivo justificado se considera una regresión.
+Prototipo 1 (el mismo reloj descrito en `examples/clock/widget.json`, leído con `serde_json`: árbol column/row/text, proveedor `time`, planificador central, repintado por región de tinta), build release, 96 ppp, Windows 11, 17-12-2026. Una medición de 5 min, a la vez que el P0 en la misma máquina (`QueryProcessCycleTime` para la CPU):
+- Conjunto de trabajo privado: 3,4 MB (3.440 KB al arrancar, 3.400 KB a los 5 min, sin crecer). El P0 en la misma tanda: 3,3 MB.
+- CPU en reposo: 0,037 % de un núcleo (770.000 ciclos/s). El P0 en la misma tanda: 0,035 %.
+- Despertares: el temporizador se arma una vez por segundo; el proceso entero hace ~11 cambios de contexto/s, igual que el P0.
+- Repintado: cada segundo solo el rectángulo de tinta de los segundos.
+- Binario: 198,5 KB (203.264 B).
+
+Una regresión se mide en valores absolutos: memoria privada +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

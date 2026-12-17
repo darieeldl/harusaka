@@ -1,63 +1,122 @@
-//! Harusaka — Prototipo 0: un reloj de escritorio para medir consumo.
+//! Harusaka — Prototipo 1: el widget se describe en un `widget.json`.
 //!
-//! Ventana emergente con capas (alfa por píxel), sin borde, fuera de la barra
-//! de tareas y pegada al fondo del orden Z. Dibuja con Direct2D en modo
-//! software sobre una DIB de 32 bits y la muestra con `UpdateLayeredWindowIndirect`.
-//! Cada segundo solo se repinta y se envía al compositor el rectángulo de los
-//! segundos; el rectángulo completo solo cambia cuando cambia el minuto.
+//! Al arrancar se lee el widget (ruta por argumento, o `examples/clock` por
+//! defecto), se valida, se construye su árbol y se dibuja. Los proveedores de
+//! datos solo se arrancan si algún texto los usa, y el planificador central
+//! arma un único temporizador al próximo vencimiento.
 
 #![windows_subsystem = "windows"]
 
+mod sched;
+mod time;
+mod view;
+mod widget;
+
 use std::cell::RefCell;
 use std::ffi::c_void;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct2D::Common::*;
-use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::DirectWrite::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-/// Tamaño lógico (a 96 ppp) del widget.
-const W: f32 = 200.0;
-const H: f32 = 84.0;
-const RADIUS: f32 = 14.0;
-const BIG_PT: f32 = 52.0;
-const SMALL_PT: f32 = 20.0;
-const MARGIN: i32 = 24;
-const TIMER_ID: usize = 1;
+use sched::Scheduler;
+use time::TimeProvider;
+use view::View;
+use widget::{Node, Provider, Seg, Widget};
 
-struct App {
+const MARGIN: f32 = 24.0;
+const TIMER_ID: usize = 1;
+const DEFAULT_WIDGET: &str = "examples/clock";
+
+/// Estado en ejecución de una fuente de datos. `None` si nadie la usa.
+type Running = Option<TimeProvider>;
+
+struct Engine {
     hwnd: HWND,
-    mem_dc: HDC,
-    _dib: HBITMAP,
-    size: SIZE,
-    pos: POINT,
-    scale: f32,
-    rt: ID2D1DCRenderTarget,
-    bg: ID2D1SolidColorBrush,
-    fg: ID2D1SolidColorBrush,
-    fg_dim: ID2D1SolidColorBrush,
-    panel: ID2D1RoundedRectangleGeometry,
-    dw: IDWriteFactory,
-    big: IDWriteTextFormat,
-    small: IDWriteTextFormat,
-    last_minute: Option<(u16, u16)>,
-    /// Rectángulo (en píxeles) que ocupan los segundos; se calcula al pintar el minuto.
-    sec_rect: D2D_RECT_F,
-    sec_baseline_y: f32,
+    widget: Widget,
+    providers: Vec<Running>,
+    sched: Scheduler,
+    view: View,
+    // Búferes reutilizados en cada tic para no reservar memoria.
+    due: Vec<usize>,
+    masks: Vec<u64>,
+    changed: Vec<usize>,
+    buf: String,
 }
 
 thread_local! {
-    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static ENGINE: RefCell<Option<Engine>> = const { RefCell::new(None) };
 }
 
-fn main() -> Result<()> {
+fn main() {
+    let arg = std::env::args_os().nth(1).map(PathBuf::from);
+    let widget = match find_widget(arg).and_then(|p| read_widget(&p)) {
+        Ok(w) => w,
+        Err(e) => return fail(&e),
+    };
+    if let Err(e) = run(widget) {
+        fail(&format!("Error de Windows: {e}"));
+    }
+}
+
+fn fail(msg: &str) {
+    let text = HSTRING::from(msg);
+    unsafe {
+        MessageBoxW(None, &text, w!("Harusaka"), MB_ICONERROR | MB_OK);
+    }
+    std::process::exit(1);
+}
+
+/// Con argumento: esa carpeta o ese `widget.json`. Sin él, `examples/clock`
+/// relativo a la carpeta actual o a alguna carpeta superior del ejecutable
+/// (para que funcione al lanzarlo desde `target/release`).
+fn find_widget(arg: Option<PathBuf>) -> std::result::Result<PathBuf, String> {
+    let resolve = |p: &Path| {
+        if p.is_dir() {
+            p.join("widget.json")
+        } else {
+            p.to_path_buf()
+        }
+    };
+    if let Some(p) = arg {
+        return Ok(resolve(&p));
+    }
+    let exe = std::env::current_exe().ok();
+    let bases = std::iter::once(PathBuf::from(".")).chain(
+        exe.iter()
+            .flat_map(|e| e.ancestors().skip(1).take(4).map(Path::to_path_buf)),
+    );
+    for base in bases {
+        let p = resolve(&base.join(DEFAULT_WIDGET));
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    Err(format!("No se encontró {DEFAULT_WIDGET}/widget.json"))
+}
+
+fn read_widget(path: &Path) -> std::result::Result<Widget, String> {
+    let ctx = |e: String| format!("{}:\n{e}", path.display());
+    let meta = std::fs::metadata(path).map_err(|e| ctx(e.to_string()))?;
+    if meta.len() > widget::MAX_JSON_BYTES {
+        return Err(ctx(format!(
+            "widget.json supera el límite de {} KB",
+            widget::MAX_JSON_BYTES / 1024
+        )));
+    }
+    let src = std::fs::read_to_string(path).map_err(|e| ctx(e.to_string()))?;
+    let w = widget::load(&src).map_err(ctx)?;
+    if let Some(dir) = path.parent() {
+        widget::check_assets(&dir.join("assets")).map_err(ctx)?;
+    }
+    Ok(w)
+}
+
+fn run(widget: Widget) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
@@ -76,8 +135,8 @@ fn main() -> Result<()> {
 
         let scale = GetDpiForSystem() as f32 / 96.0;
         let size = SIZE {
-            cx: (W * scale).round() as i32,
-            cy: (H * scale).round() as i32,
+            cx: (widget.w * scale).round() as i32,
+            cy: (widget.h * scale).round() as i32,
         };
         // Esquina superior derecha del área de trabajo del monitor principal.
         let mut work = RECT::default();
@@ -87,16 +146,17 @@ fn main() -> Result<()> {
             Some(&mut work as *mut _ as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )?;
-        let m = (MARGIN as f32 * scale) as i32;
+        let m = (MARGIN * scale) as i32;
         let pos = POINT {
             x: work.right - size.cx - m,
             y: work.top + m,
         };
 
+        let title = HSTRING::from(widget.name.as_str());
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("Harusaka"),
+            &title,
             WS_POPUP,
             pos.x,
             pos.y,
@@ -108,13 +168,29 @@ fn main() -> Result<()> {
             None,
         )?;
 
-        let app = App::new(hwnd, size, pos, scale)?;
-        APP.with(|a| *a.borrow_mut() = Some(app));
-        APP.with(|a| {
-            if let Some(app) = a.borrow_mut().as_mut() {
-                app.tick();
-            }
-        });
+        let view = View::new(hwnd, &widget, size, pos, scale)?;
+        let providers = widget
+            .sources
+            .iter()
+            .map(|s| match (s.used, s.provider) {
+                (true, Provider::Time) => Some(TimeProvider::new(s.every_ms)),
+                (false, _) => None,
+            })
+            .collect();
+        let n = widget.sources.len();
+        let engine = Engine {
+            hwnd,
+            widget,
+            providers,
+            sched: Scheduler::default(),
+            view,
+            due: Vec::with_capacity(n),
+            masks: vec![0; n],
+            changed: Vec::new(),
+            buf: String::new(),
+        };
+        ENGINE.with(|e| *e.borrow_mut() = Some(engine));
+        with_engine(|e| e.refresh(true, true));
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetWindowPos(
@@ -132,254 +208,91 @@ fn main() -> Result<()> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        APP.with(|a| a.borrow_mut().take());
+        ENGINE.with(|e| e.borrow_mut().take());
     }
     Ok(())
 }
 
-impl App {
-    unsafe fn new(hwnd: HWND, size: SIZE, pos: POINT, scale: f32) -> Result<Self> {
-        unsafe {
-            // DIB de 32 bpp con alfa premultiplicado: el destino del render por software.
-            let screen = GetDC(None);
-            let mem_dc = CreateCompatibleDC(Some(screen));
-            ReleaseDC(None, screen);
-            let bmi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: size.cx,
-                    biHeight: -size.cy, // de arriba abajo
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let mut bits = std::ptr::null_mut();
-            let dib = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
-            SelectObject(mem_dc, dib.into());
-
-            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                usage: D2D1_RENDER_TARGET_USAGE_NONE,
-                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-            };
-            let rt = d2d.CreateDCRenderTarget(&props)?;
-            let full = RECT {
-                left: 0,
-                top: 0,
-                right: size.cx,
-                bottom: size.cy,
-            };
-            rt.BindDC(mem_dc, &full)?;
-            // Sin ClearType: sobre fondo translúcido solo es válido el gris.
-            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-
-            let color = |r: f32, g: f32, b: f32, a: f32| D2D1_COLOR_F { r, g, b, a };
-            let bg = rt.CreateSolidColorBrush(&color(0.08, 0.09, 0.11, 0.62), None)?;
-            let fg = rt.CreateSolidColorBrush(&color(1.0, 1.0, 1.0, 0.96), None)?;
-            let fg_dim = rt.CreateSolidColorBrush(&color(1.0, 1.0, 1.0, 0.60), None)?;
-            let r = RADIUS * scale;
-            let panel = d2d.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: size.cx as f32,
-                    bottom: size.cy as f32,
-                },
-                radiusX: r,
-                radiusY: r,
-            })?;
-
-            let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let font = w!("Segoe UI Variable Display");
-            let big = dw.CreateTextFormat(
-                font,
-                None,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                BIG_PT * scale,
-                w!(""),
-            )?;
-            let small = dw.CreateTextFormat(
-                font,
-                None,
-                DWRITE_FONT_WEIGHT_REGULAR,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                SMALL_PT * scale,
-                w!(""),
-            )?;
-            for f in [&big, &small] {
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            }
-
-            Ok(Self {
-                hwnd,
-                mem_dc,
-                _dib: dib,
-                size,
-                pos,
-                scale,
-                rt,
-                bg,
-                fg,
-                fg_dim,
-                panel,
-                dw,
-                big,
-                small,
-                last_minute: None,
-                sec_rect: D2D_RECT_F::default(),
-                sec_baseline_y: 0.0,
-            })
+fn with_engine(f: impl FnOnce(&mut Engine) -> Result<()>) {
+    ENGINE.with(|e| {
+        if let Some(engine) = e.borrow_mut().as_mut() {
+            let res = f(engine);
+            debug_assert!(res.is_ok(), "{res:?}");
         }
-    }
+    });
+}
 
-    fn layout(&self, text: &str, fmt: &IDWriteTextFormat) -> Result<(IDWriteTextLayout, f32, f32)> {
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        unsafe {
-            let l = self.dw.CreateTextLayout(&wide, fmt, f32::MAX, f32::MAX)?;
-            let mut m = DWRITE_TEXT_METRICS::default();
-            l.GetMetrics(&mut m)?;
-            let mut line = [DWRITE_LINE_METRICS::default()];
-            let mut n = 0;
-            l.GetLineMetrics(Some(&mut line), &mut n)?;
-            Ok((l, m.widthIncludingTrailingWhitespace, line[0].baseline))
-        }
-    }
-
-    /// Llamado por el temporizador. Repinta lo mínimo y rearma el temporizador
-    /// para el siguiente cambio de segundo (sin deriva acumulada).
-    fn tick(&mut self) {
-        let t = unsafe { GetLocalTime() };
-        let minute = (t.wHour, t.wMinute);
-        let res = if self.last_minute != Some(minute) {
-            self.last_minute = Some(minute);
-            self.paint_full(t.wHour, t.wMinute, t.wSecond)
+impl Engine {
+    /// Actualiza las fuentes vencidas (o todas, con `all`), regenera solo los
+    /// textos que dependen de campos cambiados y repinta lo mínimo. Con
+    /// `full` repinta la ventana entera. Al final rearma el temporizador.
+    fn refresh(&mut self, all: bool, full: bool) -> Result<()> {
+        let now = unsafe { GetTickCount64() };
+        self.due.clear();
+        if all {
+            self.due.extend(0..self.providers.len());
         } else {
-            self.paint_seconds(t.wSecond)
-        };
-        debug_assert!(res.is_ok(), "{res:?}");
-        let wait = 1000 - u32::from(t.wMilliseconds.min(999)) + 5;
-        unsafe {
-            SetTimer(Some(self.hwnd), TIMER_ID, wait, None);
+            self.due.extend(self.sched.due(now));
         }
-    }
-
-    fn paint_full(&mut self, h: u16, m: u16, s: u16) -> Result<()> {
-        let s_pad = 6.0 * self.scale;
-        let (hm, hm_w, hm_base) = self.layout(&format!("{h:02}:{m:02}"), &self.big)?;
-        let (_, sec_w, sec_base) = self.layout("88", &self.small)?;
-        let total = hm_w + s_pad + sec_w;
-        let x0 = ((self.size.cx as f32 - total) / 2.0).round();
-        let mut big_m = DWRITE_TEXT_METRICS::default();
-        unsafe { hm.GetMetrics(&mut big_m)? };
-        let y0 = ((self.size.cy as f32 - big_m.height) / 2.0).round();
-        let baseline = y0 + hm_base;
-        let sx = (x0 + hm_w + s_pad).floor();
-        self.sec_rect = D2D_RECT_F {
-            left: sx,
-            top: (baseline - sec_base).floor(),
-            right: (sx + sec_w + 2.0 * self.scale).ceil(),
-            bottom: (baseline + 6.0 * self.scale).ceil(),
-        };
-        self.sec_baseline_y = baseline - sec_base;
-        unsafe {
-            self.rt.BeginDraw();
-            self.rt.Clear(None);
-            self.rt.FillGeometry(&self.panel, &self.bg, None);
-            self.rt.DrawTextLayout(
-                windows_numerics::Vector2 { x: x0, y: y0 },
-                &hm,
-                &self.fg,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
-            self.draw_seconds(s)?;
-            self.rt.EndDraw(None, None)?;
+        self.masks.fill(0);
+        for &s in &self.due {
+            if let Some(p) = &mut self.providers[s] {
+                let (mask, delay) = p.update();
+                self.masks[s] = mask;
+                self.sched.set(s, now, delay);
+            }
         }
-        self.present(None)
-    }
 
-    fn paint_seconds(&mut self, s: u16) -> Result<()> {
-        unsafe {
-            self.rt.BeginDraw();
-            self.rt
-                .PushAxisAlignedClip(&self.sec_rect, D2D1_ANTIALIAS_MODE_ALIASED);
-            self.rt.Clear(None);
-            self.rt.FillGeometry(&self.panel, &self.bg, None);
-            self.draw_seconds(s)?;
-            self.rt.PopAxisAlignedClip();
-            self.rt.EndDraw(None, None)?;
+        self.changed.clear();
+        for (i, node) in self.widget.nodes.iter().enumerate() {
+            let Node::Text { tpl, style } = node else {
+                continue;
+            };
+            let touched = tpl.iter().any(|seg| match *seg {
+                Seg::Var { src, field } => self.masks[src] & (1 << field) != 0,
+                Seg::Lit(_) => false,
+            });
+            if !(full || touched) {
+                continue;
+            }
+            self.buf.clear();
+            for seg in tpl {
+                match seg {
+                    Seg::Lit(s) => self.buf.push_str(s),
+                    Seg::Var { src, field } => {
+                        if let Some(p) = &self.providers[*src] {
+                            self.buf.push_str(p.get(*field));
+                        }
+                    }
+                }
+            }
+            if self.view.set_text(i, *style, &self.buf)? {
+                self.changed.push(i);
+            }
         }
-        let r = self.sec_rect;
-        self.present(Some(RECT {
-            left: r.left as i32,
-            top: r.top as i32,
-            right: r.right as i32,
-            bottom: r.bottom as i32,
-        }))
-    }
+        if full || !self.changed.is_empty() {
+            self.view.update(&self.widget, &self.changed, full)?;
+        }
 
-    unsafe fn draw_seconds(&self, s: u16) -> Result<()> {
-        let (l, _, _) = self.layout(&format!("{s:02}"), &self.small)?;
         unsafe {
-            self.rt.DrawTextLayout(
-                windows_numerics::Vector2 {
-                    x: self.sec_rect.left,
-                    y: self.sec_baseline_y,
-                },
-                &l,
-                &self.fg_dim,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            );
+            match self.sched.next_delay(now) {
+                Some(d) => {
+                    SetTimer(Some(self.hwnd), TIMER_ID, d, None);
+                }
+                None => {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_ID);
+                }
+            }
         }
         Ok(())
     }
 
-    /// Envía la DIB al compositor. `dirty` limita la copia a la región cambiada.
-    fn present(&self, dirty: Option<RECT>) -> Result<()> {
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let src = POINT::default();
-        let dirty_ptr = dirty
-            .as_ref()
-            .map_or(std::ptr::null(), |r| r as *const RECT);
-        let info = UPDATELAYEREDWINDOWINFO {
-            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
-            hdcDst: HDC::default(),
-            pptDst: &self.pos,
-            psize: &self.size,
-            hdcSrc: self.mem_dc,
-            pptSrc: &src,
-            crKey: COLORREF(0),
-            pblend: &blend,
-            dwFlags: ULW_ALPHA,
-            prcDirty: dirty_ptr,
-        };
-        unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info).ok() }
-    }
-}
-
-impl Drop for App {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteDC(self.mem_dc);
-            let _ = DeleteObject(self._dib.into());
+    /// La hora o el formato regional cambiaron: recalcular todo.
+    fn invalidate(&mut self) -> Result<()> {
+        for p in self.providers.iter_mut().flatten() {
+            p.invalidate();
         }
+        self.refresh(true, false)
     }
 }
 
@@ -387,11 +300,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     unsafe {
         match msg {
             WM_TIMER if wp.0 == TIMER_ID => {
-                APP.with(|a| {
-                    if let Some(app) = a.borrow_mut().as_mut() {
-                        app.tick();
-                    }
-                });
+                with_engine(|e| e.refresh(false, false));
+                LRESULT(0)
+            }
+            WM_TIMECHANGE => {
+                with_engine(Engine::invalidate);
+                LRESULT(0)
+            }
+            WM_SETTINGCHANGE
+                if lp.0 != 0 && PCWSTR(lp.0 as *const u16).as_wide() == w!("intl").as_wide() =>
+            {
+                with_engine(Engine::invalidate);
                 LRESULT(0)
             }
             // Mantenerla siempre al fondo, aunque alguien intente subirla.
