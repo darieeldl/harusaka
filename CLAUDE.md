@@ -28,3 +28,11 @@ Gestor de widgets de escritorio para Windows 11. Extremadamente ligero (RAM y CP
 
 ## Cómo medir
 - Memoria: conjunto de trabajo privado (Administrador de tareas > Detalles) y VMMap. CPU y despertares: Windows Performance Analyzer.
+## Mediciones base
+Prototipo 0 (reloj HH:MM:ss, ventana con capas, Direct2D por software), build release, 96 ppp, Windows 11, 17-12-2026:
+- Conjunto de trabajo privado: 3,4 MB (3.376 KB al arrancar, 3.396 KB a los 3 min, sin crecer).
+- CPU en reposo: 0,036 % de un núcleo (unos 762.000 ciclos/s, medido con `QueryProcessCycleTime` durante 60 s).
+- Despertares: 1 por segundo (temporizador del reloj).
+- Binario: 122 KB.
+
+Cualquier cambio que empeore estas cifras sin un motivo justificado se considera una regresión.
