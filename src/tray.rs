@@ -1,0 +1,212 @@
+//! Icono de la bandeja del sistema y su menú.
+//!
+//! El icono se dibuja una sola vez al tamaño exacto que pide el sistema (sin
+//! recursos ni archivos), y el menú se crea al abrirlo y se destruye al
+//! cerrarlo. En reposo no hay temporizadores ni animaciones: la bandeja solo
+//! despierta al proceso cuando el usuario interactúa con el icono.
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+/// Mensaje con el que la bandeja avisa a la ventana anfitriona.
+pub const CALLBACK_MSG: u32 = WM_APP + 1;
+const ICON_ID: u32 = 1;
+
+pub const CMD_RELOAD: u32 = 1;
+pub const CMD_EXIT: u32 = 2;
+
+/// Color del disco (rosa cerezo), visible sobre barras claras y oscuras.
+const DISC: [f32; 3] = [232.0, 97.0, 140.0];
+
+pub struct Tray {
+    hwnd: HWND,
+    icon: HICON,
+}
+
+impl Tray {
+    pub fn new(hwnd: HWND, dpi: u32) -> Result<Self> {
+        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
+        let icon = make_icon(size)?;
+        let tray = Self { hwnd, icon };
+        // Si el Explorador aún no está listo, el icono se añadirá al recibir
+        // `TaskbarCreated`; no es un error fatal.
+        tray.add();
+        Ok(tray)
+    }
+
+    fn data(&self) -> NOTIFYICONDATAW {
+        let mut d = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: ICON_ID,
+            ..Default::default()
+        };
+        d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+        d
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    /// Añade el icono. También se usa cuando el Explorador se reinicia.
+    pub fn add(&self) -> bool {
+        let mut d = self.data();
+        d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        d.uCallbackMessage = CALLBACK_MSG;
+        d.hIcon = self.icon;
+        let tip: Vec<u16> = "Harusaka".encode_utf16().collect();
+        d.szTip[..tip.len()].copy_from_slice(&tip);
+        unsafe {
+            Shell_NotifyIconW(NIM_ADD, &d).as_bool()
+                && Shell_NotifyIconW(NIM_SETVERSION, &d).as_bool()
+        }
+    }
+
+    /// Muestra el menú en `(x, y)` y devuelve la orden elegida (0 si ninguna).
+    pub fn menu(&self, x: i32, y: i32) -> u32 {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return 0;
+            };
+            let ok = AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widget"))
+                .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
+                .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Salir")));
+            let mut cmd = 0;
+            if ok.is_ok() {
+                // Sin esto el menú no se cierra al hacer clic fuera.
+                let _ = SetForegroundWindow(self.hwnd);
+                cmd = TrackPopupMenuEx(
+                    menu,
+                    (TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN).0,
+                    x,
+                    y,
+                    self.hwnd,
+                    None,
+                )
+                .0 as u32;
+                let _ = PostMessageW(Some(self.hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            }
+            let _ = DestroyMenu(menu);
+            cmd
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &self.data());
+            let _ = DestroyIcon(self.icon);
+        }
+    }
+}
+
+/// Crea un icono de `size`×`size` a partir de [`glyph`].
+fn make_icon(size: u32) -> Result<HICON> {
+    let px = glyph(size);
+    let s = size as i32;
+    unsafe {
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: s,
+                biHeight: -s,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let color = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        std::ptr::copy_nonoverlapping(px.as_ptr(), bits.cast::<u32>(), px.len());
+        // Máscara monocroma a cero: con color de 32 bpp manda el alfa.
+        let stride = size.div_ceil(16) as usize * 2;
+        let zeros = vec![0u8; stride * size as usize];
+        let mask = CreateBitmap(s, s, 1, 1, Some(zeros.as_ptr().cast()));
+        let info = ICONINFO {
+            fIcon: true.into(),
+            hbmMask: mask,
+            hbmColor: color,
+            ..Default::default()
+        };
+        let icon = CreateIconIndirect(&info);
+        let _ = DeleteObject(color.into());
+        let _ = DeleteObject(mask.into());
+        icon
+    }
+}
+
+/// Píxeles del icono (0xAARRGGBB, alfa directo, de arriba abajo): un disco
+/// con dos agujas blancas, suavizado por distancia. Escala a cualquier ppp.
+pub fn glyph(size: u32) -> Vec<u32> {
+    let n = size as f32;
+    let c = n / 2.0;
+    let r = n * 0.47;
+    let hand_w = (n / 9.0).max(1.6);
+    // Agujas: a las 12 y hacia las 4, desde el centro.
+    let hands = [(0.0, -0.62 * r), (0.5 * r, 0.30 * r)];
+    let cover = |d: f32| (d + 0.5).clamp(0.0, 1.0);
+    let mut out = Vec::with_capacity((size * size) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (px, py) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
+            let disc = cover(r - (px * px + py * py).sqrt());
+            let hand = hands
+                .iter()
+                .map(|&(hx, hy)| cover(hand_w / 2.0 - seg_dist(px, py, hx, hy)))
+                .fold(0.0, f32::max);
+            let ch = |i: usize| (DISC[i] + (255.0 - DISC[i]) * hand).round() as u32;
+            let a = (disc * 255.0).round() as u32;
+            out.push(a << 24 | ch(0) << 16 | ch(1) << 8 | ch(2));
+        }
+    }
+    out
+}
+
+/// Distancia de `(px, py)` al segmento que va del origen a `(hx, hy)`.
+fn seg_dist(px: f32, py: f32, hx: f32, hy: f32) -> f32 {
+    let t = ((px * hx + py * hy) / (hx * hx + hy * hy)).clamp(0.0, 1.0);
+    let (dx, dy) = (px - hx * t, py - hy * t);
+    (dx * dx + dy * dy).sqrt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(px: &[u32], size: u32, x: u32, y: u32) -> u32 {
+        px[(y * size + x) as usize]
+    }
+
+    #[test]
+    fn glyph_shape() {
+        for size in [16, 20, 24, 32, 48] {
+            let px = glyph(size);
+            assert_eq!(px.len(), (size * size) as usize);
+            // Esquinas transparentes; centro opaco y blanco (cruce de agujas).
+            for (x, y) in [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)] {
+                assert_eq!(at(&px, size, x, y) >> 24, 0, "esquina {size}");
+            }
+            let mid = at(&px, size, size / 2, size / 2);
+            assert_eq!(mid, 0xFFFF_FFFF, "centro {size}");
+            // Lado izquierdo del disco: rosa opaco.
+            let left = at(&px, size, size / 5, size / 2);
+            assert_eq!(left, 0xFFE8_618C, "disco {size}");
+        }
+    }
+
+    #[test]
+    fn segment_distance() {
+        assert_eq!(seg_dist(0.0, 0.0, 0.0, -5.0), 0.0);
+        assert_eq!(seg_dist(3.0, -2.0, 0.0, -5.0), 3.0);
+        assert_eq!(seg_dist(0.0, 4.0, 0.0, -5.0), 4.0);
+        assert_eq!(seg_dist(0.0, -9.0, 0.0, -5.0), 4.0);
+    }
+}
