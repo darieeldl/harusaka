@@ -18,6 +18,7 @@ const ICON_ID: u32 = 1;
 
 pub const CMD_RELOAD: u32 = 1;
 pub const CMD_EXIT: u32 = 2;
+pub const CMD_INSTALL: u32 = 3;
 
 /// Color del disco (rosa cerezo), visible sobre barras claras y oscuras.
 const DISC: [f32; 3] = [232.0, 97.0, 140.0];
@@ -73,9 +74,15 @@ impl Tray {
             let Ok(menu) = CreatePopupMenu() else {
                 return 0;
             };
-            let ok = AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widgets"))
-                .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
-                .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Salir")));
+            let ok = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_INSTALL as usize,
+                w!("Instalar widget…"),
+            )
+            .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widgets")))
+            .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
+            .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Salir")));
             let mut cmd = 0;
             if ok.is_ok() {
                 // Sin esto el menú no se cierra al hacer clic fuera.

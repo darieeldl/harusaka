@@ -1,4 +1,7 @@
-//! Harusaka — Prototipo 5: buscador de aplicaciones y web con un atajo.
+//! Harusaka — Prototipo 6: instalar widgets empaquetados (`.hwidget`).
+//!
+//! Un `.hwidget` se instala en un proceso hijo (ver `package`); el residente
+//! solo lee carpetas.
 //!
 //! Al arrancar se comprueba que no haya otra instancia y se cargan todos los
 //! widgets de `%APPDATA%\Harusaka\widgets` (o de la carpeta pasada por
@@ -26,6 +29,7 @@ mod app;
 mod apps;
 mod backdrop;
 mod library;
+mod package;
 mod sched;
 mod search;
 mod sys;
@@ -35,7 +39,7 @@ mod view;
 mod widget;
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -53,6 +57,8 @@ use tray::Tray;
 use view::Gfx;
 
 const HOST_CLASS: PCWSTR = w!("HarusakaHost");
+/// Petición de recargar los widgets (la envía el proceso que instala uno).
+const RELOAD_MSG: u32 = WM_APP + 2;
 /// Mutex con nombre en la sesión: si ya existe, hay otra instancia.
 const INSTANCE_MUTEX: PCWSTR = w!("Local\\Harusaka.Instance");
 
@@ -72,11 +78,23 @@ thread_local! {
 }
 
 fn main() {
-    // Procesos hijo del buscador: hacen una cosa y salen (ver `apps`). Van
-    // antes de la detección de instancia única: no la activan ni la miran.
+    // Procesos hijo (buscador e instalación): hacen una cosa y salen (ver
+    // `apps` y `package`). Van antes de la detección de instancia única: no
+    // la activan ni la miran.
     let mut args = std::env::args_os().skip(1);
     if let Some(flag) = args.next() {
-        let value = args.next().and_then(|v| v.into_string().ok());
+        let raw = args.next();
+        // Abrir un `.hwidget` con Harusaka (doble clic o arrastrar) lo instala.
+        let is_package = Path::new(&flag)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("hwidget"));
+        if is_package {
+            return package::install_ui(Some(PathBuf::from(flag)));
+        }
+        if flag == package::INSTALL_FLAG {
+            return package::install_ui(raw.map(PathBuf::from));
+        }
+        let value = raw.and_then(|v| v.into_string().ok());
         if flag == apps::LIST_FLAG {
             return apps::print_list();
         }
@@ -416,6 +434,13 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 with_app(App::backdrop_changed);
                 LRESULT(0)
             }
+            // Un widget recién instalado (ver `package`).
+            RELOAD_MSG => {
+                if !BUSY.get() {
+                    reload();
+                }
+                LRESULT(0)
+            }
             tray::CALLBACK_MSG => {
                 // Con NOTIFYICON_VERSION_4: evento en LOWORD(lp), punto en wp.
                 let event = (lp.0 & 0xFFFF) as u32;
@@ -425,6 +450,9 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     let cmd = HOST.with(|h| h.borrow().as_ref().map_or(0, |h| h.tray.menu(x, y)));
                     match cmd {
                         tray::CMD_RELOAD => reload(),
+                        // En un proceso hijo: el diálogo de archivos y el zip
+                        // no se cargan en el residente.
+                        tray::CMD_INSTALL => package::spawn_install(),
                         tray::CMD_EXIT => {
                             let _ = DestroyWindow(hwnd);
                         }

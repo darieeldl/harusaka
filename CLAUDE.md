@@ -9,8 +9,8 @@ Regla de decisión: ¿esto hace más fácil crear un widget bonito, sin gastar R
 
 ## Objetivos no negociables
 - Un solo proceso residente (`harusaka.exe`). Presupuesto: 15–25 MB de memoria privada; techo duro de 40 MB con widgets de terceros.
-  - Excepción: procesos hijo de corta vida para el buscador (`harusaka.exe --list-apps`, `--open-app`, `--open-web`). Leer `shell:AppsFolder` y abrir apps carga en el proceso el Shell y el repositorio de apps de la Store, y Windows no descarga esas bibliotecas al cerrar COM (en el residente dejaban +1,8 MB tras el primer uso). El hijo hace una sola cosa, sale y se lleva esa memoria. Nunca queda nada residente aparte de `harusaka.exe`.
-  - Los hijos se atienden antes de la detección de instancia única: ni crean ni consultan el mutex. `--open-app` solo abre un identificador que el propio hijo encuentra, igual y entero, en `shell:AppsFolder` (no texto libre ni rutas); `--open-web` solo abre URL `https://` sin espacios ni caracteres de control. Cualquier otra cosa se ignora: el hijo no es un lanzador genérico.
+  - Excepción: procesos hijo de corta vida para el buscador (`harusaka.exe --list-apps`, `--open-app`, `--open-web`) y para instalar paquetes (`--install`, o abrir un `.hwidget` con Harusaka). Leer `shell:AppsFolder` y abrir apps carga en el proceso el Shell y el repositorio de apps de la Store, y Windows no descarga esas bibliotecas al cerrar COM (en el residente dejaban +1,8 MB tras el primer uso). Del mismo modo, el zip y el diálogo de archivos solo se cargan en el hijo que instala. El hijo hace una sola cosa, sale y se lleva esa memoria. Nunca queda nada residente aparte de `harusaka.exe`.
+  - Los hijos se atienden antes de la detección de instancia única: ni crean ni consultan el mutex. `--open-app` solo abre un identificador que el propio hijo encuentra, igual y entero, en `shell:AppsFolder` (no texto libre ni rutas); `--open-web` solo abre URL `https://` sin espacios ni caracteres de control. `--install` solo descomprime en la carpeta de widgets lo que pasa la lista blanca del formato (ver `docs/hwidget-v0.md` §1) y pide confirmación antes. Cualquier otra cosa se ignora: el hijo no es un lanzador genérico.
 - CPU en reposo ≈ 0 %. Un planificador central con temporizadores; el proceso duerme cuando no hay trabajo.
 - Sin WebView ni motor web en el proceso residente. Dibujo por software (Direct2D/DirectWrite).
 - Solo Windows 11. No se da soporte a Windows 10.
@@ -93,5 +93,11 @@ Prototipo 5 (buscador: widget de acción con `action`, `input`, `list` y proveed
   - CPU media: 1,90 M ciclos/s (el P3 con la misma mezcla: 2,07 M).
   - **Pregunta abierta: no se puede afirmar ni descartar una fuga.** El patrón a escalones es el mismo que en el P3 y coincide con un montón que crece por fragmentación y se estabiliza, pero 1 h no basta. El recorte del conjunto de trabajo no lo descarta: las páginas de una fuga tampoco se tocan. Ver `docs/PROXIMOS-PASOS.md`.
 - Sin medir todavía: monitor donde aparece el panel y escalado 125/150 %.
+
+Prototipo 6 (instalar paquetes `.hwidget`: crate `zip`, proceso hijo `--install`, «Instalar widget…» en la bandeja), build release, 96 ppp, Windows 11, 18-12-2026. Tanda alterna main (`c3c79f4`, mismo código que el P5) / P6, 1 reloj + 1 monitor, conjunto de trabajo privado a los 60 s:
+- main: 4.956 y 5.088 KB; P6: 4.852 y 4.900 KB. Los mismos 40 módulos cargados. **El residente no cambia**: el zip solo se abre en el hijo.
+- Tras instalar 2 paquetes con el residente en marcha: 4.860 → 4.892 KB, sin módulos nuevos. El residente recarga y registra el atajo de un widget de acción recién instalado.
+- Binario: 533,5 KB (546.304 B), +141 KB sobre el P5, casi todo el crate `zip` (medido antes en +137 KB). Dependencias nuevas: `zip` 9 sin funciones por defecto (solo `deflate-flate2`) y `flate2` con `rust_backend` (`miniz_oxide`, Rust puro). Arrastran `crc32fast`, `indexmap`, `typed-path`, `getrandom`, `zeroize` y `memchr`.
+- Lección: `Compress-Archive` de Windows PowerShell 5.1 escribe `\` como separador en el zip. Se acepta como `/`; cada parte del nombre pasa igual por la lista blanca.
 
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

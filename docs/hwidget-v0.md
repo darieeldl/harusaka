@@ -25,6 +25,51 @@ mi-widget.hwidget
   No se admiten `..`, rutas absolutas ni enlaces.
 - Durante el desarrollo el motor también acepta una carpeta descomprimida con
   la misma estructura (así se carga `examples/clock`).
+- `preview.png` es una imagen PNG de hasta 1 MB, idealmente una captura del
+  widget a su tamaño en 96 ppp.
+
+### Reglas del zip
+
+Un paquete viene de terceros, así que se comprueba entero antes de escribir
+nada; si algo falla, no se instala nada y se avisa con el motivo.
+
+- Solo se admiten `widget.json`, `preview.png` y la carpeta `assets/` con lo
+  que tenga dentro (hasta 8 niveles de carpetas). Cualquier otro archivo
+  rechaza el paquete, en vez de ignorarse.
+- Cada nombre usa solo letras y cifras ASCII, `.`, `-` y `_` (hasta 64
+  caracteres), y no empieza ni acaba en punto. Tampoco puede ser un nombre de
+  dispositivo de Windows (`con`, `nul`, `com1`…), con o sin extensión. Esto
+  excluye `..`, rutas absolutas, unidades (`C:`) y flujos de NTFS (`a:b`).
+  Como separador vale `/` y también `\`, que es lo que escribe
+  `Compress-Archive` en Windows PowerShell 5.1.
+- No se admiten enlaces, entradas cifradas ni dos nombres que solo difieren
+  en mayúsculas.
+- Compresión: sin comprimir o deflate.
+- Los límites de tamaño (§7) se cuentan al descomprimir, no según lo que
+  declara el zip: una «bomba zip» se corta en cuanto pasa del límite.
+
+### Instalar
+
+Instalar un `.hwidget` es descomprimirlo en la carpeta de widgets. El motor
+residente sigue leyendo carpetas: nunca abre un zip.
+
+- Se instala abriendo el archivo con `harusaka.exe` (doble clic si está
+  asociado, o arrastrarlo sobre el ejecutable) o desde «Instalar widget…» en
+  el menú de la bandeja. Lo hace un proceso hijo de corta vida
+  (`harusaka.exe --install [archivo]`), que no pasa por la detección de
+  instancia única.
+- El hijo comprueba el paquete, lo descomprime en
+  `%APPDATA%\Harusaka\instalando` (fuera de la carpeta de widgets, para que
+  una recarga no lo vea a medias) y pide confirmación con el nombre, la
+  versión y el `id`.
+- La carpeta destino se llama como el `id`. Si ya hay un widget con el mismo
+  `id` (en cualquier subcarpeta), se sustituye en su sitio, y el diálogo lo
+  dice con la versión anterior. La versión anterior se aparta con un cambio de
+  nombre y solo se borra cuando la nueva ya está en su sitio. Si eso falla,
+  la anterior vuelve a su lugar.
+- Al terminar, el hijo pide al residente que recargue los widgets; si no está
+  en marcha, lo arranca. Un widget de acción no se ve al instalarlo, así que
+  el hijo dice con qué atajo se abre.
 
 ### Carpeta de widgets
 
@@ -69,9 +114,9 @@ esté vacía) no la toca.
 | Clave         | Tipo    | Obligatoria | Descripción |
 |---------------|---------|-------------|-------------|
 | `format`      | número  | sí          | Versión del formato. Este documento define `0`. Un motor rechaza los formatos que no conoce. |
-| `id`          | texto   | sí          | Identificador único en notación de dominio invertido (`dev.autor.nombre`). |
+| `id`          | texto   | sí          | Identificador único en notación de dominio invertido (`dev.autor.nombre`): dos o más partes separadas por puntos, con minúsculas ASCII, cifras, `-` y `_`, hasta 100 caracteres. Al instalar es el nombre de la carpeta, por eso solo minúsculas. |
 | `name`        | texto   | sí          | Nombre visible. |
-| `version`     | texto   | sí          | Versión del widget (SemVer). |
+| `version`     | texto   | sí          | Versión del widget (SemVer), de 1 a 64 caracteres. |
 | `size`        | objeto  | sí          | `{ "w": …, "h": … }` en píxeles lógicos (96 ppp); el motor escala según los ppp del monitor. |
 | `surface`     | texto   | no          | Fondo del widget. `glass` (por defecto): panel oscuro translúcido con esquinas redondeadas y borde sutil. Previstos: `solid`, `none`. |
 | `permissions` | objeto  | no          | Ver §6. Sin esta clave, el widget no tiene acceso a red. |
@@ -244,6 +289,9 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Búsqueda escrita en `input`         | 256 caracteres |
 | Aplicaciones que lee `apps`         | 4000 |
 | Peso total de `assets/`             | 2 MB; no se admiten enlaces simbólicos |
+| Paquete `.hwidget` en disco          | 4 MB |
+| Entradas del zip                    | 256 |
+| `preview.png`                       | 1 MB |
 | Imagen decodificada                 | se reduce al tamaño final al cargar; máximo 1024×1024 (propuesto) |
 | Respuesta de `http-json`            | 256 KB (propuesto) |
 
@@ -256,14 +304,14 @@ anteriores que soporte.
 
 ---
 
-## Anexo: estado de la implementación (Prototipo 5)
+## Anexo: estado de la implementación (Prototipo 6)
 
 El motor actual implementa lo que usan `examples/clock`, `examples/system` y
 `examples/search`: `column`, `row`, `text`, `bar`, `ring`, `input`, `list`;
 los cuatro estilos; `surface: "glass"`; `size`; `action`; proveedores `time`
 (`hh`, `mm`, `ss`, `date_long`) y `system` (`cpu`, `mem`, `mem_mb`,
-`disk_free`) con `every`, y `apps`; y la carpeta de widgets. Lee carpetas
-(todavía no el zip). Cualquier otro componente, estilo o proveedor produce un
+`disk_free`) con `every`, y `apps`; la carpeta de widgets y la instalación
+de paquetes `.hwidget` (§1). Cualquier otro componente, estilo o proveedor produce un
 error de carga claro («aún no implementado»).
 
 Sobre `apps`: leer `shell:AppsFolder` y abrir una aplicación carga en el
@@ -297,3 +345,12 @@ de comprobación es:
 Coste: unos 24 KB de binario. En memoria no hay diferencia apreciable,
 porque el JSON se analiza una vez al cargar y el árbol de valores se libera
 en cuanto se construye el widget.
+
+### Lectura del paquete
+
+El zip lo lee el crate `zip` (solo deflate, con `miniz_oxide`, en Rust puro),
+no un lector propio. Encima van las reglas de §1: una lista blanca de rutas y
+los límites contados al descomprimir. Coste: unos 137 KB de binario. En el
+residente no cuesta memoria, porque el zip solo se abre en el proceso hijo
+que instala: con 1 reloj + 1 monitor, el conjunto de trabajo privado a los
+60 s es el mismo que antes, y se cargan los mismos 40 módulos.
