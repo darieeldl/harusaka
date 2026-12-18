@@ -24,6 +24,15 @@ use crate::view::{Gfx, View};
 use crate::widget::{Node, Num, Provider, Seg, Style, Widget};
 
 pub const TIMER_ID: usize = 1;
+/// Temporizador de un solo disparo para releer el fondo de escritorio tras
+/// un aviso de cambio (registro, `WM_SETTINGCHANGE` o `WM_DISPLAYCHANGE`).
+/// No se puede releer dentro de `WM_SETTINGCHANGE`: llega como mensaje
+/// enviado desde otro proceso, y COM rechaza ahí la llamada al Explorador
+/// (`RPC_E_CANTCALLOUT_ININPUTSYNCCALL`). El retardo agrupa además los
+/// avisos seguidos (Windows escribe varios valores) y deja a Windows
+/// terminar de escribir.
+pub const BACKDROP_TIMER_ID: usize = 2;
+pub const BACKDROP_DELAY_MS: u32 = 500;
 pub const WIDGET_CLASS: PCWSTR = w!("HarusakaWidget");
 /// Distancia al borde del área de trabajo y separación entre widgets (DIP).
 const MARGIN: f32 = 24.0;

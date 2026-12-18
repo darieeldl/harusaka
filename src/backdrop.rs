@@ -9,10 +9,19 @@
 //! Solo se rehace cuando cambia el fondo o la disposición de monitores. Con
 //! un modo de ajuste que no sea Rellenar ni Estirar, sin imagen o ante
 //! cualquier error, no hay mapa y los widgets usan el panel oscuro de siempre.
+//!
+//! Cómo se sabe que cambió el fondo: Configuración (IDesktopWallpaper) no
+//! difunde `WM_SETTINGCHANGE`; solo lo hace la API antigua
+//! (`SystemParametersInfo`). Lo que sí ocurre siempre es que Windows reescribe
+//! `HKCU\Control Panel\Desktop` (ruta y modo), unos 250 ms después. Por eso se
+//! vigila esa clave con [`DesktopWatch`], un aviso del registro por evento:
+//! sin sondeo.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Registry::*;
+use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::*;
 use windows::core::*;
 
@@ -84,6 +93,70 @@ pub fn update(current: &mut Option<Backdrop>, scale: f32) -> bool {
     *current = None;
     *current = wp.and_then(|wp| Backdrop::build(wp, scale));
     true
+}
+
+/// Aviso de cambios en `HKCU\Control Panel\Desktop`: su evento se activa
+/// cuando Windows escribe un valor de la clave. Cada aviso sirve una vez;
+/// hay que volver a armarlo con [`DesktopWatch::arm`].
+pub struct DesktopWatch {
+    key: HKEY,
+    event: HANDLE,
+}
+
+impl DesktopWatch {
+    /// Abre la clave y arma el primer aviso. `None` si algo falla: entonces
+    /// solo quedan `WM_SETTINGCHANGE` y `WM_DISPLAYCHANGE`.
+    pub fn new() -> Option<Self> {
+        unsafe {
+            let mut key = HKEY::default();
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!("Control Panel\\Desktop"),
+                None,
+                KEY_NOTIFY,
+                &mut key,
+            )
+            .ok()
+            .ok()?;
+            let event = match CreateEventW(None, false, false, None) {
+                Ok(e) => e,
+                Err(_) => {
+                    let _ = RegCloseKey(key);
+                    return None;
+                }
+            };
+            let watch = Self { key, event };
+            watch.arm().then_some(watch)
+        }
+    }
+
+    /// Evento que se activa con el próximo cambio (de reinicio automático).
+    pub fn event(&self) -> HANDLE {
+        self.event
+    }
+
+    /// Pide el próximo aviso. `false` si Windows lo rechaza.
+    pub fn arm(&self) -> bool {
+        unsafe {
+            RegNotifyChangeKeyValue(
+                self.key,
+                false,
+                REG_NOTIFY_CHANGE_LAST_SET,
+                Some(self.event),
+                true,
+            )
+            .is_ok()
+        }
+    }
+}
+
+impl Drop for DesktopWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = RegCloseKey(self.key);
+            let _ = CloseHandle(self.event);
+        }
+    }
 }
 
 /// COM inicializado en este hilo mientras vive el valor. Todos los objetos

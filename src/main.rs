@@ -32,7 +32,7 @@ use std::path::PathBuf;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -144,13 +144,34 @@ fn run(dir: PathBuf) -> Result<()> {
         HOST.with(|h| *h.borrow_mut() = Some(Host { tray, dir }));
         let gfx = Gfx::new(dpi as f32 / 96.0)?;
         APP.with(|a| *a.borrow_mut() = Some(App::new(host, gfx)));
+        // Antes de cargar, para no perder un cambio de fondo mientras tanto.
+        let watch = backdrop::DesktopWatch::new();
         reload();
 
+        // Como `GetMessage`, pero despierta también con el aviso del registro
+        // (el proceso sigue dormido mientras no pase nada). Un aviso durante
+        // un menú o un cuadro de diálogo queda pendiente en el evento.
+        let events: Vec<HANDLE> = watch.iter().map(|w| w.event()).collect();
+        let events = (!events.is_empty()).then_some(events.as_slice());
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        'run: loop {
+            let woke =
+                MsgWaitForMultipleObjectsEx(events, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if events.is_some() && woke == WAIT_OBJECT_0 {
+                if let Some(w) = &watch {
+                    w.arm();
+                }
+                schedule_backdrop(host);
+            }
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    break 'run;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
+        drop(watch);
         // Fuera del préstamo: `DestroyWindow` vuelve a entrar en `wndproc`.
         let app = APP.with(|a| a.borrow_mut().take());
         drop(app);
@@ -205,6 +226,20 @@ fn warn(msg: &str) {
         );
     }
     BUSY.set(busy);
+}
+
+/// Pide releer el fondo de escritorio (y rehacer el mapa del panel glass si
+/// de verdad cambió) dentro de `app::BACKDROP_DELAY_MS`, fuera del aviso que
+/// lo pidió. Un aviso nuevo antes de tiempo solo rearma el mismo temporizador.
+fn schedule_backdrop(host: HWND) {
+    unsafe {
+        SetTimer(
+            Some(host),
+            app::BACKDROP_TIMER_ID,
+            app::BACKDROP_DELAY_MS,
+            None,
+        );
+    }
 }
 
 /// Ejecuta `f` sobre la aplicación, si no está ya en uso (un mensaje
@@ -265,15 +300,20 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 with_app(App::invalidate);
                 LRESULT(0)
             }
-            // Cambió el fondo de escritorio o los monitores: rehacer el mapa
-            // del panel glass (solo si de verdad es otro).
+            // Cambió el fondo (con la API antigua; Configuración avisa por
+            // el registro, ver el bucle de `run`) o los monitores.
             WM_SETTINGCHANGE if wp.0 == SPI_SETDESKWALLPAPER.0 as usize => {
-                with_app(App::backdrop_changed);
+                schedule_backdrop(hwnd);
                 LRESULT(0)
             }
             WM_DISPLAYCHANGE => {
-                with_app(App::backdrop_changed);
+                schedule_backdrop(hwnd);
                 DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            WM_TIMER if wp.0 == app::BACKDROP_TIMER_ID => {
+                let _ = KillTimer(Some(hwnd), app::BACKDROP_TIMER_ID);
+                with_app(App::backdrop_changed);
+                LRESULT(0)
             }
             tray::CALLBACK_MSG => {
                 // Con NOTIFYICON_VERSION_4: evento en LOWORD(lp), punto en wp.
