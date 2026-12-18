@@ -94,7 +94,7 @@ fn main() {
         }
     }
     if !single_instance() {
-        return; // ya hay un Harusaka en marcha
+        return already_running();
     }
     // Con argumento: otra carpeta de widgets, o la de un solo widget.
     let dir = match std::env::args_os().nth(1) {
@@ -119,6 +119,21 @@ fn single_instance() -> bool {
             // Sin mutex no se puede saber; mejor arrancar que no hacerlo.
             Err(_) => true,
         }
+    }
+}
+
+/// Se abrió una segunda copia: se avisa (antes salía sin decir nada y
+/// parecía que no había pasado nada) y se sale. La copia en marcha no se toca.
+fn already_running() {
+    unsafe {
+        MessageBoxW(
+            None,
+            w!(
+                "Harusaka ya está en marcha.\n\nSus opciones (recargar widgets, salir) están en su icono de la bandeja del sistema, junto al reloj de Windows. Si no lo ves, abre la flecha de iconos ocultos."
+            ),
+            w!("Harusaka"),
+            MB_ICONINFORMATION | MB_OK | MB_SETFOREGROUND,
+        );
     }
 }
 
@@ -227,20 +242,35 @@ fn reload() {
         let mut a = a.try_borrow_mut().ok()?;
         Some(a.as_mut()?.load(entries))
     });
-    let Some((errors, retired)) = res else {
+    let Some((errors, notices, retired)) = res else {
         return;
     };
     // Las ventanas viejas se destruyen fuera del préstamo.
     drop(retired);
-    if !errors.is_empty() {
-        let n = errors.len();
-        let head = if n == 1 {
-            "Un widget no se pudo cargar:".to_owned()
-        } else {
-            format!("{n} widgets no se pudieron cargar:")
-        };
-        warn(&format!("{head}\n\n{}", errors.join("\n\n")));
+    if let Some(msg) = load_message(&errors, &notices) {
+        warn(&msg);
     }
+}
+
+/// Texto del aviso tras cargar: primero los widgets que no se cargaron y
+/// después los que se cargaron con algún problema. `None` si no hay nada.
+fn load_message(errors: &[String], notices: &[String]) -> Option<String> {
+    let mut parts = Vec::new();
+    if !errors.is_empty() {
+        let head = match errors.len() {
+            1 => "Un widget no se pudo cargar:".to_owned(),
+            n => format!("{n} widgets no se pudieron cargar:"),
+        };
+        parts.push(format!("{head}\n\n{}", errors.join("\n\n")));
+    }
+    if !notices.is_empty() {
+        let head = match notices.len() {
+            1 => "Un widget se cargó, pero con un problema:".to_owned(),
+            n => format!("{n} widgets se cargaron, pero con problemas:"),
+        };
+        parts.push(format!("{head}\n\n{}", notices.join("\n\n")));
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n\n"))
 }
 
 /// Aviso no fatal. Se llama sin préstamos activos: el cuadro de diálogo tiene
@@ -414,5 +444,27 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load_message;
+
+    #[test]
+    fn load_messages() {
+        assert_eq!(load_message(&[], &[]), None);
+        let e = ["a:\nJSON no válido".to_owned()];
+        let n = [
+            "b:\natajo ocupado".to_owned(),
+            "c:\natajo ocupado".to_owned(),
+        ];
+        assert_eq!(
+            load_message(&e, &[]).unwrap(),
+            "Un widget no se pudo cargar:\n\na:\nJSON no válido"
+        );
+        let both = load_message(&e, &n).unwrap();
+        assert!(both.starts_with("Un widget no se pudo cargar:"));
+        assert!(both.contains("2 widgets se cargaron, pero con problemas:\n\nb:"));
     }
 }
