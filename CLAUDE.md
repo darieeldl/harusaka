@@ -2,6 +2,11 @@
 
 Gestor de widgets de escritorio para Windows 11. Extremadamente ligero (RAM y CPU casi nulos), widgets declarativos, código abierto.
 
+## Por qué existe Harusaka
+Hacer que tener un escritorio bonito sea fácil y casi gratis en recursos. Código y formato abiertos: la comunidad crea y comparte, nosotros ponemos las herramientas y los límites que mantienen seguros a todos.
+
+Regla de decisión: ¿esto hace más fácil crear un widget bonito, sin gastar RAM ni CPU?
+
 ## Objetivos no negociables
 - Un solo proceso residente (`harusaka.exe`). Presupuesto: 15–25 MB de memoria privada; techo duro de 40 MB con widgets de terceros.
 - CPU en reposo ≈ 0 %. Un planificador central con temporizadores; el proceso duerme cuando no hay trabajo.
