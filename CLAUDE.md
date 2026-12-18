@@ -9,6 +9,8 @@ Regla de decisión: ¿esto hace más fácil crear un widget bonito, sin gastar R
 
 ## Objetivos no negociables
 - Un solo proceso residente (`harusaka.exe`). Presupuesto: 15–25 MB de memoria privada; techo duro de 40 MB con widgets de terceros.
+  - Excepción: procesos hijo de corta vida para el buscador (`harusaka.exe --list-apps`, `--open-app`, `--open-web`). Leer `shell:AppsFolder` y abrir apps carga en el proceso el Shell y el repositorio de apps de la Store, y Windows no descarga esas bibliotecas al cerrar COM (en el residente dejaban +1,8 MB tras el primer uso). El hijo hace una sola cosa, sale y se lleva esa memoria. Nunca queda nada residente aparte de `harusaka.exe`.
+  - Los hijos se atienden antes de la detección de instancia única: ni crean ni consultan el mutex. `--open-app` solo abre un identificador que el propio hijo encuentra, igual y entero, en `shell:AppsFolder` (no texto libre ni rutas); `--open-web` solo abre URL `https://` sin espacios ni caracteres de control. Cualquier otra cosa se ignora: el hijo no es un lanzador genérico.
 - CPU en reposo ≈ 0 %. Un planificador central con temporizadores; el proceso duerme cuando no hay trabajo.
 - Sin WebView ni motor web en el proceso residente. Dibujo por software (Direct2D/DirectWrite).
 - Solo Windows 11. No se da soporte a Windows 10.
@@ -70,5 +72,15 @@ Prototipo 4 (panel glass con el fondo de escritorio desenfocado: IDesktopWallpap
 - Lecciones (medidas por separado, bytes privados a los 60 s):
   - Dejar COM abierto todo el proceso tras usar WIC mantiene WIC cargado: +1,5 MB. Se abre COM solo mientras se rehace el mapa.
   - Pintar cualquier bitmap con Direct2D por software (pincel de bitmap, escalado o no) cuesta ~1,7 MB. El fondo se compone a mano en la DIB, debajo de lo que pinta Direct2D y solo en la región repintada.
+
+Prototipo 5 (buscador: widget de acción con `action`, `input`, `list` y proveedor `apps`; Alt+Shift+Espacio), build release, 96 ppp, Windows 11, 18-12-2026. 1 reloj + 1 monitor + el buscador:
+- **Estas cifras solo valen dentro de su tanda** (la misma sesión y el mismo binario). No se comparan con otras: con 1 reloj + 1 monitor, main marcó 5.424 KB (otra instancia, a los ~5 min) y el P4 de este documento, 4.948 KB. Comparar el P5 con main exige una tanda nueva de los dos.
+- Conjunto de trabajo privado con el buscador cerrado, a los 60 s: 5.128 KB. Sin ventana ni lista mientras está cerrado, y el atajo lo vigila Windows (`RegisterHotKey`), así que no se espera coste en reposo; falta confirmarlo contra main en la misma tanda.
+- Abierto, con resultados: 6.536 KB (+1,4 MB, solo mientras está abierto).
+- Tras usarlo 5 veces y cerrarlo: 5.880 KB (+750 KB que se quedan, sin crecer entre usos). Son las bibliotecas de entrada de texto de Windows (`MSCTF`, `textinputframework`), que se cargan al dar el foco del teclado a la ventana y hacen falta para escribir (también con IME).
+- Leer las apps: 209 ms en un proceso hijo (144 apps).
+- Binario: 394 KB (403.456 B). Sin dependencias nuevas (característica `Win32_UI_Input_KeyboardAndMouse` del crate `windows`). El P4 pesaba 262,5 KB: la mayor parte del aumento es `std::process`, que lanza los procesos hijo (~90 KB).
+- Lección: leer `shell:AppsFolder` y abrir apps con `ShellExecute` carga el Shell y el repositorio de apps de la Store (`StateRepository`, `appresolver`…), y Windows no los descarga al cerrar COM: el proceso residente se quedaba en +1,8 MB tras el primer uso. Ahora lo hacen procesos hijo de corta vida (ver la excepción en «Objetivos no negociables»).
+- Sin medir todavía (en `docs/PROXIMOS-PASOS.md`): CPU en reposo con el buscador cerrado y tras usarlo, ~20 usos seguidos, atajo ocupado por otra app, monitor donde aparece el panel y escalado 125/150 %.
 
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

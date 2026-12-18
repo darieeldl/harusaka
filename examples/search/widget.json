@@ -1,0 +1,21 @@
+{
+  "format": 0,
+  "id": "dev.harusaka.search",
+  "name": "Search",
+  "version": "1.0.0",
+  "size": { "w": 560, "h": 372 },
+  "action": {
+    "hotkey": "Alt+Shift+Space",
+    "web": "https://www.google.com/search?q={query}"
+  },
+  "data": {
+    "apps": { "provider": "apps" }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "input", "placeholder": "Buscar apps o en la web" },
+      { "type": "list", "items": "apps", "max": 7 }
+    ]
+  }
+}

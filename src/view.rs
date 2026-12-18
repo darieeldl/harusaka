@@ -54,11 +54,23 @@ struct StyleDef {
 }
 
 /// Indexado por `Style as usize`.
-const STYLES: [StyleDef; 2] = [
+const STYLES: [StyleDef; 4] = [
     StyleDef {
         family: w!("Segoe UI Variable Display"),
         weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
         size: 48.0,
+        color: rgba(1.0, 1.0, 1.0, 0.96),
+    },
+    StyleDef {
+        family: w!("Segoe UI Variable Display"),
+        weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        size: 20.0,
+        color: rgba(1.0, 1.0, 1.0, 0.96),
+    },
+    StyleDef {
+        family: w!("Segoe UI Variable Text"),
+        weight: DWRITE_FONT_WEIGHT_REGULAR,
+        size: 14.0,
         color: rgba(1.0, 1.0, 1.0, 0.96),
     },
     StyleDef {
@@ -78,9 +90,9 @@ const fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
 /// Recursos de dibujo compartidos por todas las ventanas.
 pub struct Gfx {
     scale: f32,
-    d2d: ID2D1Factory,
-    dw: IDWriteFactory,
-    formats: [IDWriteTextFormat; 2],
+    pub(crate) d2d: ID2D1Factory,
+    pub(crate) dw: IDWriteFactory,
+    pub(crate) formats: [IDWriteTextFormat; 4],
     /// Extremos redondeados para el arco de los anillos.
     round: ID2D1StrokeStyle,
 }
@@ -88,13 +100,13 @@ pub struct Gfx {
 /// Render target de una ventana, enlazado una sola vez a su DIB, y sus
 /// pinceles (que dependen del render target). Volver a enlazar un render
 /// target compartido en cada repintado costaba ~40 % más CPU por tic.
-struct Target {
-    rt: ID2D1DCRenderTarget,
-    bg: ID2D1SolidColorBrush,
-    edge: ID2D1SolidColorBrush,
+pub(crate) struct Target {
+    pub(crate) rt: ID2D1DCRenderTarget,
+    pub(crate) bg: ID2D1SolidColorBrush,
+    pub(crate) edge: ID2D1SolidColorBrush,
     track: ID2D1SolidColorBrush,
-    accent: ID2D1SolidColorBrush,
-    brushes: [ID2D1SolidColorBrush; 2],
+    pub(crate) accent: ID2D1SolidColorBrush,
+    pub(crate) brushes: [ID2D1SolidColorBrush; 4],
 }
 
 impl Target {
@@ -127,7 +139,12 @@ impl Target {
                 edge: brush(&GLASS_EDGE)?,
                 track: brush(&TRACK)?,
                 accent: brush(&ACCENT)?,
-                brushes: [brush(&STYLES[0].color)?, brush(&STYLES[1].color)?],
+                brushes: [
+                    brush(&STYLES[0].color)?,
+                    brush(&STYLES[1].color)?,
+                    brush(&STYLES[2].color)?,
+                    brush(&STYLES[3].color)?,
+                ],
                 rt,
             })
         }
@@ -177,7 +194,12 @@ impl Gfx {
             )?;
             Ok(Self {
                 scale,
-                formats: [format(&STYLES[0])?, format(&STYLES[1])?],
+                formats: [
+                    format(&STYLES[0])?,
+                    format(&STYLES[1])?,
+                    format(&STYLES[2])?,
+                    format(&STYLES[3])?,
+                ],
                 round,
                 d2d,
                 dw,
@@ -189,7 +211,7 @@ impl Gfx {
         self.scale
     }
 
-    fn px(&self, dip: f32) -> f32 {
+    pub(crate) fn px(&self, dip: f32) -> f32 {
         (dip * self.scale).round()
     }
 }
@@ -222,60 +244,24 @@ struct TextCache {
     base: f32,
 }
 
-pub struct View {
-    hwnd: HWND,
+/// Superficie de dibujo de una ventana con capas: DIB de 32 bpp con alfa
+/// premultiplicado, render target por software enlazado a ella y la
+/// posición y el tamaño con que se entrega al compositor. La comparten los
+/// widgets del escritorio y los de acción.
+pub(crate) struct Canvas {
+    pub(crate) hwnd: HWND,
     mem_dc: HDC,
     dib: HBITMAP,
-    size: SIZE,
-    pos: POINT,
-    t: Target,
+    pub(crate) size: SIZE,
+    pub(crate) pos: POINT,
+    pub(crate) t: Target,
     /// Píxeles de la DIB (BGRA premultiplicado), para componer el fondo.
-    bits: *mut u32,
-    /// Fondo de escritorio desenfocado bajo la ventana, ya con la forma del
-    /// panel (BGRA premultiplicado, del tamaño de la ventana), o `None` para
-    /// el panel translúcido sin fondo. Se compone debajo de lo que dibuja
-    /// Direct2D: pintar bitmaps con Direct2D por software cargaba ~1,7 MB.
-    glass: Option<Vec<u32>>,
-    panel: ID2D1RoundedRectangleGeometry,
-    /// Radio de las esquinas del panel, en píxeles.
-    radius: f32,
-    max_text_w: f32,
-    frames: Vec<Frame>,
-    /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
-    old_frames: Vec<Frame>,
-    /// Búfer UTF-16 reutilizado al crear layouts de texto.
-    wide: Vec<u16>,
-    /// Textos y etiquetas de anillo, por nodo.
-    texts: Vec<Option<TextCache>>,
-    /// Valor (0–100) de barras y anillos, por nodo. NaN = sin dibujar aún.
-    values: Vec<f32>,
+    pub(crate) bits: *mut u32,
 }
 
-impl View {
-    pub fn new(
-        gfx: &Gfx,
-        hwnd: HWND,
-        widget: &Widget,
-        size: SIZE,
-        pos: POINT,
-        backdrop: Option<&Backdrop>,
-    ) -> Result<Self> {
-        let Surface::Glass = widget.surface;
+impl Canvas {
+    pub(crate) fn new(gfx: &Gfx, hwnd: HWND, size: SIZE, pos: POINT) -> Result<Self> {
         unsafe {
-            let r = RADIUS * gfx.scale;
-            // Medio píxel hacia dentro para que el borde de 1 px quede nítido.
-            let panel = gfx.d2d.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: 0.5,
-                    top: 0.5,
-                    right: size.cx as f32 - 0.5,
-                    bottom: size.cy as f32 - 0.5,
-                },
-                radiusX: r,
-                radiusY: r,
-            })?;
-
-            // DIB de 32 bpp con alfa premultiplicado: el destino del render por software.
             let screen = GetDC(None);
             let mem_dc = CreateCompatibleDC(Some(screen));
             ReleaseDC(None, screen);
@@ -309,8 +295,7 @@ impl View {
                     return Err(e);
                 }
             };
-            let n = widget.nodes.len();
-            let mut view = Self {
+            Ok(Self {
                 hwnd,
                 mem_dc,
                 dib,
@@ -318,28 +303,128 @@ impl View {
                 pos,
                 t,
                 bits: bits.cast(),
-                glass: None,
-                panel,
-                radius: r,
-                max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
-                frames: vec![Frame::default(); n],
-                old_frames: vec![Frame::default(); n],
-                wide: Vec::new(),
-                texts: (0..n).map(|_| None).collect(),
-                values: vec![f32::NAN; n],
-            };
-            view.set_backdrop(backdrop);
-            Ok(view)
+            })
         }
+    }
+
+    /// Envía la DIB al compositor. `dirty` limita la copia a la región cambiada.
+    pub(crate) fn present(&self, dirty: Option<RECT>) -> Result<()> {
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let src = POINT::default();
+        let dirty_ptr = dirty
+            .as_ref()
+            .map_or(std::ptr::null(), |r| r as *const RECT);
+        let info = UPDATELAYEREDWINDOWINFO {
+            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            hdcDst: HDC::default(),
+            pptDst: &self.pos,
+            psize: &self.size,
+            hdcSrc: self.mem_dc,
+            pptSrc: &src,
+            crKey: COLORREF(0),
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: dirty_ptr,
+        };
+        unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info).ok() }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteDC(self.mem_dc);
+            let _ = DeleteObject(self.dib.into());
+        }
+    }
+}
+
+/// Forma del panel: rectángulo redondeado del tamaño de la ventana, medio
+/// píxel hacia dentro para que el borde de 1 px quede nítido. Devuelve
+/// también el radio en píxeles.
+pub(crate) fn panel_geometry(
+    gfx: &Gfx,
+    size: SIZE,
+) -> Result<(ID2D1RoundedRectangleGeometry, f32)> {
+    let r = RADIUS * gfx.scale;
+    let g = unsafe {
+        gfx.d2d.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: 0.5,
+                top: 0.5,
+                right: size.cx as f32 - 0.5,
+                bottom: size.cy as f32 - 0.5,
+            },
+            radiusX: r,
+            radiusY: r,
+        })?
+    };
+    Ok((g, r))
+}
+
+pub struct View {
+    c: Canvas,
+    /// Fondo de escritorio desenfocado bajo la ventana, ya con la forma del
+    /// panel (BGRA premultiplicado, del tamaño de la ventana), o `None` para
+    /// el panel translúcido sin fondo. Se compone debajo de lo que dibuja
+    /// Direct2D: pintar bitmaps con Direct2D por software cargaba ~1,7 MB.
+    glass: Option<Vec<u32>>,
+    panel: ID2D1RoundedRectangleGeometry,
+    /// Radio de las esquinas del panel, en píxeles.
+    radius: f32,
+    max_text_w: f32,
+    frames: Vec<Frame>,
+    /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
+    old_frames: Vec<Frame>,
+    /// Búfer UTF-16 reutilizado al crear layouts de texto.
+    wide: Vec<u16>,
+    /// Textos y etiquetas de anillo, por nodo.
+    texts: Vec<Option<TextCache>>,
+    /// Valor (0–100) de barras y anillos, por nodo. NaN = sin dibujar aún.
+    values: Vec<f32>,
+}
+
+impl View {
+    pub fn new(
+        gfx: &Gfx,
+        hwnd: HWND,
+        widget: &Widget,
+        size: SIZE,
+        pos: POINT,
+        backdrop: Option<&Backdrop>,
+    ) -> Result<Self> {
+        let Surface::Glass = widget.surface;
+        let (panel, radius) = panel_geometry(gfx, size)?;
+        let c = Canvas::new(gfx, hwnd, size, pos)?;
+        let n = widget.nodes.len();
+        let mut view = Self {
+            c,
+            glass: None,
+            panel,
+            radius,
+            max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
+            frames: vec![Frame::default(); n],
+            old_frames: vec![Frame::default(); n],
+            wide: Vec::new(),
+            texts: (0..n).map(|_| None).collect(),
+            values: vec![f32::NAN; n],
+        };
+        view.set_backdrop(backdrop);
+        Ok(view)
     }
 
     /// Toma del mapa compartido la capa de fondo que queda bajo la ventana
     /// (se calcula una vez por posición). Sin mapa, el panel queda
     /// translúcido sin fondo. No repinta.
     pub fn set_backdrop(&mut self, backdrop: Option<&Backdrop>) {
-        let (w, h, r) = (self.size.cx as f32, self.size.cy as f32, self.radius);
-        self.glass =
-            backdrop.and_then(|b| b.under(self.pos, self.size, |x, y| panel_cover(x, y, w, h, r)));
+        let (w, h, r) = (self.c.size.cx as f32, self.c.size.cy as f32, self.radius);
+        self.glass = backdrop
+            .and_then(|b| b.under(self.c.pos, self.c.size, |x, y| panel_cover(x, y, w, h, r)));
     }
 
     /// Cambia el texto de un nodo. Devuelve `true` si era distinto.
@@ -413,7 +498,7 @@ impl View {
         let root = self.frames[0];
         let pad = gfx.px(PADDING);
         // Arriba a la izquierda en horizontal; centrado en vertical.
-        let y = ((self.size.cy as f32 - root.h) / 2.0).round().max(pad);
+        let y = ((self.c.size.cy as f32 - root.h) / 2.0).round().max(pad);
         self.place(gfx, widget, 0, pad, y);
 
         let dirty = if full {
@@ -451,6 +536,7 @@ impl View {
                 },
                 None => Frame::default(),
             },
+            Node::Input { .. } | Node::List { .. } => Frame::default(),
             Node::Bar(_) => Frame {
                 w: self.max_text_w.floor(),
                 h: gfx.px(BAR_H) + 2.0 * gfx.px(BAR_PAD),
@@ -526,7 +612,11 @@ impl View {
         self.frames[i].x = x;
         self.frames[i].y = y;
         match &widget.nodes[i] {
-            Node::Text { .. } | Node::Bar(_) | Node::Ring { .. } => {}
+            Node::Text { .. }
+            | Node::Bar(_)
+            | Node::Ring { .. }
+            | Node::Input { .. }
+            | Node::List { .. } => {}
             Node::Column(kids) => {
                 let gap = gfx.px(COLUMN_GAP);
                 let mut cy = y;
@@ -573,14 +663,15 @@ impl View {
                 ],
                 None => shape,
             },
-            Node::Column(_) | Node::Row(_) => return None,
+            // `input` y `list` solo van en widgets de acción (ver `search`).
+            Node::Column(_) | Node::Row(_) | Node::Input { .. } | Node::List { .. } => return None,
         };
         // Más 1 px de suavizado.
         Some(D2D_RECT_F {
             left: (l - 1.0).floor().max(0.0),
             top: (t - 1.0).floor().max(0.0),
-            right: (r + 1.0).ceil().min(self.size.cx as f32),
-            bottom: (b + 1.0).ceil().min(self.size.cy as f32),
+            right: (r + 1.0).ceil().min(self.c.size.cx as f32),
+            bottom: (b + 1.0).ceil().min(self.c.size.cy as f32),
         })
     }
 
@@ -589,10 +680,10 @@ impl View {
         let clip = dirty.unwrap_or(D2D_RECT_F {
             left: 0.0,
             top: 0.0,
-            right: self.size.cx as f32,
-            bottom: self.size.cy as f32,
+            right: self.c.size.cx as f32,
+            bottom: self.c.size.cy as f32,
         });
-        let (tg, rt) = (&self.t, &self.t.rt);
+        let (tg, rt) = (&self.c.t, &self.c.t.rt);
         unsafe {
             rt.BeginDraw();
             rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -640,16 +731,16 @@ impl View {
         // Direct2D dibuja directamente en la DIB: el fondo se compone debajo,
         // solo en lo repintado (fuera, la DIB conserva la composición anterior).
         if let Some(glass) = &self.glass {
-            let n = self.size.cx as usize * self.size.cy as usize;
+            let n = self.c.size.cx as usize * self.c.size.cy as usize;
             unsafe {
                 let _ = GdiFlush();
                 // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
                 // como la vista; nadie más la toca mientras tanto.
-                let dst = std::slice::from_raw_parts_mut(self.bits, n);
-                backdrop::compose_under(dst, glass, self.size.cx as usize, rect);
+                let dst = std::slice::from_raw_parts_mut(self.c.bits, n);
+                backdrop::compose_under(dst, glass, self.c.size.cx as usize, rect);
             }
         }
-        self.present(dirty.map(|_| rect))
+        self.c.present(dirty.map(|_| rect))
     }
 
     fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32) {
@@ -667,9 +758,15 @@ impl View {
         };
         let fill = bar_fill(f.w, v);
         unsafe {
-            self.t.rt.FillRoundedRectangle(&pill(f.w), &self.t.track);
+            self.c
+                .t
+                .rt
+                .FillRoundedRectangle(&pill(f.w), &self.c.t.track);
             if fill > 0.0 {
-                self.t.rt.FillRoundedRectangle(&pill(fill), &self.t.accent);
+                self.c
+                    .t
+                    .rt
+                    .FillRoundedRectangle(&pill(fill), &self.c.t.accent);
             }
         }
     }
@@ -684,10 +781,17 @@ impl View {
             radiusY: r,
         };
         unsafe {
-            self.t.rt.DrawEllipse(&circle, &self.t.track, stroke, None);
+            self.c
+                .t
+                .rt
+                .DrawEllipse(&circle, &self.c.t.track, stroke, None);
             match ring_arc(v) {
                 Arc::None => {}
-                Arc::Full => self.t.rt.DrawEllipse(&circle, &self.t.accent, stroke, None),
+                Arc::Full => self
+                    .c
+                    .t
+                    .rt
+                    .DrawEllipse(&circle, &self.c.t.accent, stroke, None),
                 Arc::Part { sin, cos, large } => {
                     let path = gfx.d2d.CreatePathGeometry()?;
                     let sink = path.Open()?;
@@ -711,49 +815,14 @@ impl View {
                     });
                     sink.EndFigure(D2D1_FIGURE_END_OPEN);
                     sink.Close()?;
-                    self.t
+                    self.c
+                        .t
                         .rt
-                        .DrawGeometry(&path, &self.t.accent, stroke, &gfx.round);
+                        .DrawGeometry(&path, &self.c.t.accent, stroke, &gfx.round);
                 }
             }
         }
         Ok(())
-    }
-
-    /// Envía la DIB al compositor. `dirty` limita la copia a la región cambiada.
-    fn present(&self, dirty: Option<RECT>) -> Result<()> {
-        let blend = BLENDFUNCTION {
-            BlendOp: AC_SRC_OVER as u8,
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: AC_SRC_ALPHA as u8,
-        };
-        let src = POINT::default();
-        let dirty_ptr = dirty
-            .as_ref()
-            .map_or(std::ptr::null(), |r| r as *const RECT);
-        let info = UPDATELAYEREDWINDOWINFO {
-            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
-            hdcDst: HDC::default(),
-            pptDst: &self.pos,
-            psize: &self.size,
-            hdcSrc: self.mem_dc,
-            pptSrc: &src,
-            crKey: COLORREF(0),
-            pblend: &blend,
-            dwFlags: ULW_ALPHA,
-            prcDirty: dirty_ptr,
-        };
-        unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info).ok() }
-    }
-}
-
-impl Drop for View {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteDC(self.mem_dc);
-            let _ = DeleteObject(self.dib.into());
-        }
     }
 }
 

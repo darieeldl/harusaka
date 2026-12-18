@@ -1,4 +1,4 @@
-//! Harusaka — Prototipo 4: panel glass con el fondo de escritorio desenfocado.
+//! Harusaka — Prototipo 5: buscador de aplicaciones y web con un atajo.
 //!
 //! Al arrancar se comprueba que no haya otra instancia y se cargan todos los
 //! widgets de `%APPDATA%\Harusaka\widgets` (o de la carpeta pasada por
@@ -14,13 +14,20 @@
 //!
 //! Detrás de los paneles glass se dibuja el fondo de escritorio desenfocado
 //! (ver `backdrop`). Se rehace solo cuando cambian el fondo o los monitores.
+//!
+//! Los widgets de acción (el buscador) no tienen ventana hasta que se pulsa
+//! su atajo, que vigila Windows (`RegisterHotKey`): en reposo no cuestan
+//! nada (ver `search`). Leer y abrir aplicaciones lo hace un proceso hijo
+//! de corta vida (ver `apps`).
 
 #![windows_subsystem = "windows"]
 
 mod app;
+mod apps;
 mod backdrop;
 mod library;
 mod sched;
+mod search;
 mod sys;
 mod time;
 mod tray;
@@ -38,7 +45,10 @@ use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
+
 use app::App;
+use search::Event;
 use tray::Tray;
 use view::Gfx;
 
@@ -62,6 +72,27 @@ thread_local! {
 }
 
 fn main() {
+    // Procesos hijo del buscador: hacen una cosa y salen (ver `apps`). Van
+    // antes de la detección de instancia única: no la activan ni la miran.
+    let mut args = std::env::args_os().skip(1);
+    if let Some(flag) = args.next() {
+        let value = args.next().and_then(|v| v.into_string().ok());
+        if flag == apps::LIST_FLAG {
+            return apps::print_list();
+        }
+        if flag == apps::OPEN_APP_FLAG {
+            if let Some(id) = value {
+                apps::open_app_here(&id);
+            }
+            return;
+        }
+        if flag == apps::OPEN_WEB_FLAG {
+            if let Some(url) = value {
+                apps::open_web_here(&url);
+            }
+            return;
+        }
+    }
     if !single_instance() {
         return; // ya hay un Harusaka en marcha
     }
@@ -103,8 +134,9 @@ fn run(dir: PathBuf) -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;
-        let procs: [(PCWSTR, WNDPROC); 2] = [
+        let procs: [(PCWSTR, WNDPROC); 3] = [
             (app::WIDGET_CLASS, Some(wndproc)),
+            (search::ACTION_CLASS, Some(action_proc)),
             (HOST_CLASS, Some(host_proc)),
         ];
         for (class, proc) in procs {
@@ -281,11 +313,50 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
     }
 }
 
+/// Procedimiento de la ventana de un widget de acción (el buscador), que
+/// aparece encima y recibe el teclado. Se cierra al perder el foco.
+extern "system" fn action_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let ev = match msg {
+        WM_CHAR => Some(Event::Char(wp.0 as u16)),
+        WM_KEYDOWN if wp.0 == usize::from(VK_UP.0) => Some(Event::Up),
+        WM_KEYDOWN if wp.0 == usize::from(VK_DOWN.0) => Some(Event::Down),
+        WM_LBUTTONDOWN => Some(Event::Click((lp.0 >> 16) as i16 as i32)),
+        WM_ACTIVATE if wp.0 & 0xFFFF == WA_INACTIVE as usize => Some(Event::Deactivate),
+        WM_CLOSE => Some(Event::Deactivate),
+        _ => None,
+    };
+    let Some(ev) = ev else {
+        return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+    };
+    let res = APP.with(|a| {
+        let mut a = a.try_borrow_mut().ok()?;
+        Some(a.as_mut()?.search_event(hwnd, ev))
+    });
+    // Fuera del préstamo: cerrar destruye la ventana y abrir puede tardar.
+    if let Some((closed, open)) = res {
+        drop(closed);
+        if let Some(target) = open {
+            apps::open(&target);
+        }
+    }
+    LRESULT(0)
+}
+
 /// Procedimiento de la ventana anfitriona: temporizador central, cambios de
 /// hora o de formato regional y eventos del icono de la bandeja.
 extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            // Atajo de un widget de acción: abre su ventana o cierra la abierta.
+            WM_HOTKEY => {
+                let id = wp.0;
+                let closed = APP.with(|a| {
+                    let mut a = a.try_borrow_mut().ok()?;
+                    a.as_mut()?.hotkey(id).ok().flatten()
+                });
+                drop(closed); // fuera del préstamo
+                LRESULT(0)
+            }
             WM_TIMER if wp.0 == app::TIMER_ID => {
                 with_app(|a| a.refresh(false, false));
                 LRESULT(0)

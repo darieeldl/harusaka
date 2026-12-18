@@ -13,6 +13,7 @@ use crate::widget::{self, Widget};
 /// Widgets que se cargan como máximo, para proteger el presupuesto de memoria.
 pub const MAX_WIDGETS: usize = 32;
 const CLOCK_JSON: &str = include_str!("../examples/clock/widget.json");
+const SEARCH_JSON: &str = include_str!("../examples/search/widget.json");
 
 /// Resultado de leer una subcarpeta: la ruta de su `widget.json` y el widget
 /// o el motivo por el que no se pudo cargar.
@@ -25,15 +26,20 @@ pub fn default_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "No se encontró la variable APPDATA".into())
 }
 
-/// Si la carpeta no existe, la crea con el reloj de ejemplo. Si existe (aunque
-/// esté vacía) no la toca: el usuario puede haber quitado el reloj a propósito.
+/// Si la carpeta no existe, la crea con el reloj y el buscador de ejemplo. Si
+/// existe (aunque esté vacía) no la toca: el usuario puede haberlos quitado a
+/// propósito.
 pub fn ensure_default(dir: &Path) -> Result<(), String> {
     if dir.exists() {
         return Ok(());
     }
-    let clock = dir.join("clock");
-    std::fs::create_dir_all(&clock)
-        .and_then(|_| std::fs::write(clock.join("widget.json"), CLOCK_JSON))
+    [("clock", CLOCK_JSON), ("search", SEARCH_JSON)]
+        .iter()
+        .try_for_each(|(name, json)| {
+            let sub = dir.join(name);
+            std::fs::create_dir_all(&sub)
+                .and_then(|_| std::fs::write(sub.join("widget.json"), json))
+        })
         .map_err(|e| format!("No se pudo crear {}:\n{e}", dir.display()))
 }
 
@@ -199,10 +205,14 @@ mod tests {
         let widgets = dir.0.join("widgets");
         ensure_default(&widgets).unwrap();
         let entries = scan(&widgets).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].1.as_ref().unwrap().name, "Clock");
-        // Si el usuario lo borra, no vuelve a aparecer.
+        let names: Vec<&str> = entries
+            .iter()
+            .map(|e| e.1.as_ref().unwrap().name.as_str())
+            .collect();
+        assert_eq!(names, ["Clock", "Search"]);
+        // Si el usuario los borra, no vuelven a aparecer.
         std::fs::remove_dir_all(widgets.join("clock")).unwrap();
+        std::fs::remove_dir_all(widgets.join("search")).unwrap();
         ensure_default(&widgets).unwrap();
         assert!(scan(&widgets).unwrap().is_empty());
         assert!(scan(&dir.0.join("nope")).is_err());
