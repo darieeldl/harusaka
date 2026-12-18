@@ -893,7 +893,9 @@ mod tests {
             assert!(err.contains(why), "{why}: {err}");
         }
         // Sin "web" ni "list" también vale.
+        // Sin depender de los finales de línea de la copia (CRLF con autocrlf).
         let minimal = SEARCH
+            .replace("\r\n", "\n")
             .replace(
                 r#",
     "web": "https://www.google.com/search?q={query}""#,

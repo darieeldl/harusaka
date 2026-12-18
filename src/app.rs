@@ -156,8 +156,9 @@ impl App {
 
     /// Sustituye los widgets por los de `entries`. Un widget que no se pudo
     /// leer pero ya estaba cargado conserva su versión anterior. Devuelve los
-    /// avisos y las ventanas viejas, que el llamante suelta sin préstamos.
-    pub fn load(&mut self, entries: Vec<Entry>) -> (Vec<String>, Retired) {
+    /// errores de carga, los avisos de widgets que sí se cargaron (p. ej. sin
+    /// atajo) y las ventanas viejas, que el llamante suelta sin préstamos.
+    pub fn load(&mut self, entries: Vec<Entry>) -> (Vec<String>, Vec<String>, Retired) {
         let mut retired = Vec::with_capacity(self.items.len());
         let mut old: Vec<(PathBuf, Widget)> = Vec::new();
         for i in std::mem::take(&mut self.items) {
@@ -173,6 +174,8 @@ impl App {
             old.push((a.path, a.widget));
         }
         let mut errors = Vec::new();
+        // Widgets que sí se cargaron, pero con algo que avisar (atajo ocupado).
+        let mut notices = Vec::new();
         let mut widgets = Vec::with_capacity(entries.len());
         for (path, res) in entries {
             let prev = old
@@ -195,7 +198,7 @@ impl App {
             let hotkey = match register_hotkey(self.host, id, &widget) {
                 Ok(()) => true,
                 Err(e) => {
-                    errors.push(format!("{}:\n{e}", path.display()));
+                    notices.push(format!("{}:\n{e}", path.display()));
                     false
                 }
             };
@@ -258,7 +261,7 @@ impl App {
                 );
             }
         }
-        (errors, Retired(retired, self.search.take()))
+        (errors, notices, Retired(retired, self.search.take()))
     }
 
     /// Crea la ventana (aún oculta) y su vista.
