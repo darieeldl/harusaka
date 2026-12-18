@@ -17,6 +17,7 @@
 2. **Glass con fondos animados** (Wallpaper Engine): el panel solo lee el fondo estático de Windows y puede no coincidir con lo que se ve. Idea: captura única, reducida, de la pantalla detrás de cada widget, con actualización lenta opcional.
 3. **Varias copias del mismo widget** (p. ej. dos relojes con zonas horarias distintas). Instalar dos veces el mismo `id` sustituye, a propósito: así se actualiza. Las copias saldrán de una opción «Añadir otra copia» (bandeja o Studio): el widget se instala una vez y se coloca las veces que se quiera, cada copia con su posición y, cuando existan, sus ajustes. Lo que haya que decidir antes (dónde se guardan las copias y sus ajustes) se decide al empezar.
 4. **Detalles del buscador que faltan:** seleccionar texto (Shift+flechas, Ctrl+A) y copiar; borrar una app de recientes; que los iconos aparezcan ya en la primera apertura (hoy, la primera vez, mientras se crea la caché, salen sin icono).
+5. **Quitar widget** desde la bandeja (y después desde Studio): hoy hay que borrar su carpeta en `%APPDATA%\Harusaka\widgets` y recargar. Pedir confirmación y quitar también su atajo si es de acción.
 
 ## Medidas que necesitan otro equipo o cambiar la pantalla
 - Monitor en el que aparece el buscador (el del ratón), con dos monitores.
