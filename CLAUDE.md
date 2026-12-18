@@ -34,7 +34,7 @@ Regla de decisión: ¿esto hace más fácil crear un widget bonito, sin gastar R
 - Motor y Studio: GPL-3.0. Formato `.hwidget`, SDK y ejemplos: Apache-2.0, en su propia carpeta con su LICENSE.
 
 ## Cómo medir
-- Memoria: conjunto de trabajo privado (Administrador de tareas > Detalles) y VMMap. CPU y despertares: Windows Performance Analyzer.
+- Memoria: conjunto de trabajo privado (Administrador de tareas > Detalles; contador `Working Set - Private`) y VMMap. Es la cifra de referencia. Los bytes privados (`PrivateMemorySize64`, memoria comprometida) dan unos 2 MB más con la misma carga: no se mezclan, y si se anotan se dice cuál es. CPU y despertares: Windows Performance Analyzer.
 
 ## Mediciones base
 Prototipo 0 (reloj HH:MM:ss, ventana con capas, Direct2D por software), build release, 96 ppp, Windows 11, 17-12-2026:
@@ -51,20 +51,24 @@ Prototipo 1 (el mismo reloj descrito en `examples/clock/widget.json`, leído con
 - Binario: 198,5 KB (203.264 B).
 
 Prototipo 3 (varios widgets desde `%APPDATA%\Harusaka\widgets`, proveedor `system` compartido, `bar` y `ring`), build release, 96 ppp, Windows 11, 17-12-2026. Mezcla alterna reloj / monitor de sistema (`examples/system`, `every: 2s`):
-- Memoria privada a los 60 s: 3.812 KB con 1 widget, 4.572 KB con 3, 6.064 KB con 10.
-- **Coste por widget extra: unos 250 KB** ((6.064 − 3.812) / 9). Con el techo de 40 MB caben muy por encima del máximo de 32 widgets.
+- Conjunto de trabajo privado a los 60 s: 3.812 KB con 1 widget, 4.572 KB con 3 (2 relojes + 1 monitor), 6.064 KB con 10.
+- Coste por widget extra: los «unos 250 KB» ((6.064 − 3.812) / 9) eran la media de la mezcla alterna, y escondían que depende del tipo. Medido por separado el 17-12-2026 (main, conjunto de trabajo privado a los 60 s; 1 reloj: 3.708 KB; 5 relojes: 4.532; 1 reloj + 1 monitor: 4.256; 1 reloj + 4 monitores: 5.144):
+  - **Reloj extra: ~206 KB.**
+  - **Primer monitor de sistema: ~548 KB** (incluye arrancar el proveedor `system`, que se comparte). **Cada monitor más: ~296 KB.**
+  - Con el techo de 40 MB caben muy por encima del máximo de 32 widgets.
 - CPU en reposo con 3 widgets (2 relojes + 1 monitor, 5 min): 0,099 % de un núcleo (2,07 M ciclos/s), ~24 cambios de contexto/s. Un reloj solo, en la misma sesión: 0,045 %, igual que el P2.
 - Memoria con 3 widgets en 20 min: los bytes privados suben ~360 KB en los 2 primeros minutos y luego se quedan en 7,1–7,3 MB (+216 KB entre el minuto 2 y el 20, a escalones). No es una fuga por tic, pero hay que confirmarlo en una tanda más larga.
 - Binario: 253,5 KB (259.584 B). Sin dependencias nuevas.
 - Lección: compartir un único render target entre ventanas y llamar a `BindDC` en cada repintado subía un reloj de ~0,97 M a ~1,39 M ciclos/s. Cada ventana tiene su render target enlazado una sola vez; fábricas, formatos de texto y trazos sí se comparten.
 
 Prototipo 4 (panel glass con el fondo de escritorio desenfocado: IDesktopWallpaper + WIC a un mapa de 240 × 135, desenfoque de caja 3 × radio 3), build release, 96 ppp, 1920 × 1080, fondo PNG en modo Rellenar, Windows 11, 17-12-2026. 3 widgets (2 relojes + 1 monitor), una tanda antes (main) y otra después, comprobando antes con `Get-Process` que solo había un `harusaka.exe`:
-- Memoria privada a los 60 s: 7.224 KB, frente a 6.596 KB en main (**+628 KB**). Son el mapa (127 KB) y la capa de fondo de cada ventana (ancho × alto × 4: 125 KB por reloj, 208 KB el monitor).
+- Conjunto de trabajo privado a los 60 s: 5.144 KB, frente a 4.552 KB en main (**+592 KB**). En bytes privados: 7.224 KB frente a 6.596 KB (+628 KB); esa tanda se anotó primero solo en bytes privados, por eso no cuadraba con los 4.572 KB del P3. Son el mapa (127 KB) y la capa de fondo de cada ventana (ancho × alto × 4: 125 KB por reloj, 208 KB el monitor).
+- Coste por widget con glass (mismas configuraciones que en el P3, conjunto de trabajo privado a los 60 s; 1 reloj: 4.176 KB; 5 relojes: 5.352; 1 reloj + 1 monitor: 4.948; 1 reloj + 4 monitores: 6.624): **reloj extra ~294 KB** (+88 sobre main), **primer monitor ~772 KB, cada monitor más ~559 KB** (+263 sobre main). Las diferencias con main son del orden de la capa de fondo de cada tipo (125 y 208 KB). Con 32 monitores, unos 22 MB en total: dentro del techo de 40 MB.
 - CPU en 5 min: 2,01 M ciclos/s, frente a 2,86 M en main. Las tandas repetidas del mismo binario oscilan entre 2,0 y 2,9 M: sin cambio apreciable.
 - Reconstruir el mapa: ~40 ms, solo al arrancar, al recargar y con `WM_SETTINGCHANGE` (`SPI_SETDESKWALLPAPER`) o `WM_DISPLAYCHANGE`.
 - Binario: 262,5 KB (268.800 B). Sin dependencias nuevas (características `Win32_System_Com` y `Win32_Graphics_Imaging` del crate `windows`).
-- Lecciones (medidas por separado, memoria privada a los 60 s):
+- Lecciones (medidas por separado, bytes privados a los 60 s):
   - Dejar COM abierto todo el proceso tras usar WIC mantiene WIC cargado: +1,5 MB. Se abre COM solo mientras se rehace el mapa.
   - Pintar cualquier bitmap con Direct2D por software (pincel de bitmap, escalado o no) cuesta ~1,7 MB. El fondo se compone a mano en la DIB, debajo de lo que pinta Direct2D y solo en la región repintada.
 
-Una regresión se mide en valores absolutos: memoria privada +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
+Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
