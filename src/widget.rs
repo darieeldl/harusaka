@@ -18,6 +18,12 @@ pub const MAX_NODES: usize = 256;
 pub const MAX_UI_DEPTH: usize = 16;
 pub const MIN_SIZE: u32 = 40;
 pub const MAX_SIZE: u32 = 1600;
+/// Filas de un `list`, como máximo.
+pub const MAX_LIST: usize = 20;
+/// Longitud de la plantilla `action.web`.
+pub const MAX_URL: usize = 512;
+/// Caracteres del `placeholder` de `input`.
+pub const MAX_PLACEHOLDER: usize = 120;
 
 #[derive(Debug)]
 pub struct Widget {
@@ -28,6 +34,27 @@ pub struct Widget {
     pub sources: Vec<Source>,
     /// Árbol en un vector; la raíz es el nodo 0.
     pub nodes: Vec<Node>,
+    /// Solo en los widgets de acción (buscador): no van al escritorio, sino
+    /// que aparecen encima con un atajo de teclado.
+    pub action: Option<Action>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Action {
+    pub hotkey: Hotkey,
+    /// Plantilla de búsqueda web con `{query}`, o `None` si no hay fila web.
+    pub web: Option<String>,
+}
+
+/// Combinación de teclas para `RegisterHotKey`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hotkey {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    /// Código de tecla virtual.
+    pub vk: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +75,9 @@ pub struct Source {
 pub enum Provider {
     Time,
     System,
+    /// Aplicaciones del menú Inicio, para `list`. Por evento: se leen al
+    /// abrir el widget de acción, no con temporizador.
+    Apps,
 }
 
 impl Provider {
@@ -55,6 +85,7 @@ impl Provider {
         match s {
             "time" => Some(Self::Time),
             "system" => Some(Self::System),
+            "apps" => Some(Self::Apps),
             _ => None,
         }
     }
@@ -62,26 +93,30 @@ impl Provider {
         match self {
             Self::Time => time::FIELDS,
             Self::System => sys::FIELDS,
+            Self::Apps => &[], // es una lista: solo la usa `list`
         }
     }
     /// El campo es un porcentaje (0–100) y puede alimentar `bar` y `ring`.
     pub fn is_percent(self, field: usize) -> bool {
         match self {
-            Self::Time => false,
+            Self::Time | Self::Apps => false,
             Self::System => sys::PERCENT[field],
         }
     }
     /// Intervalo mínimo permitido para este proveedor.
     fn min_every_ms(self) -> u32 {
         match self {
-            Self::Time | Self::System => 1000,
+            Self::Time | Self::System | Self::Apps => 1000,
         }
     }
 }
 
+/// El orden es el índice en la tabla de estilos del tema (`view::STYLES`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Style {
     Display,
+    Title,
+    Body,
     Caption,
 }
 
@@ -112,6 +147,15 @@ pub enum Node {
     Ring {
         value: Num,
         label: Vec<Seg>,
+    },
+    /// Campo de texto de un widget de acción; `placeholder` se ve vacío.
+    Input {
+        placeholder: String,
+    },
+    /// Resultados de la fuente `apps` que nombra `items`: `max` filas como mucho,
+    /// sin contar la fila de búsqueda web.
+    List {
+        max: usize,
     },
 }
 
@@ -160,6 +204,8 @@ pub fn load(src: &str) -> Result<Widget, String> {
         Some(None) => return Err("\"surface\" debe ser texto".into()),
     };
 
+    let action = root.get("action").map(parse_action).transpose()?;
+
     let mut sources = Vec::new();
     if let Some(data) = root.get("data") {
         let data = data.as_object().ok_or("\"data\" debe ser un objeto")?;
@@ -170,6 +216,19 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 .ok_or_else(|| format!("data.{name}: falta \"provider\""))?;
             let provider = Provider::from_name(p)
                 .ok_or_else(|| format!("data.{name}: proveedor \"{p}\" no implementado"))?;
+            match (provider, action.is_some()) {
+                (Provider::Apps, false) => {
+                    return Err(format!(
+                        "data.{name}: \"apps\" solo está disponible en widgets de acción"
+                    ));
+                }
+                (Provider::Time | Provider::System, true) => {
+                    return Err(format!(
+                        "data.{name}: en un widget de acción, \"{p}\" aún no implementado"
+                    ));
+                }
+                _ => {}
+            }
             let every_ms = match def.get("every") {
                 None => provider.min_every_ms(),
                 Some(v) => v.as_str().and_then(parse_interval).ok_or_else(|| {
@@ -192,7 +251,14 @@ pub fn load(src: &str) -> Result<Widget, String> {
     }
 
     let mut nodes = Vec::new();
-    build(req("ui")?, &mut sources, &mut nodes, "ui", 1, false)?;
+    let ctx = Ctx {
+        action: action.is_some(),
+        in_row: false,
+    };
+    build(req("ui")?, &mut sources, &mut nodes, "ui", 1, ctx)?;
+    if action.is_some() {
+        check_action_ui(&nodes)?;
+    }
     Ok(Widget {
         name,
         w,
@@ -200,7 +266,98 @@ pub fn load(src: &str) -> Result<Widget, String> {
         surface,
         sources,
         nodes,
+        action,
     })
+}
+
+/// `"action": { "hotkey": "Alt+Shift+Space", "web": "https://…{query}" }`.
+fn parse_action(v: &Value) -> Result<Action, String> {
+    let hotkey = v
+        .get("hotkey")
+        .and_then(Value::as_str)
+        .ok_or("action: falta \"hotkey\" (p. ej. \"Alt+Shift+Space\")")?;
+    let hotkey = parse_hotkey(hotkey).ok_or_else(|| {
+        format!("action.hotkey \"{hotkey}\": usa modificadores (Ctrl, Alt, Shift, Win) y una tecla (Space, A–Z, 0–9, F1–F24), p. ej. \"Alt+Shift+Space\"")
+    })?;
+    let web = match v.get("web") {
+        None => None,
+        Some(w) => {
+            let w = w.as_str().ok_or("action.web debe ser texto")?;
+            if w.len() > MAX_URL || !w.starts_with("https://") || w.matches("{query}").count() != 1
+            {
+                return Err(format!(
+                    "action.web: una URL https:// de hasta {MAX_URL} caracteres con un único {{query}}"
+                ));
+            }
+            Some(w.to_owned())
+        }
+    };
+    Ok(Action { hotkey, web })
+}
+
+/// "Alt+Shift+Space" → modificadores y tecla virtual. Al menos un
+/// modificador: una tecla sola quitaría esa tecla a todas las aplicaciones.
+pub fn parse_hotkey(s: &str) -> Option<Hotkey> {
+    let mut hk = Hotkey {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        win: false,
+        vk: 0,
+    };
+    let parts: Vec<&str> = s.split('+').map(str::trim).collect();
+    let (key, mods) = parts.split_last()?;
+    for m in mods {
+        let flag = match m.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => &mut hk.ctrl,
+            "alt" => &mut hk.alt,
+            "shift" => &mut hk.shift,
+            "win" => &mut hk.win,
+            _ => return None,
+        };
+        if std::mem::replace(flag, true) {
+            return None; // repetido
+        }
+    }
+    if !(hk.ctrl || hk.alt || hk.win) {
+        return None; // Shift solo cambiaría lo que se escribe
+    }
+    let k = key.to_ascii_uppercase();
+    hk.vk = match k.as_bytes() {
+        b"SPACE" => 0x20,
+        [c @ (b'A'..=b'Z' | b'0'..=b'9')] => u16::from(*c),
+        [b'F', rest @ ..] => {
+            let n: u16 = std::str::from_utf8(rest).ok()?.parse().ok()?;
+            if !(1..=24).contains(&n) || rest.starts_with(b"0") {
+                return None;
+            }
+            0x70 + n - 1 // VK_F1…
+        }
+        _ => return None,
+    };
+    Some(hk)
+}
+
+/// Por ahora un widget de acción es siempre una columna con un `input` y,
+/// opcionalmente, un `list` debajo.
+fn check_action_ui(nodes: &[Node]) -> Result<(), String> {
+    const SHAPE: &str = "un widget de acción debe ser, por ahora, una \"column\" con un \"input\" y, opcionalmente, un \"list\" debajo";
+    let Node::Column(kids) = &nodes[0] else {
+        return Err(SHAPE.into());
+    };
+    match kids.as_slice() {
+        [i] | [i, _] if !matches!(nodes[*i], Node::Input { .. }) => Err(SHAPE.into()),
+        [_] => Ok(()),
+        [_, l] if matches!(nodes[*l], Node::List { .. }) => Ok(()),
+        _ => Err(SHAPE.into()),
+    }
+}
+
+/// Contexto de `build` que se hereda hacia abajo.
+#[derive(Clone, Copy)]
+struct Ctx {
+    action: bool,
+    in_row: bool,
 }
 
 /// Comprueba el peso total de `assets/` (si existe). Los enlaces simbólicos y
@@ -256,7 +413,7 @@ fn build(
     nodes: &mut Vec<Node>,
     path: &str,
     depth: usize,
-    in_row: bool,
+    ctx: Ctx,
 ) -> Result<usize, String> {
     if nodes.len() >= MAX_NODES {
         return Err(format!("el widget supera el límite de {MAX_NODES} nodos"));
@@ -286,7 +443,10 @@ fn build(
                     nodes,
                     &format!("{path}.children[{i}]"),
                     depth + 1,
-                    in_row || ty == "row",
+                    Ctx {
+                        in_row: ctx.in_row || ty == "row",
+                        ..ctx
+                    },
                 )?);
             }
             if ty == "row" {
@@ -302,10 +462,9 @@ fn build(
                 .ok_or_else(|| format!("{path}: \"text\" necesita \"value\""))?;
             let style = match v.get("style").and_then(Value::as_str) {
                 Some("display") => Style::Display,
+                Some("title") => Style::Title,
+                Some("body") => Style::Body,
                 Some("caption") => Style::Caption,
-                Some(s @ ("title" | "body")) => {
-                    return Err(format!("{path}: estilo \"{s}\" aún no implementado"));
-                }
                 Some(s) => return Err(format!("{path}: estilo \"{s}\" desconocido")),
                 None => return Err(format!("{path}: falta \"style\"")),
             };
@@ -313,7 +472,7 @@ fn build(
             Node::Text { tpl, style }
         }
         "bar" => {
-            if in_row {
+            if ctx.in_row {
                 return Err(format!(
                     "{path}: \"bar\" ocupa todo el ancho y no puede ir dentro de \"row\""
                 ));
@@ -333,7 +492,49 @@ fn build(
             };
             Node::Ring { value, label }
         }
-        "grid" | "list" | "spacer" | "image" | "input" | "sparkline" | "heatmap" => {
+        "input" | "list" if !ctx.action => {
+            return Err(format!(
+                "{path}: \"{ty}\" solo está disponible en widgets de acción (con \"action\")"
+            ));
+        }
+        "input" => {
+            let placeholder = match v.get("placeholder") {
+                None => String::new(),
+                Some(p) => p
+                    .as_str()
+                    .filter(|p| p.chars().count() <= MAX_PLACEHOLDER)
+                    .ok_or_else(|| {
+                        format!("{path}: \"placeholder\" debe ser texto de hasta {MAX_PLACEHOLDER} caracteres")
+                    })?
+                    .to_owned(),
+            };
+            Node::Input { placeholder }
+        }
+        "list" => {
+            let name = v.get("items").and_then(Value::as_str).ok_or_else(|| {
+                format!("{path}: \"list\" necesita \"items\" (una fuente de \"data\")")
+            })?;
+            let src = sources.iter().position(|s| s.name == name).ok_or_else(|| {
+                format!("{path}: fuente de datos \"{name}\" no declarada en \"data\"")
+            })?;
+            if sources[src].provider != Provider::Apps {
+                return Err(format!(
+                    "{path}: \"{name}\" no es una lista (usa el proveedor \"apps\")"
+                ));
+            }
+            sources[src].used = true;
+            let max = match v.get("max") {
+                None => MAX_LIST,
+                Some(m) => m
+                    .as_u64()
+                    .filter(|m| (1..=MAX_LIST as u64).contains(m))
+                    .ok_or_else(|| {
+                        format!("{path}: \"max\" debe ser un entero de 1 a {MAX_LIST}")
+                    })? as usize,
+            };
+            Node::List { max }
+        }
+        "grid" | "spacer" | "image" | "sparkline" | "heatmap" => {
             return Err(format!("{path}: componente \"{ty}\" aún no implementado"));
         }
         _ => return Err(format!("{path}: componente \"{ty}\" desconocido")),
@@ -611,6 +812,105 @@ mod tests {
             kids.join(",")
         );
         assert!(load(&wide).unwrap_err().contains("nodos"));
+    }
+
+    const SEARCH: &str = include_str!("../examples/search/widget.json");
+
+    #[test]
+    fn loads_search_example() {
+        let w = load(SEARCH).unwrap();
+        let action = w.action.unwrap();
+        assert_eq!(action.hotkey, parse_hotkey("Alt+Shift+Space").unwrap());
+        assert_eq!(
+            action.web.as_deref(),
+            Some("https://www.google.com/search?q={query}")
+        );
+        assert!(w.sources[0].used);
+        assert!(matches!(&w.nodes[1], Node::Input { placeholder } if !placeholder.is_empty()));
+        assert!(matches!(w.nodes[2], Node::List { max: 7 }));
+    }
+
+    #[test]
+    fn hotkeys() {
+        let hk = parse_hotkey("alt + shift + space").unwrap();
+        assert!(hk.alt && hk.shift && !hk.ctrl && !hk.win && hk.vk == 0x20);
+        assert_eq!(parse_hotkey("Ctrl+K").unwrap().vk, u16::from(b'K'));
+        assert_eq!(parse_hotkey("Win+7").unwrap().vk, u16::from(b'7'));
+        assert_eq!(parse_hotkey("Ctrl+F12").unwrap().vk, 0x7B);
+        for bad in [
+            "Space",
+            "Shift+Space",
+            "Alt+Alt+Space",
+            "Alt+",
+            "Alt+Enter",
+            "Hyper+Space",
+            "Ctrl+F0",
+            "Ctrl+F25",
+            "Ctrl+F01",
+            "",
+        ] {
+            assert!(parse_hotkey(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn action_rules() {
+        let bad = [
+            // Componentes y proveedor de acción en un widget de escritorio.
+            (
+                BASE.replace(r#""type": "row""#, r#""type": "input""#),
+                "acción",
+            ),
+            (
+                BASE.replace(r#""provider": "time""#, r#""provider": "apps""#),
+                "acción",
+            ),
+            // Proveedores con temporizador en un widget de acción.
+            (
+                SEARCH.replace(r#""provider": "apps""#, r#""provider": "time""#),
+                "aún no",
+            ),
+            // Forma de la UI.
+            (
+                SEARCH.replace(r#""type": "input""#, r#""type": "list", "items": "apps""#),
+                "column",
+            ),
+            // Atajo y URL web.
+            (SEARCH.replace("Alt+Shift+Space", "Space"), "hotkey"),
+            (SEARCH.replace("https://www", "http://www"), "web"),
+            (SEARCH.replace("?q={query}", "?q="), "web"),
+            (SEARCH.replace("?q={query}", "?q={query}&r={query}"), "web"),
+            // `list`: fuente y máximo.
+            (
+                SEARCH.replace(r#""items": "apps""#, r#""items": "x""#),
+                "no declarada",
+            ),
+            (SEARCH.replace(r#""max": 7"#, r#""max": 0"#), "max"),
+            (SEARCH.replace(r#""max": 7"#, r#""max": 21"#), "max"),
+        ];
+        for (src, why) in bad {
+            let err = load(&src).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+        }
+        // Sin "web" ni "list" también vale.
+        let minimal = SEARCH
+            .replace(
+                r#",
+    "web": "https://www.google.com/search?q={query}""#,
+                "",
+            )
+            .replace(
+                r#",
+      { "type": "list", "items": "apps", "max": 7 }"#,
+                "",
+            );
+        let w = load(&minimal).unwrap();
+        assert_eq!(w.action.unwrap().web, None);
+        assert!(!w.sources[0].used);
+        // `title` y `body` ya son estilos válidos.
+        for s in ["title", "body"] {
+            assert!(load(&BASE.replace("\"caption\"", &format!("\"{s}\""))).is_ok());
+        }
     }
 
     #[test]

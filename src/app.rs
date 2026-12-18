@@ -12,12 +12,15 @@ use std::path::PathBuf;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
 use crate::library::{self, Entry};
 use crate::sched::Scheduler;
+use crate::search::{Event, Outcome, Search};
 use crate::sys::SystemProvider;
 use crate::time::TimeProvider;
 use crate::view::{Gfx, View};
@@ -100,12 +103,23 @@ struct SlotKey {
     every_ms: u32,
 }
 
+/// Widget de acción (buscador): sin ventana hasta que se pulsa su atajo.
+struct ActionItem {
+    path: PathBuf,
+    widget: Widget,
+    /// Se registró su atajo (id = posición en `actions` + 1).
+    hotkey: bool,
+}
+
 pub struct App {
     host: HWND,
     gfx: Gfx,
     /// Fondo de escritorio desenfocado que comparten los paneles glass.
     backdrop: Option<Backdrop>,
     items: Vec<Instance>,
+    actions: Vec<ActionItem>,
+    /// El widget de acción abierto, si hay uno.
+    search: Option<Search>,
     slots: Vec<Running>,
     sched: Scheduler,
     // Búferes reutilizados en cada tic para no reservar memoria.
@@ -117,7 +131,10 @@ pub struct App {
 
 /// Ventanas que hay que destruir fuera del préstamo de la `App`
 /// (`DestroyWindow` vuelve a entrar en el procedimiento de ventana).
-pub struct Retired(#[allow(dead_code)] Vec<Window>);
+pub struct Retired(
+    #[allow(dead_code)] Vec<Window>,
+    #[allow(dead_code)] Option<Search>,
+);
 
 impl App {
     pub fn new(host: HWND, gfx: Gfx) -> Self {
@@ -126,6 +143,8 @@ impl App {
             gfx,
             backdrop: None,
             items: Vec::new(),
+            actions: Vec::new(),
+            search: None,
             slots: Vec::new(),
             sched: Scheduler::default(),
             due: Vec::new(),
@@ -139,16 +158,27 @@ impl App {
     /// leer pero ya estaba cargado conserva su versión anterior. Devuelve los
     /// avisos y las ventanas viejas, que el llamante suelta sin préstamos.
     pub fn load(&mut self, entries: Vec<Entry>) -> (Vec<String>, Retired) {
-        let mut old = std::mem::take(&mut self.items);
-        let mut retired = Vec::with_capacity(old.len());
+        let mut retired = Vec::with_capacity(self.items.len());
+        let mut old: Vec<(PathBuf, Widget)> = Vec::new();
+        for i in std::mem::take(&mut self.items) {
+            retired.push(i.win);
+            old.push((i.path, i.widget));
+        }
+        for (k, a) in std::mem::take(&mut self.actions).into_iter().enumerate() {
+            if a.hotkey {
+                unsafe {
+                    let _ = UnregisterHotKey(Some(self.host), k as i32 + 1);
+                }
+            }
+            old.push((a.path, a.widget));
+        }
         let mut errors = Vec::new();
         let mut widgets = Vec::with_capacity(entries.len());
         for (path, res) in entries {
-            let prev = old.iter().position(|i| i.path == path).map(|k| {
-                let Instance { widget, win, .. } = old.swap_remove(k);
-                retired.push(win);
-                widget
-            });
+            let prev = old
+                .iter()
+                .position(|(p, _)| *p == path)
+                .map(|k| old.swap_remove(k).1);
             match (res, prev) {
                 (Ok(w), _) => widgets.push((path, w)),
                 (Err(e), Some(w)) => {
@@ -158,7 +188,23 @@ impl App {
                 (Err(e), None) => errors.push(e),
             }
         }
-        retired.extend(old.into_iter().map(|i| i.win));
+        let (actions, widgets): (Vec<_>, Vec<_>) =
+            widgets.into_iter().partition(|(_, w)| w.action.is_some());
+        for (path, widget) in actions {
+            let id = self.actions.len() as i32 + 1;
+            let hotkey = match register_hotkey(self.host, id, &widget) {
+                Ok(()) => true,
+                Err(e) => {
+                    errors.push(format!("{}:\n{e}", path.display()));
+                    false
+                }
+            };
+            self.actions.push(ActionItem {
+                path,
+                widget,
+                hotkey,
+            });
+        }
 
         let scale = self.gfx.scale();
         backdrop::update(&mut self.backdrop, scale);
@@ -212,7 +258,7 @@ impl App {
                 );
             }
         }
-        (errors, Retired(retired))
+        (errors, Retired(retired, self.search.take()))
     }
 
     /// Crea la ventana (aún oculta) y su vista.
@@ -261,6 +307,8 @@ impl App {
             .map(|k| match k.provider {
                 Provider::Time => Running::Time(TimeProvider::new(k.every_ms)),
                 Provider::System => Running::System(SystemProvider::new(k.every_ms)),
+                // `load` deja `apps` solo en los widgets de acción, que no usan huecos.
+                Provider::Apps => unreachable!("apps en un widget de escritorio"),
             })
             .collect();
         self.sched = Scheduler::default();
@@ -359,7 +407,7 @@ impl App {
         for (i, node) in widget.nodes.iter().enumerate() {
             let mut ch = false;
             match node {
-                Node::Column(_) | Node::Row(_) => {}
+                Node::Column(_) | Node::Row(_) | Node::Input { .. } | Node::List { .. } => {}
                 Node::Text { tpl, style } => {
                     if full || tpl_touched(tpl) {
                         fill(buf, tpl);
@@ -403,6 +451,33 @@ impl App {
         self.refresh(false, true)
     }
 
+    /// Se pulsó el atajo `id`: abre su widget de acción o, si ya hay uno
+    /// abierto, lo cierra. Devuelve el que haya que cerrar, para soltarlo
+    /// fuera del préstamo.
+    pub fn hotkey(&mut self, id: usize) -> Result<Option<Search>> {
+        if let Some(open) = self.search.take() {
+            return Ok(Some(open));
+        }
+        let Some(action) = id.checked_sub(1).and_then(|k| self.actions.get(k)) else {
+            return Ok(None);
+        };
+        self.search = Some(Search::open(&self.gfx, &action.widget)?);
+        Ok(None)
+    }
+
+    /// Un evento de la ventana del widget de acción abierto. Devuelve el
+    /// widget si hay que cerrarlo y lo que haya que abrir después.
+    pub fn search_event(&mut self, hwnd: HWND, ev: Event) -> (Option<Search>, Option<Launch>) {
+        let Some(s) = self.search.as_mut().filter(|s| s.hwnd() == hwnd) else {
+            return (None, None);
+        };
+        match s.handle(&self.gfx, ev) {
+            Ok(Outcome::Keep) => (None, None),
+            Ok(Outcome::Close) | Err(_) => (self.search.take(), None),
+            Ok(Outcome::Open(target)) => (self.search.take(), Some(target)),
+        }
+    }
+
     /// La hora o el formato regional cambiaron: recalcular todo.
     pub fn invalidate(&mut self) -> Result<()> {
         for p in &mut self.slots {
@@ -410,6 +485,33 @@ impl App {
         }
         self.refresh(true, false)
     }
+}
+
+/// Registra en la ventana anfitriona el atajo de un widget de acción.
+/// Windows lo vigila: no despierta al proceso hasta que se pulsa.
+fn register_hotkey(host: HWND, id: i32, widget: &Widget) -> std::result::Result<(), String> {
+    let Some(action) = &widget.action else {
+        return Ok(());
+    };
+    let hk = action.hotkey;
+    let mut mods = MOD_NOREPEAT;
+    for (on, m) in [
+        (hk.ctrl, MOD_CONTROL),
+        (hk.alt, MOD_ALT),
+        (hk.shift, MOD_SHIFT),
+        (hk.win, MOD_WIN),
+    ] {
+        if on {
+            mods |= m;
+        }
+    }
+    unsafe { RegisterHotKey(Some(host), id, mods, u32::from(hk.vk)) }.map_err(|e| {
+        if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
+            "el atajo de teclado ya lo usa otra aplicación (o otro widget); cámbialo en \"action.hotkey\"".to_owned()
+        } else {
+            format!("no se pudo registrar el atajo de teclado: {e}")
+        }
+    })
 }
 
 /// Hueco para una fuente: `time` se comparte entre fuentes del mismo

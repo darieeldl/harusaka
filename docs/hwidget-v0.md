@@ -30,8 +30,8 @@ mi-widget.hwidget
 
 Los widgets instalados viven en `%APPDATA%\Harusaka\widgets`, una subcarpeta
 por widget, cada una con su `widget.json`. Si la carpeta no existe, el motor
-la crea al arrancar con el reloj de ejemplo; si existe (aunque esté vacía) no
-la toca.
+la crea al arrancar con el reloj y el buscador de ejemplo; si existe (aunque
+esté vacía) no la toca.
 
 - Se cargan por orden alfabético de subcarpeta, hasta 32 widgets (§7). Los
   archivos sueltos se ignoran.
@@ -77,6 +77,7 @@ la toca.
 | `permissions` | objeto  | no          | Ver §6. Sin esta clave, el widget no tiene acceso a red. |
 | `data`        | objeto  | no          | Fuentes de datos con nombre (§4). |
 | `ui`          | nodo    | sí          | Raíz del árbol de componentes (§3). |
+| `action`      | objeto  | no          | Lo convierte en **widget de acción** (§3.1): no va en el escritorio, sino que aparece encima con un atajo. |
 
 Las claves desconocidas se ignoran, para que un widget pueda declarar cosas de
 una versión menor posterior sin romper motores anteriores.
@@ -126,6 +127,47 @@ un campo inexistentes son un error de carga, no un texto vacío en ejecución.
   centran en vertical.
 - Solo se repinta la caja de una barra o un anillo cuyo valor o texto cambió.
 
+### 3.1 Widgets de acción: `action`, `input` y `list`
+
+Un widget con `action` no se coloca en el escritorio: no existe hasta que el
+usuario pulsa su atajo. Entonces aparece encima de todo, centrado en el
+monitor del ratón, con el teclado en su `input`. Se cierra con Esc, al hacer
+clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
+
+```json
+"action": {
+  "hotkey": "Alt+Shift+Space",
+  "web": "https://www.google.com/search?q={query}"
+},
+"data": { "apps": { "provider": "apps" } },
+"ui": {
+  "type": "column",
+  "children": [
+    { "type": "input", "placeholder": "Buscar apps o en la web" },
+    { "type": "list", "items": "apps", "max": 7 }
+  ]
+}
+```
+
+- `hotkey` (obligatorio): modificadores (`Ctrl`, `Alt`, `Shift`, `Win`) y una
+  tecla (`Space`, `A`–`Z`, `0`–`9`, `F1`–`F24`) unidos con `+`. Hace falta
+  `Ctrl`, `Alt` o `Win`: una tecla sola, o solo con `Shift`, se quitaría a
+  todas las aplicaciones. Si otra aplicación ya usa el atajo, se avisa al
+  cargar y el widget queda sin atajo.
+- `web` (opcional): URL `https://` con un único `{query}`, que se sustituye
+  por la búsqueda codificada. Si está, la última fila de `list` es «Buscar
+  «…» en la web». El widget no hace peticiones: se abre el navegador.
+- `input`: el campo de texto. `placeholder` (opcional, hasta 120
+  caracteres) se ve con el campo vacío. Se dibuja con el estilo `title`.
+- `list`: los resultados de la fuente `items`, que debe ser de `apps`. `max`
+  (1–20, por defecto 20) limita las filas; también las limita el alto del
+  widget. ↑/↓ eligen, Enter o un clic abren la fila elegida.
+- `input`, `list` y el proveedor `apps` solo valen en widgets de acción.
+- Por ahora la `ui` de un widget de acción es siempre una `column` con un
+  `input` y, opcionalmente, un `list` debajo, y su única fuente puede ser
+  `apps`. El fondo es un tinte oscuro casi opaco: delante de otras ventanas,
+  el fondo de escritorio desenfocado no correspondería con lo que hay detrás.
+
 ## 4. Proveedores de datos
 
 Cada entrada de `data` declara una fuente: `{ "provider": …, "every": … }`.
@@ -141,7 +183,7 @@ cuando vence alguna.
 | `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows) | 1 s |
 | `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Previstos: batería, red. | 1 s |
 | `http-json` | Pide una URL que devuelve JSON y expone rutas dentro de la respuesta. Requiere permiso (§6). | 5 min |
-| `apps`      | Aplicaciones instaladas y recientes, para lanzadores.                        | por evento |
+| `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. Previstas: recientes. | por evento (al abrir) |
 
 \* Campo porcentual (0–100): puede alimentar `bar` y `ring`. Como texto, todos
 los campos de `system` son enteros sin decimales.
@@ -196,6 +238,11 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Intervalo mínimo de cada proveedor  | ver §4 |
 | `value` de `bar` y `ring`           | 0–100 |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
+| Filas de `list` (`max`)             | 1–20 |
+| `action.web`                        | `https://`, hasta 512 caracteres, un único `{query}` |
+| `placeholder` de `input`            | 120 caracteres |
+| Búsqueda escrita en `input`         | 256 caracteres |
+| Aplicaciones que lee `apps`         | 4000 |
 | Peso total de `assets/`             | 2 MB; no se admiten enlaces simbólicos |
 | Imagen decodificada                 | se reduce al tamaño final al cargar; máximo 1024×1024 (propuesto) |
 | Respuesta de `http-json`            | 256 KB (propuesto) |
@@ -209,15 +256,25 @@ anteriores que soporte.
 
 ---
 
-## Anexo: estado de la implementación (Prototipo 4)
+## Anexo: estado de la implementación (Prototipo 5)
 
-El motor actual implementa lo que usan `examples/clock` y `examples/system`:
-`column`, `row`, `text`, `bar`, `ring`; estilos `display` y `caption`;
-`surface: "glass"`; `size`; proveedores `time` (`hh`, `mm`, `ss`,
-`date_long`) y `system` (`cpu`, `mem`, `mem_mb`, `disk_free`) con `every`; y
-la carpeta de widgets. Lee carpetas (todavía no el zip). Cualquier otro
-componente, estilo o proveedor produce un error de carga claro («aún no
-implementado»).
+El motor actual implementa lo que usan `examples/clock`, `examples/system` y
+`examples/search`: `column`, `row`, `text`, `bar`, `ring`, `input`, `list`;
+los cuatro estilos; `surface: "glass"`; `size`; `action`; proveedores `time`
+(`hh`, `mm`, `ss`, `date_long`) y `system` (`cpu`, `mem`, `mem_mb`,
+`disk_free`) con `every`, y `apps`; y la carpeta de widgets. Lee carpetas
+(todavía no el zip). Cualquier otro componente, estilo o proveedor produce un
+error de carga claro («aún no implementado»).
+
+Sobre `apps`: leer `shell:AppsFolder` y abrir una aplicación carga en el
+proceso el Shell y el repositorio de aplicaciones de la Store, que Windows no
+descarga después. En el residente dejaban ~1,8 MB de más tras el primer uso.
+Por eso lo hace un proceso hijo de corta vida, que se lleva esa memoria al
+salir: `harusaka.exe --list-apps` escribe `nombre\tdestino` por línea;
+`--open-app` abre una aplicación solo si su identificador está, igual y
+entero, en `shell:AppsFolder`; `--open-web` abre solo URL `https://` sin
+espacios ni caracteres de control. Los hijos no pasan por la detección de
+instancia única.
 
 Sobre `glass`: con una ventana con capas (`UpdateLayeredWindow`) Windows no
 aplica el desenfoque Acrylic/Mica del sistema. Por eso el motor dibuja él

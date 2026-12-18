@@ -161,10 +161,10 @@ impl Drop for DesktopWatch {
 
 /// COM inicializado en este hilo mientras vive el valor. Todos los objetos
 /// COM se sueltan antes que él.
-struct ComScope(bool);
+pub struct ComScope(bool);
 
 impl ComScope {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         Self(hr.is_ok())
     }
