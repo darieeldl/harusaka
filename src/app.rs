@@ -8,10 +8,12 @@
 
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -36,6 +38,14 @@ pub const TIMER_ID: usize = 1;
 /// terminar de escribir.
 pub const BACKDROP_TIMER_ID: usize = 2;
 pub const BACKDROP_DELAY_MS: u32 = 500;
+/// Reintento de captura con un fondo animado.
+pub const LIVE_TIMER_ID: usize = 3;
+/// Capturas de seguimiento tras mostrarse el escritorio, y su intervalo.
+pub const FOLLOW_UP_TIMER_ID: usize = 4;
+const FOLLOW_UPS: u8 = 2;
+const FOLLOW_UP_MS: u32 = 2500;
+/// Minutos que se sigue mirando si aparece un fondo animado tras cargar.
+const LIVE_CHECKS_AFTER_LOAD: u8 = 5;
 pub const WIDGET_CLASS: PCWSTR = w!("HarusakaWidget");
 /// Distancia al borde del área de trabajo y separación entre widgets (DIP).
 const MARGIN: f32 = 24.0;
@@ -120,6 +130,16 @@ pub struct App {
     actions: Vec<ActionItem>,
     /// El widget de acción abierto, si hay uno.
     search: Option<Search>,
+    /// Comprobaciones de fondo animado que quedan tras cargar: al iniciar
+    /// sesión, Wallpaper Engine y similares pueden arrancar después.
+    live_checks: u8,
+    /// Aviso de cambio de ventana activa, solo con un fondo animado (ver
+    /// `arm_live`).
+    foreground_hook: Option<HWINEVENTHOOK>,
+    /// Capturas de seguimiento que quedan tras mostrarse el escritorio, y si
+    /// la siguiente llamada es una de ellas.
+    follow_ups: u8,
+    follow_up: bool,
     slots: Vec<Running>,
     sched: Scheduler,
     // Búferes reutilizados en cada tic para no reservar memoria.
@@ -145,6 +165,10 @@ impl App {
             items: Vec::new(),
             actions: Vec::new(),
             search: None,
+            live_checks: 0,
+            foreground_hook: None,
+            follow_ups: 0,
+            follow_up: false,
             slots: Vec::new(),
             sched: Scheduler::default(),
             due: Vec::new(),
@@ -210,7 +234,9 @@ impl App {
         }
 
         let scale = self.gfx.scale();
-        backdrop::update(&mut self.backdrop, scale);
+        // Con un fondo animado aún no se puede capturar (no hay ventanas): se
+        // intenta en cuanto se vean, con el temporizador del fondo.
+        let live = backdrop::update(&mut self.backdrop, scale, None, false).live;
         let sizes: Vec<SIZE> = widgets
             .iter()
             .map(|(_, w)| SIZE {
@@ -261,6 +287,13 @@ impl App {
                 );
             }
         }
+        if live {
+            unsafe {
+                SetTimer(Some(self.host), BACKDROP_TIMER_ID, BACKDROP_DELAY_MS, None);
+            }
+        }
+        self.live_checks = LIVE_CHECKS_AFTER_LOAD;
+        self.arm_live(live);
         (errors, notices, Retired(retired, self.search.take()))
     }
 
@@ -445,13 +478,88 @@ impl App {
     /// Cambió el fondo de escritorio o la disposición de monitores: rehacer
     /// el mapa (si de verdad es otro) y repintar enteros los paneles.
     pub fn backdrop_changed(&mut self) -> Result<()> {
-        if !backdrop::update(&mut self.backdrop, self.gfx.scale()) {
+        let mut ours: Vec<HWND> = self.items.iter().map(|i| i.win.hwnd).collect();
+        ours.extend(self.search.as_ref().map(Search::hwnd));
+        let shown = DESKTOP_SHOWN.swap(false, Ordering::Relaxed);
+        let follow = std::mem::take(&mut self.follow_up);
+        let up = backdrop::update(
+            &mut self.backdrop,
+            self.gfx.scale(),
+            Some(&ours),
+            shown || follow,
+        );
+        self.arm_live(up.live);
+        // Al mostrar el escritorio, Wallpaper Engine puede estar aún cargando
+        // un fondo nuevo: se vuelve a capturar un par de veces más.
+        if up.live && shown {
+            self.follow_ups = FOLLOW_UPS;
+        }
+        if up.live && self.follow_ups > 0 {
+            self.follow_ups -= 1;
+            unsafe {
+                SetTimer(Some(self.host), FOLLOW_UP_TIMER_ID, FOLLOW_UP_MS, None);
+            }
+        }
+        if !up.changed {
             return Ok(());
         }
         for item in &mut self.items {
             item.win.view.set_backdrop(self.backdrop.as_ref());
         }
         self.refresh(false, true)
+    }
+
+    /// Captura de seguimiento tras mostrarse el escritorio.
+    pub fn follow_up(&mut self) -> Result<()> {
+        self.follow_up = true;
+        self.backdrop_changed()
+    }
+
+    /// Con un fondo animado, reintenta la captura cada minuto (ver
+    /// `backdrop::update`); sin él, no hay temporizador.
+    ///
+    /// Con un fondo animado escucha además los cambios de ventana activa: al
+    /// mostrar el escritorio (Win+D, minimizar) se puede capturar enseguida.
+    /// Windows solo avisa cuando el usuario cambia de ventana: en reposo no
+    /// despierta.
+    fn arm_live(&mut self, live: bool) {
+        unsafe {
+            match (live, self.foreground_hook) {
+                (true, None) => {
+                    FOREGROUND_HOST.store(self.host.0 as isize, Ordering::Relaxed);
+                    let hook = SetWinEventHook(
+                        EVENT_SYSTEM_FOREGROUND,
+                        EVENT_SYSTEM_FOREGROUND,
+                        None,
+                        Some(foreground_changed),
+                        0,
+                        0,
+                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                    );
+                    self.foreground_hook = (!hook.is_invalid()).then_some(hook);
+                }
+                (false, Some(hook)) => {
+                    let _ = UnhookWinEvent(hook);
+                    self.foreground_hook = None;
+                }
+                _ => {}
+            }
+        }
+        if !live {
+            self.live_checks = self.live_checks.saturating_sub(1);
+        }
+        unsafe {
+            if live || self.live_checks > 0 {
+                SetTimer(
+                    Some(self.host),
+                    LIVE_TIMER_ID,
+                    backdrop::LIVE_RETRY_MS,
+                    None,
+                );
+            } else {
+                let _ = KillTimer(Some(self.host), LIVE_TIMER_ID);
+            }
+        }
     }
 
     /// Se pulsó el atajo `id`: abre su widget de acción o, si ya hay uno
@@ -487,6 +595,42 @@ impl App {
             p.invalidate();
         }
         self.refresh(true, false)
+    }
+}
+
+/// Ventana anfitriona, para el aviso de cambio de ventana activa (que no
+/// lleva datos propios).
+static FOREGROUND_HOST: AtomicIsize = AtomicIsize::new(0);
+/// El escritorio pasó a ser la ventana activa (Win+D, clic en él, minimizar
+/// lo demás): hay que volver a capturar el fondo animado.
+static DESKTOP_SHOWN: AtomicBool = AtomicBool::new(false);
+
+fn is_desktop(h: HWND) -> bool {
+    let mut buf = [0u16; 16];
+    let n = unsafe { GetClassNameW(h, &mut buf) } as usize;
+    matches!(
+        String::from_utf16_lossy(&buf[..n]).as_str(),
+        "Progman" | "WorkerW"
+    )
+}
+
+/// Cambió la ventana activa con un fondo animado: intentar capturar en
+/// cuanto termine la animación (el temporizador del fondo agrupa los avisos).
+unsafe extern "system" fn foreground_changed(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if is_desktop(hwnd) {
+        DESKTOP_SHOWN.store(true, Ordering::Relaxed);
+    }
+    let host = HWND(FOREGROUND_HOST.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        SetTimer(Some(host), BACKDROP_TIMER_ID, BACKDROP_DELAY_MS, None);
     }
 }
 

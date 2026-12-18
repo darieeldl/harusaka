@@ -346,6 +346,20 @@ detrás del tinte oscuro. Solo con los modos de ajuste Rellenar y Estirar; con
 otro modo, sin imagen o ante un error, el panel es translúcido sin
 desenfoque, como antes.
 
+Con un fondo animado (Wallpaper Engine, Lively…), la imagen de Windows no es
+lo que se ve: el vídeo o la escena se dibuja en una ventana de otro proceso
+metida detrás de los iconos (`Progman` → `WorkerW` → su ventana, en Windows 11
+24H2). El motor lo detecta y, en vez de leer la imagen, copia la pantalla
+reducida al mismo mapa, con sus propias ventanas marcadas con
+`WDA_EXCLUDEFROMCAPTURE` (Windows las quita de la copia, no de la pantalla).
+Solo copia si ninguna otra ventana tapa los widgets con el margen del
+desenfoque; las superposiciones transparentes (que dejan pasar el ratón, o
+«siempre encima» a pantalla completa sin ser la ventana activa) no cuentan.
+Copia al mostrarse el escritorio (y otra vez a los 3 y 5,5 s, por si el fondo
+aún cargaba) y, mientras el escritorio está a la vista, una vez por minuto.
+Hasta la primera copia, el panel es liso. En el blur se ven también los
+iconos del escritorio, desenfocados, como en el Acrylic de Windows.
+
 ### Lectura del JSON
 
 `widget.json` viene de terceros, así que lo analiza `serde_json` (biblioteca

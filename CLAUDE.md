@@ -106,4 +106,11 @@ Mejoras del buscador (cursor y edición, alto ajustado a los resultados, apps re
 - Binario: 558,5 KB (571.904 B), +25,6 KB sobre el P6. Sin dependencias nuevas (características `Win32_System_DataExchange`, `Win32_System_Memory` y `Win32_System_Ole` del crate `windows`, para el portapapeles).
 - Lección: al aislar una prueba cambiando `LOCALAPPDATA`, `shell:AppsFolder` lista solo 37 de 144 apps (las de la Store dependen de esa carpeta). Las pruebas del buscador usan el `LOCALAPPDATA` real.
 
+Glass con fondos animados (Wallpaper Engine, Lively…: captura de la pantalla reducida al mapa, con las ventanas propias excluidas), build release, 96 ppp, Windows 11 24H2, Wallpaper Engine con un vídeo, 18-12-2026. Tanda alterna main (`853128d`) / rama, 1 reloj + 1 monitor, ventanas abiertas encima (el uso normal):
+- Conjunto de trabajo privado a los 60 s: main 6.192 (con 50 módulos) y 4.872 KB; rama 4.756 y 4.300 KB. **Sin coste**; algo menos, porque con un fondo animado no se lee la imagen de Windows (sin WIC).
+- CPU en 2 min (`QueryProcessCycleTime`): main 2,21 y 1,47 M ciclos/s; rama 2,05 y 2,22 M. Sin cambio (dentro de la oscilación habitual de 1,5–2,9 M).
+- Coste de cada intento: con algo encima de los widgets, < 1 ms (recorrer el orden de ventanas), una vez por minuto. Captura: ~17 ms (`StretchBlt` de la pantalla a 240 × 135 en modo HALFTONE) más el desenfoque; 3 al mostrarse el escritorio y 1 por minuto mientras se ve.
+- Binario: 580.096 B (+8 KB). Sin dependencias nuevas (características `Win32_Graphics_Dwm` y `Win32_UI_Accessibility` del crate `windows`).
+- Lecciones: `PrintWindow` sobre la ventana de Wallpaper Engine da negro (dibuja con la GPU). `WDA_EXCLUDEFROMCAPTURE` funciona con ventanas con capas y se aplica tras un `DwmFlush` (~3 ms). Hay apps (p. ej. hechas con Tauri) con una ventana invisible, «siempre encima» y a pantalla completa, que siempre «tapa»: se ignoran esas si no son la ventana activa.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
