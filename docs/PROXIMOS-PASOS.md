@@ -8,6 +8,7 @@
 
 ## Pendiente
 - Panel glass con el fondo de escritorio desenfocado (Prototipo 4, en curso).
+- Glass con fondos animados (Wallpaper Engine): el panel solo lee el fondo estático de Windows y puede no coincidir con lo que se ve. Idea: captura única, reducida, de la pantalla detrás de cada widget, con actualización lenta opcional.
 - Buscador con atajo de teclado.
 - Prueba larga de memoria, con un registro cada 5 minutos.
 - Aviso cuando se abre una segunda copia.
