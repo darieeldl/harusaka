@@ -15,10 +15,13 @@
 
 ## Siguiente, en orden
 1. **Prueba de memoria de 8 h** (pendiente; se lanza cuando el usuario avise, con la PC libre, p. ej. de noche): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
-2. **Varias copias del mismo widget** (p. ej. dos relojes con zonas horarias distintas). Instalar dos veces el mismo `id` sustituye, a propósito: así se actualiza. Las copias saldrán de una opción «Añadir otra copia» (bandeja o Studio): el widget se instala una vez y se coloca las veces que se quiera, cada copia con su posición y, cuando existan, sus ajustes. Lo que haya que decidir antes (dónde se guardan las copias y sus ajustes) se decide al empezar.
+2. **Varias copias del mismo widget** (p. ej. dos relojes con zonas horarias distintas). Instalar dos veces el mismo `id` sustituye, a propósito: así se actualiza. Las copias salen de colocar el mismo widget varias veces. Hoy los widgets no responden al ratón y se apilan solos a la derecha, así que va en pasos:
+   1. **Archivo de escritorio** `%APPDATA%\Harusaka\escritorio.json`: qué copias hay de cada widget y dónde está cada una. Sin archivo, una copia de cada widget apilada como hasta ahora. Un widget recién instalado se añade al final; una copia de un widget que ya no existe se descarta.
+   2. **Menú con clic derecho sobre el widget:** «Añadir otra copia» y «Quitar esta copia». Con la última copia, «Quitar widget» lo desinstala, con confirmación (cubre el punto 4). Los widgets de acción no tienen copias.
+   3. **Mover arrastrando:** cada copia guarda su posición. Si queda fuera de los monitores (p. ej. se desconectó uno), vuelve a apilarse.
+   4. **Ajustes por copia** (p. ej. la zona horaria de un reloj): amplía el formato (ajustes que declara el widget y que usan sus fuentes) y el proveedor `time`. Se diseña aparte, junto con Studio.
 3. **Detalles del buscador que faltan:** seleccionar texto (Shift+flechas, Ctrl+A) y copiar; borrar una app de recientes; que los iconos aparezcan ya en la primera apertura (hoy, la primera vez, mientras se crea la caché, salen sin icono).
-4. **Quitar widget** desde la bandeja (y después desde Studio): hoy hay que borrar su carpeta en `%APPDATA%\Harusaka\widgets` y recargar. Pedir confirmación y quitar también su atajo si es de acción.
-5. **Detalles del glass animado:** guardar la última captura en disco para tenerla al arrancar con las ventanas ya abiertas (hoy el panel es liso hasta la primera); monitores secundarios (como con el fondo estático, solo el principal).
+4. **Detalles del glass animado:** guardar la última captura en disco para tenerla al arrancar con las ventanas ya abiertas (hoy el panel es liso hasta la primera); monitores secundarios (como con el fondo estático, solo el principal).
 
 ## Medidas que necesitan otro equipo o cambiar la pantalla
 - Monitor en el que aparece el buscador (el del ratón), con dos monitores.
