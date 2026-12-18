@@ -59,7 +59,7 @@ Prototipo 3 (varios widgets desde `%APPDATA%\Harusaka\widgets`, proveedor `syste
   - **Primer monitor de sistema: ~548 KB** (incluye arrancar el proveedor `system`, que se comparte). **Cada monitor más: ~296 KB.**
   - Con el techo de 40 MB caben muy por encima del máximo de 32 widgets.
 - CPU en reposo con 3 widgets (2 relojes + 1 monitor, 5 min): 0,099 % de un núcleo (2,07 M ciclos/s), ~24 cambios de contexto/s. Un reloj solo, en la misma sesión: 0,045 %, igual que el P2.
-- Memoria con 3 widgets en 20 min: los bytes privados suben ~360 KB en los 2 primeros minutos y luego se quedan en 7,1–7,3 MB (+216 KB entre el minuto 2 y el 20, a escalones). No es una fuga por tic, pero hay que confirmarlo en una tanda más larga.
+- Memoria con 3 widgets en 20 min: los bytes privados suben ~360 KB en los 2 primeros minutos y luego se quedan en 7,1–7,3 MB (+216 KB entre el minuto 2 y el 20, a escalones). No es una fuga por tic, pero hay que confirmarlo en una tanda más larga. La tanda de 1 h del P5 repite el patrón (+812 KB a escalones y luego quietos) sin aclararlo: ver el P5.
 - Binario: 253,5 KB (259.584 B). Sin dependencias nuevas.
 - Lección: compartir un único render target entre ventanas y llamar a `BindDC` en cada repintado subía un reloj de ~0,97 M a ~1,39 M ciclos/s. Cada ventana tiene su render target enlazado una sola vez; fábricas, formatos de texto y trazos sí se comparten.
 
@@ -81,6 +81,17 @@ Prototipo 5 (buscador: widget de acción con `action`, `input`, `list` y proveed
 - Leer las apps: 209 ms en un proceso hijo (144 apps).
 - Binario: 394 KB (403.456 B). Sin dependencias nuevas (característica `Win32_UI_Input_KeyboardAndMouse` del crate `windows`). El P4 pesaba 262,5 KB: la mayor parte del aumento es `std::process`, que lanza los procesos hijo (~90 KB).
 - Lección: leer `shell:AppsFolder` y abrir apps con `ShellExecute` carga el Shell y el repositorio de apps de la Store (`StateRepository`, `appresolver`…), y Windows no los descarga al cerrar COM: el proceso residente se quedaba en +1,8 MB tras el primer uso. Ahora lo hacen procesos hijo de corta vida (ver la excepción en «Objetivos no negociables»).
-- Sin medir todavía (en `docs/PROXIMOS-PASOS.md`): CPU en reposo con el buscador cerrado y tras usarlo, ~20 usos seguidos, atajo ocupado por otra app, monitor donde aparece el panel y escalado 125/150 %.
+- Tanda comparativa, 18-12-2026 (i7-14700F, misma sesión, un binario detrás de otro, sin nada más en marcha, cada uno con su carpeta de widgets pasada por argumento): el binario anterior al P5 (`8ba4792`) frente al P5 con el aviso de segunda copia (`a5adc69`). 1 reloj + 1 monitor, más el buscador cerrado en el P5:
+  - Conjunto de trabajo privado a los 60 s: 4.944 KB antes, 4.872 KB con el P5. **Con el buscador cerrado no hay coste**, ahora sí comparado en la misma tanda.
+  - CPU en reposo, 5 min (`QueryProcessCycleTime`): 1,61 M ciclos/s antes; 1,52 M con el P5 cerrado; 1,48 M tras 20 usos. Sin cambio. El % de `TotalProcessorTime` da 0,12–0,22 %, por encima del umbral incluso con el binario anterior: va a saltos de 15,6 ms y no sirve con cargas tan bajas. La referencia son los ciclos.
+  - Tras 20 usos seguidos (abrir, escribir, Esc), no queda ninguna ventana del buscador. Conjunto de trabajo privado: 4.768 KB, igual que cerrado. Bytes privados: 8.452 KB frente a 6.884 KB (+1,5 MB comprometidos que no están en uso: las bibliotecas de entrada de texto). En la tanda de 5 usos quedaban +750 KB en el conjunto de trabajo; aquí no se ven.
+  - A los 5 min, el conjunto de trabajo privado baja solo (3.504 KB con el P5 cerrado): Windows recorta las páginas que el proceso no toca. Por eso se compara a los 60 s.
+  - Atajo ya registrado por otro proceso: avisa «Un widget se cargó, pero con un problema» y lo demás sigue funcionando.
+- Prueba larga, 1 h (P5 `a5adc69`, 2 relojes + 1 monitor + buscador cerrado, una muestra cada 5 min; durante 5 min de esa hora se compiló otra cosa):
+  - Conjunto de trabajo privado: 5.356 KB en el minuto 1; desde el minuto 16, entre 2.564 y 3.012 KB, por el recorte de Windows. No crece.
+  - Bytes privados: 7.416 → 8.228 KB (+812 KB), a escalones (+170 KB hasta el minuto 6, +60 en el 16, +60 en el 31, +200 en el 41, +270 en el 46) y quietos en los últimos 15 min (8.256 → 8.228). Handles estables en 219.
+  - CPU media: 1,90 M ciclos/s (el P3 con la misma mezcla: 2,07 M).
+  - **Pregunta abierta: no se puede afirmar ni descartar una fuga.** El patrón a escalones es el mismo que en el P3 y coincide con un montón que crece por fragmentación y se estabiliza, pero 1 h no basta. El recorte del conjunto de trabajo no lo descarta: las páginas de una fuga tampoco se tocan. Ver `docs/PROXIMOS-PASOS.md`.
+- Sin medir todavía: monitor donde aparece el panel y escalado 125/150 %.
 
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
