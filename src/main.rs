@@ -451,6 +451,15 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 schedule_backdrop(hwnd);
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
+            WM_TIMER if wp.0 == app::FOLLOW_UP_TIMER_ID => {
+                let _ = KillTimer(Some(hwnd), app::FOLLOW_UP_TIMER_ID);
+                with_app(App::follow_up);
+                LRESULT(0)
+            }
+            WM_TIMER if wp.0 == app::LIVE_TIMER_ID => {
+                with_app(App::backdrop_changed);
+                LRESULT(0)
+            }
             WM_TIMER if wp.0 == app::BACKDROP_TIMER_ID => {
                 let _ = KillTimer(Some(hwnd), app::BACKDROP_TIMER_ID);
                 with_app(App::backdrop_changed);

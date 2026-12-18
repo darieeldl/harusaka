@@ -1,6 +1,10 @@
 //! Fondo del panel glass: el fondo de escritorio del monitor principal,
 //! reducido y desenfocado.
 //!
+//! Con un fondo animado (Wallpaper Engine, Lively…) no se lee la imagen de
+//! Windows, que no es lo que se ve, sino una captura de la pantalla: ver la
+//! sección «Fondos animados» más abajo.
+//!
 //! La imagen se decodifica con WIC directamente a un mapa pequeño (≈ 1/8 del
 //! monitor en DIP), nunca a tamaño completo. El mapa se desenfoca con un
 //! desenfoque de caja repetido y es lo único que se guarda: lo comparten
@@ -18,11 +22,14 @@
 //! sin sondeo.
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmFlush, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 /// Píxeles de monitor (en DIP) por píxel del mapa.
@@ -55,10 +62,22 @@ pub struct Wallpaper {
 
 /// Mapa desenfocado del monitor principal: BGRA premultiplicado y opaco.
 pub struct Backdrop {
-    wallpaper: Wallpaper,
+    source: Source,
+    /// Monitor principal, en píxeles físicos.
+    monitor: RECT,
     w: u32,
     h: u32,
     px: Vec<u8>,
+}
+
+/// De dónde sale el mapa.
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+    /// La imagen de fondo de Windows.
+    Image(Wallpaper),
+    /// Una captura de lo que se ve detrás de los widgets, con un fondo animado
+    /// (Wallpaper Engine, Lively…), del que Windows no sabe nada.
+    Live(std::time::Instant),
 }
 
 /// Recorte del mapa bajo un widget: rectángulo entero del mapa (con un píxel
@@ -76,23 +95,88 @@ struct Crop {
     dy: f32,
 }
 
-/// Vuelve a leer el fondo de escritorio y rehace `current` solo si cambió
-/// (imagen, modo, color, monitor o fecha del archivo). Devuelve `true` si el
-/// mapa es otro. `scale` son los ppp / 96.
+/// Resultado de [`update`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Update {
+    /// El mapa es otro: hay que repintar los paneles.
+    pub changed: bool,
+    /// Hay un fondo animado: conviene volver a intentarlo más tarde (ver
+    /// [`LIVE_RETRY_MS`]).
+    pub live: bool,
+}
+
+/// Con un fondo animado, cada cuánto se intenta capturar y a partir de qué
+/// edad se rehace la captura.
+pub const LIVE_RETRY_MS: u32 = 60_000;
+const LIVE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+/// Al mostrarse el escritorio se captura otra vez, salvo que la última
+/// captura sea así de reciente (el aviso puede llegar repetido).
+const LIVE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Pone al día `current` con lo que hay detrás de los widgets. `scale` son
+/// los ppp / 96.
 ///
-/// COM se abre solo durante la llamada. Dejarlo abierto todo el proceso
-/// mantiene cargados WIC y sus búferes: unos 1,6 MB más de memoria privada
-/// medidos, frente a ~0,2 MB así.
-pub fn update(current: &mut Option<Backdrop>, scale: f32) -> bool {
+/// - Con la imagen de fondo de Windows, la vuelve a leer y rehace el mapa
+///   solo si cambió (imagen, modo, color, monitor o fecha del archivo). COM
+///   se abre solo durante la llamada: dejarlo abierto todo el proceso
+///   mantiene cargados WIC y sus búferes (unos 1,6 MB más de memoria privada
+///   medidos, frente a ~0,2 MB así).
+/// - Con un fondo animado, Windows no sabe qué se ve: se captura la pantalla
+///   (ver [`capture`]) si nada tapa los widgets y no hay captura, tiene más
+///   de un minuto o `desktop_shown` (el usuario acaba de mostrar el
+///   escritorio: lo que hay detrás puede ser otro fondo). `ours` son las ventanas propias, que se excluyen de la
+///   captura; `None` si ahora no se puede capturar (al cargar, antes de que
+///   existan).
+pub fn update(
+    current: &mut Option<Backdrop>,
+    scale: f32,
+    ours: Option<&[HWND]>,
+    desktop_shown: bool,
+) -> Update {
+    if live_wallpaper() {
+        let stale = match current.as_ref().map(|b| &b.source) {
+            Some(Source::Live(at)) => {
+                let limit = if desktop_shown {
+                    LIVE_MIN_AGE
+                } else {
+                    LIVE_MAX_AGE
+                };
+                at.elapsed() >= limit
+            }
+            _ => true,
+        };
+        let mut changed = false;
+        if stale && let Some(b) = ours.and_then(|o| capture(scale, o)) {
+            *current = Some(b);
+            changed = true;
+        } else if matches!(current.as_ref().map(|b| &b.source), Some(Source::Image(_))) {
+            // La imagen de Windows no es lo que se ve: mejor el panel liso
+            // hasta que haya una captura.
+            *current = None;
+            changed = true;
+        }
+        return Update {
+            changed,
+            live: true,
+        };
+    }
     let _com = ComScope::new();
     let wp = query();
-    if wp.as_ref() == current.as_ref().map(|b| &b.wallpaper) {
-        return false;
+    let same = match (current.as_ref().map(|b| &b.source), wp.as_ref()) {
+        (Some(Source::Image(a)), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return Update::default();
     }
     // Se suelta el mapa viejo antes de crear el nuevo.
     *current = None;
     *current = wp.and_then(|wp| Backdrop::build(wp, scale));
-    true
+    Update {
+        changed: true,
+        live: false,
+    }
 }
 
 /// Aviso de cambios en `HKCU\Control Panel\Desktop`: su evento se activa
@@ -237,7 +321,8 @@ impl Backdrop {
         let mut px = decode(&wallpaper, (mw, mh), (w, h)).ok()?;
         box_blur(&mut px, w as usize, h as usize, BLUR_RADIUS, BLUR_PASSES);
         Some(Self {
-            wallpaper,
+            monitor: wallpaper.monitor,
+            source: Source::Image(wallpaper),
             w,
             h,
             px,
@@ -255,7 +340,7 @@ impl Backdrop {
         size: SIZE,
         cover: impl Fn(u32, u32) -> f32,
     ) -> Option<Vec<u32>> {
-        let c = crop(self.wallpaper.monitor, (self.w, self.h), pos, size)?;
+        let c = crop(self.monitor, (self.w, self.h), pos, size)?;
         let (w, h) = (size.cx as u32, size.cy as u32);
         let mut out = vec![0u32; w as usize * h as usize];
         for y in 0..h {
@@ -472,6 +557,262 @@ fn blur_line(src: &[u8], dst: &mut [u8], start: usize, step: usize, n: usize, r:
     }
 }
 
+// --- Fondos animados ---------------------------------------------------------
+//
+// Wallpaper Engine, Lively y similares dibujan un vídeo o una escena en una
+// ventana suya metida detrás de los iconos del escritorio (en Windows 11
+// 24H2, `Progman` → `WorkerW` → su ventana; antes, un `WorkerW` de primer
+// nivel). Windows sigue teniendo su imagen de fondo, que no es lo que se ve.
+//
+// `PrintWindow` sobre esa ventana da negro (dibuja con la GPU). Lo que sí
+// funciona es copiar la pantalla, reducida al tamaño del mapa, con las
+// ventanas propias marcadas con `WDA_EXCLUDEFROMCAPTURE`: Windows las quita
+// de la copia, pero no de la pantalla. La copia solo vale si ninguna otra
+// ventana tapa los widgets (con el margen del desenfoque); si no, se espera
+// al siguiente intento.
+
+/// Hay una ventana de otro proceso dentro de la del escritorio: un fondo
+/// animado.
+fn live_wallpaper() -> bool {
+    unsafe {
+        let Ok(progman) = FindWindowW(w!("Progman"), None) else {
+            return false;
+        };
+        let mut shell = 0u32;
+        GetWindowThreadProcessId(progman, Some(&mut shell));
+        let mut found = (shell, false);
+        let arg = LPARAM(&mut found as *mut (u32, bool) as isize);
+        let _ = EnumChildWindows(Some(progman), Some(foreign_child), arg);
+        if !found.1 {
+            let _ = EnumWindows(Some(foreign_worker), arg);
+        }
+        found.1
+    }
+}
+
+/// Para `EnumChildWindows`: ¿ventana visible de otro proceso que el shell?
+extern "system" fn foreign_child(h: HWND, arg: LPARAM) -> BOOL {
+    unsafe {
+        let found = &mut *(arg.0 as *mut (u32, bool));
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid != found.0 && IsWindowVisible(h).as_bool() {
+            found.1 = true;
+            return FALSE;
+        }
+        TRUE
+    }
+}
+
+/// Para `EnumWindows`: mira dentro de cada `WorkerW` de primer nivel.
+extern "system" fn foreign_worker(h: HWND, arg: LPARAM) -> BOOL {
+    unsafe {
+        if class_is(h, "WorkerW") {
+            let _ = EnumChildWindows(Some(h), Some(foreign_child), arg);
+            if (*(arg.0 as *const (u32, bool))).1 {
+                return FALSE;
+            }
+        }
+        TRUE
+    }
+}
+
+fn class_is(h: HWND, name: &str) -> bool {
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    n > 0 && String::from_utf16_lossy(&buf[..n as usize]) == name
+}
+
+/// Monitor principal y su área de trabajo, en píxeles físicos.
+fn primary() -> Option<(RECT, RECT)> {
+    unsafe {
+        let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(mon, &mut info)
+            .as_bool()
+            .then_some((info.rcMonitor, info.rcWork))
+    }
+}
+
+/// Captura lo que se ve en el monitor principal sin las ventanas `ours`,
+/// reducida y desenfocada. `None` si algo tapa un widget o si falla.
+fn capture(scale: f32, ours: &[HWND]) -> Option<Backdrop> {
+    let (monitor, work) = primary()?;
+    // Lo que el desenfoque mezcla alrededor de cada widget.
+    let margin = (BLUR_RADIUS * BLUR_PASSES) as f32 * DIVISOR * scale;
+    let visible: Vec<HWND> = ours
+        .iter()
+        .copied()
+        .filter(|&h| unsafe { IsWindowVisible(h).as_bool() })
+        .collect();
+    let fg = unsafe { GetForegroundWindow() };
+    if visible
+        .iter()
+        .any(|&h| covered(h, ours, margin as i32, work, monitor, fg))
+    {
+        return None;
+    }
+    let (mw, mh) = (monitor.right - monitor.left, monitor.bottom - monitor.top);
+    let side = |px: i32| ((px as f32 / (DIVISOR * scale)).ceil() as u32).clamp(1, MAX_SIDE);
+    let (w, h) = (side(mw), side(mh));
+    unsafe {
+        // Se marcan todas; si alguna no se deja, no se captura.
+        let marked: Vec<HWND> = visible
+            .iter()
+            .copied()
+            .take_while(|&h| SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE).is_ok())
+            .collect();
+        let px = if marked.len() == visible.len() {
+            // Que el compositor aplique la marca antes de copiar.
+            let _ = DwmFlush();
+            grab(monitor, w, h)
+        } else {
+            None
+        };
+        for h in marked {
+            let _ = SetWindowDisplayAffinity(h, WDA_NONE);
+        }
+        let mut px = px?;
+        box_blur(&mut px, w as usize, h as usize, BLUR_RADIUS, BLUR_PASSES);
+        Some(Backdrop {
+            source: Source::Live(std::time::Instant::now()),
+            monitor,
+            w,
+            h,
+            px,
+        })
+    }
+}
+
+/// ¿Alguna ventana ajena, por encima de `widget`, tapa su rectángulo
+/// ampliado en `margin` (recortado al área de trabajo)?
+fn covered(widget: HWND, ours: &[HWND], margin: i32, work: RECT, monitor: RECT, fg: HWND) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(widget, &mut r).is_err() {
+            return true;
+        }
+        let area = RECT {
+            left: (r.left - margin).max(work.left),
+            top: (r.top - margin).max(work.top),
+            right: (r.right + margin).min(work.right),
+            bottom: (r.bottom + margin).min(work.bottom),
+        };
+        let mut next = GetWindow(widget, GW_HWNDPREV);
+        // Límite por si el orden cambia mientras se recorre.
+        for _ in 0..10_000 {
+            let Ok(h) = next else {
+                return false;
+            };
+            if !ours.contains(&h) && hides(h, &area, monitor, fg) {
+                return true;
+            }
+            next = GetWindow(h, GW_HWNDPREV);
+        }
+        true
+    }
+}
+
+/// ¿La ventana `h` se ve encima de `area`? No cuentan las invisibles,
+/// minimizadas u ocultas por el sistema (escritorios virtuales, apps de la
+/// Store suspendidas), las que dejan pasar el ratón (superposiciones como
+/// las de los juegos) ni las del propio escritorio. Tampoco las «siempre
+/// encima» que ocupan el monitor entero sin ser la ventana activa: son
+/// superposiciones transparentes (algunas apps hechas con Tauri o Electron
+/// tienen una siempre abierta). Un juego o un vídeo a pantalla completa sí
+/// cuenta, porque es la ventana activa.
+fn hides(h: HWND, area: &RECT, monitor: RECT, fg: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            h,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        );
+        if cloaked != 0 {
+            return false;
+        }
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if ex & WS_EX_TRANSPARENT.0 != 0 || class_is(h, "Progman") || class_is(h, "WorkerW") {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() {
+            return false;
+        }
+        let whole = r.left <= monitor.left
+            && r.top <= monitor.top
+            && r.right >= monitor.right
+            && r.bottom >= monitor.bottom;
+        if whole && ex & WS_EX_TOPMOST.0 != 0 && h != fg {
+            return false;
+        }
+        r.left < area.right && area.left < r.right && r.top < area.bottom && area.top < r.bottom
+    }
+}
+
+/// Copia la pantalla `monitor` reducida a `w × h` (BGRA, opaco).
+unsafe fn grab(monitor: RECT, w: u32, h: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // de arriba abajo
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let dib = CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0);
+        let mut out = None;
+        if let Ok(dib) = dib {
+            let old = SelectObject(mem, dib.into());
+            // Media de cada bloque, no un píxel suelto: sin parpadeos.
+            SetStretchBltMode(mem, HALFTONE);
+            let _ = SetBrushOrgEx(mem, 0, 0, None);
+            let ok = StretchBlt(
+                mem,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                Some(screen),
+                monitor.left,
+                monitor.top,
+                monitor.right - monitor.left,
+                monitor.bottom - monitor.top,
+                SRCCOPY,
+            );
+            if ok.as_bool() {
+                let n = (w * h * 4) as usize;
+                let mut px = std::slice::from_raw_parts(bits as *const u8, n).to_vec();
+                for a in px.iter_mut().skip(3).step_by(4) {
+                    *a = 255;
+                }
+                out = Some(px);
+            }
+            SelectObject(mem, old);
+            let _ = DeleteObject(dib.into());
+        }
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -655,17 +996,12 @@ mod tests {
             }
         }
         Backdrop {
-            wallpaper: Wallpaper {
-                path: HSTRING::new(),
-                fit: Fit::Fill,
-                color: COLORREF(0),
-                monitor: RECT {
-                    left: 0,
-                    top: 0,
-                    right: 1920,
-                    bottom: 1200,
-                },
-                stamp: None,
+            source: Source::Live(std::time::Instant::now()),
+            monitor: RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1200,
             },
             w,
             h,
