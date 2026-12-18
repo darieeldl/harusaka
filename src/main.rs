@@ -28,6 +28,7 @@
 mod app;
 mod apps;
 mod backdrop;
+mod icons;
 mod library;
 mod package;
 mod sched;
@@ -49,7 +50,10 @@ use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT,
+    VK_UP,
+};
 
 use app::App;
 use search::Event;
@@ -96,7 +100,7 @@ fn main() {
         }
         let value = raw.and_then(|v| v.into_string().ok());
         if flag == apps::LIST_FLAG {
-            return apps::print_list();
+            return apps::print_list(value.and_then(|v| v.parse().ok()));
         }
         if flag == apps::OPEN_APP_FLAG {
             if let Some(id) = value {
@@ -363,12 +367,30 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
 
 /// Procedimiento de la ventana de un widget de acción (el buscador), que
 /// aparece encima y recibe el teclado. Se cierra al perder el foco.
+/// Teclas que el buscador usa de `WM_KEYDOWN` (las que escriben llegan con
+/// `WM_CHAR`).
+fn key(vk: u16) -> Option<search::Key> {
+    use search::Key;
+    Some(match VIRTUAL_KEY(vk) {
+        VK_UP => Key::Up,
+        VK_DOWN => Key::Down,
+        VK_LEFT => Key::Left,
+        VK_RIGHT => Key::Right,
+        VK_HOME => Key::Home,
+        VK_END => Key::End,
+        VK_DELETE => Key::Delete,
+        _ => return None,
+    })
+}
+
 extern "system" fn action_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let ev = match msg {
         WM_CHAR => Some(Event::Char(wp.0 as u16)),
-        WM_KEYDOWN if wp.0 == usize::from(VK_UP.0) => Some(Event::Up),
-        WM_KEYDOWN if wp.0 == usize::from(VK_DOWN.0) => Some(Event::Down),
-        WM_LBUTTONDOWN => Some(Event::Click((lp.0 >> 16) as i16 as i32)),
+        WM_KEYDOWN => key(wp.0 as u16).map(|k| {
+            let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+            Event::Key(k, ctrl)
+        }),
+        WM_LBUTTONDOWN => Some(Event::Click(lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)),
         WM_ACTIVATE if wp.0 & 0xFFFF == WA_INACTIVE as usize => Some(Event::Deactivate),
         WM_CLOSE => Some(Event::Deactivate),
         _ => None,

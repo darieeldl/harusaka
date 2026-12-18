@@ -204,9 +204,19 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
   «…» en la web». El widget no hace peticiones: se abre el navegador.
 - `input`: el campo de texto. `placeholder` (opcional, hasta 120
   caracteres) se ve con el campo vacío. Se dibuja con el estilo `title`.
+  Teclas: ←/→ (con Ctrl, por palabras), Inicio, Fin, Retroceso y Supr (con
+  Ctrl, la palabra entera) y Ctrl+V para pegar (los saltos de línea quedan
+  en un espacio). Un clic en el texto coloca el cursor.
 - `list`: los resultados de la fuente `items`, que debe ser de `apps`. `max`
   (1–20, por defecto 20) limita las filas; también las limita el alto del
-  widget. ↑/↓ eligen, Enter o un clic abren la fila elegida.
+  widget. ↑/↓ eligen, Enter o un clic abren la fila elegida. Cada
+  aplicación lleva su icono.
+- `size.h` es el alto máximo: la ventana crece y encoge con las filas que
+  hay. Con el campo vacío y sin recientes, solo se ve el campo.
+- Con el campo vacío, `list` enseña las últimas aplicaciones abiertas desde
+  el buscador (recientes), y al buscar, una reciente gana los empates. Se
+  guardan solo en el equipo, en `%APPDATA%\Harusaka\recientes.txt` (hasta
+  20); las búsquedas web no se guardan.
 - `input`, `list` y el proveedor `apps` solo valen en widgets de acción.
 - Por ahora la `ui` de un widget de acción es siempre una `column` con un
   `input` y, opcionalmente, un `list` debajo, y su única fuente puede ser
@@ -319,7 +329,12 @@ proceso el Shell y el repositorio de aplicaciones de la Store, que Windows no
 descarga después. En el residente dejaban ~1,8 MB de más tras el primer uso.
 Por eso lo hace un proceso hijo de corta vida, que se lleva esa memoria al
 salir: `harusaka.exe --list-apps` escribe `nombre\tdestino` por línea;
-`--open-app` abre una aplicación solo si su identificador está, igual y
+`--list-apps` también pone al día, después de entregar la lista y con
+prioridad de segundo plano, una caché de iconos en
+`%LOCALAPPDATA%\Harusaka\iconos-<px>.bin`. El residente lee de ella solo los
+iconos de las filas que se ven y los compone a mano en la DIB, sin bitmaps de
+Direct2D. La primera vez, mientras se crea la caché, las filas salen sin
+icono. `--open-app` abre una aplicación solo si su identificador está, igual y
 entero, en `shell:AppsFolder`; `--open-web` abre solo URL `https://` sin
 espacios ni caracteres de control. Los hijos no pasan por la detección de
 instancia única.
