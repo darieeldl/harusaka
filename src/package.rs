@@ -1,0 +1,603 @@
+//! Paquetes `.hwidget`: comprobarlos e instalarlos.
+//!
+//! Un paquete es un zip de terceros, así que lo lee el crate `zip` (una
+//! biblioteca probada) y, encima, se aplica una lista blanca estricta: solo
+//! `widget.json`, `preview.png` y archivos dentro de `assets/`, con nombres
+//! sencillos, sin enlaces ni cifrado y con límites de número y de tamaño que
+//! se cumplen al descomprimir, no solo según lo que declara el zip.
+//!
+//! Instalar es descomprimir en la carpeta de widgets. El proceso residente
+//! sigue leyendo carpetas, así que no carga el zip nunca: la instalación la
+//! hace un proceso hijo de corta vida (`harusaka.exe --install`, o abrir un
+//! `.hwidget` con Harusaka), que al terminar pide al residente que recargue.
+
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use crate::library;
+use crate::widget::{self, Widget};
+
+/// Tamaño del paquete en disco, como máximo.
+pub const MAX_PACKAGE_BYTES: u64 = 4 * 1024 * 1024;
+/// Entradas del zip (archivos y carpetas), como máximo.
+pub const MAX_ENTRIES: usize = 256;
+/// `preview.png`, como máximo.
+pub const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
+/// Niveles de carpeta bajo `assets/`, y longitud de cada nombre.
+const MAX_DEPTH: usize = 8;
+const MAX_NAME: usize = 64;
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Un paquete ya comprobado y descomprimido en una carpeta provisional, a la
+/// espera de confirmar. Si no se confirma, la carpeta se borra al soltarlo.
+pub struct Staged {
+    pub widget: Widget,
+    staging: PathBuf,
+    /// Carpeta donde quedará: la del mismo `id` si ya estaba instalado.
+    target: PathBuf,
+    /// Nombre y versión de lo que se sustituye, si había algo.
+    pub previous: Option<(String, String)>,
+    done: bool,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_dir_all(&self.staging);
+        }
+    }
+}
+
+/// Comprueba `pkg` y lo descomprime junto a `widgets` (en una carpeta
+/// provisional fuera de ella, para que una recarga no lo vea a medias).
+pub fn prepare(pkg: &Path, widgets: &Path) -> Result<Staged, String> {
+    let base = widgets.parent().unwrap_or(widgets).join("instalando");
+    let staging = base.join(std::process::id().to_string());
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let widget = match unpack(pkg, &staging) {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+    };
+    let (target, previous) = match find_installed(widgets, &widget.id) {
+        Some((dir, prev)) => (dir, prev),
+        None => (widgets.join(&widget.id), None),
+    };
+    Ok(Staged {
+        widget,
+        staging,
+        target,
+        previous,
+        done: false,
+    })
+}
+
+impl Staged {
+    /// Pone el widget en su carpeta, sustituyendo la versión anterior. Si
+    /// algo falla, la anterior se queda como estaba.
+    pub fn commit(mut self) -> Result<PathBuf, String> {
+        let err = |e: std::io::Error| format!("{}: {e}", self.target.display());
+        let old = self.staging.with_extension("anterior");
+        let _ = std::fs::remove_dir_all(&old);
+        let had_old = self.target.exists();
+        if had_old {
+            std::fs::rename(&self.target, &old).map_err(err)?;
+        }
+        if let Err(e) = std::fs::rename(&self.staging, &self.target) {
+            if had_old {
+                let _ = std::fs::rename(&old, &self.target);
+            }
+            return Err(err(e));
+        }
+        self.done = true;
+        let _ = std::fs::remove_dir_all(&old);
+        Ok(self.target.clone())
+    }
+}
+
+/// Carpeta de `widgets` que ya tiene un widget con este `id`, con su nombre
+/// y versión. Los widgets que no se pueden leer no cuentan, salvo que su
+/// carpeta se llame exactamente como el `id`.
+fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<(String, String)>)> {
+    let entries = std::fs::read_dir(widgets).ok()?;
+    let mut same_name = None;
+    for e in entries.filter_map(|e| e.ok()) {
+        let dir = e.path();
+        if !e.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        if let Ok(w) = library::read_widget(&dir.join("widget.json"))
+            && w.id == id
+        {
+            return Some((dir, Some((w.name, w.version))));
+        }
+        if dir.file_name().is_some_and(|n| n == id) {
+            same_name = Some((dir, None));
+        }
+    }
+    same_name
+}
+
+/// Comprueba el paquete y lo descomprime en `dest`, que no debe existir.
+/// Devuelve el widget ya validado como cualquier otro de la carpeta.
+pub fn unpack(pkg: &Path, dest: &Path) -> Result<Widget, String> {
+    let meta = std::fs::metadata(pkg).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_PACKAGE_BYTES {
+        return Err(format!(
+            "el paquete supera el límite de {} MB",
+            MAX_PACKAGE_BYTES / (1024 * 1024)
+        ));
+    }
+    let file = File::open(pkg).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("no es un zip válido: {e}"))?;
+    if zip.len() > MAX_ENTRIES {
+        return Err(format!("el paquete tiene más de {MAX_ENTRIES} entradas"));
+    }
+
+    // Primera pasada, sin descomprimir: nombres, tipos y repetidos.
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    for i in 0..zip.len() {
+        let e = zip.by_index_raw(i).map_err(|e| e.to_string())?;
+        let name = e
+            .name()
+            .map_err(|_| "un nombre de archivo no es UTF-8 válido".to_owned())?
+            .into_owned();
+        if e.encrypted() {
+            return Err(format!("{name}: no se admiten archivos cifrados"));
+        }
+        if e.is_symlink() {
+            return Err(format!("{name}: no se admiten enlaces"));
+        }
+        let is_dir = e.is_dir() || name.ends_with('\\');
+        let parts = check_path(&name, is_dir)?;
+        // Windows no distingue mayúsculas: «A.png» y «a.png» chocarían.
+        if !seen.insert(parts.join("/").to_ascii_lowercase()) {
+            return Err(format!("{name}: repetido"));
+        }
+        if !is_dir {
+            files.push((i, parts));
+        }
+    }
+    for required in ["widget.json", "preview.png"] {
+        if !files.iter().any(|(_, p)| p == &[required]) {
+            return Err(format!("falta {required}"));
+        }
+    }
+
+    // Segunda pasada: descomprimir con los límites contados de verdad.
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let mut assets_left = widget::MAX_ASSETS_BYTES;
+    for (i, parts) in &files {
+        let limit = match parts[0].as_str() {
+            "widget.json" => widget::MAX_JSON_BYTES,
+            "preview.png" => MAX_PREVIEW_BYTES,
+            _ => assets_left,
+        };
+        let path = parts.iter().fold(dest.to_path_buf(), |p, c| p.join(c));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let entry = zip.by_index(*i).map_err(|e| e.to_string())?;
+        let mut out = File::create_new(&path).map_err(|e| format!("{}: {e}", parts.join("/")))?;
+        let mut first = [0u8; 8];
+        let n = copy_limited(entry, &mut out, limit, &mut first)
+            .map_err(|e| format!("{}: {e}", parts.join("/")))?;
+        if parts[0] == "assets" {
+            assets_left -= n;
+        }
+        if parts[0] == "preview.png" && first != PNG_SIGNATURE {
+            return Err("preview.png no es una imagen PNG".into());
+        }
+    }
+
+    library::read_widget(&dest.join("widget.json"))
+        .map_err(|e| e.replace(&dest.display().to_string(), "paquete"))
+}
+
+/// Copia como mucho `limit` bytes; si hay más, es un error (no se confía en
+/// el tamaño que declara el zip). Guarda los primeros bytes en `first`.
+fn copy_limited(
+    src: impl Read,
+    dst: &mut impl Write,
+    limit: u64,
+    first: &mut [u8; 8],
+) -> Result<u64, String> {
+    let mut src = src.take(limit + 1);
+    let mut buf = [0u8; 16 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(total);
+        }
+        if total < 8 {
+            let k = (8 - total as usize).min(n);
+            first[total as usize..total as usize + k].copy_from_slice(&buf[..k]);
+        }
+        total += n as u64;
+        if total > limit {
+            return Err(format!("supera el límite de {} KB", limit / 1024));
+        }
+        dst.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+    }
+}
+
+/// Lista blanca de rutas: `widget.json`, `preview.png`, la carpeta
+/// `assets/` y lo que haya dentro. Cada nombre, con letras, cifras, `.`,
+/// `-` y `_`, sin empezar ni acabar en punto y sin nombres de dispositivo de
+/// Windows. Así no hay `..`, rutas absolutas, unidades, `:` (flujos
+/// alternativos de NTFS) ni sorpresas con nombres reservados.
+fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
+    let bad = |why: &str| Err(format!("{name}: {why}"));
+    // `Compress-Archive` de Windows PowerShell 5.1 escribe `\` en vez de `/`.
+    // Se acepta: después cada parte pasa por la lista blanca.
+    let normal = name.replace('\\', "/");
+    let trimmed = normal.strip_suffix('/').unwrap_or(&normal);
+    if trimmed.is_empty() {
+        return bad("ruta no válida");
+    }
+    let parts: Vec<String> = trimmed.split('/').map(str::to_owned).collect();
+    for p in &parts {
+        let ok_chars = p
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        let stem = p.split('.').next().unwrap_or("");
+        if p.is_empty()
+            || p.len() > MAX_NAME
+            || !ok_chars
+            || p.starts_with('.')
+            || p.ends_with('.')
+            || widget::is_device_name(stem)
+        {
+            return bad("nombre no válido (usa letras, cifras, «.», «-» y «_»)");
+        }
+    }
+    match (parts[0].as_str(), parts.len(), is_dir) {
+        ("widget.json" | "preview.png", 1, false) => Ok(parts),
+        ("assets", 1, true) => Ok(parts),
+        ("assets", n, _) if n > 1 && n <= MAX_DEPTH + 1 => Ok(parts),
+        ("assets", _, _) => bad("demasiados niveles de carpetas"),
+        _ => bad("solo se admiten widget.json, preview.png y la carpeta assets/"),
+    }
+}
+
+// --- Instalación con ventanas (en el proceso hijo) ---------------------------
+
+/// Argumento del proceso hijo que instala un paquete.
+pub const INSTALL_FLAG: &str = "--install";
+
+/// Lanza el proceso hijo que instala (con el diálogo para elegir el archivo).
+pub fn spawn_install() {
+    use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    // El residente acaba de recibir el clic: cede al hijo el primer plano,
+    // para que su diálogo no quede detrás de otras ventanas.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let _ = std::process::Command::new(exe).arg(INSTALL_FLAG).spawn();
+}
+
+/// Proceso hijo `--install [archivo]` (también al abrir un `.hwidget` con
+/// Harusaka): elige el archivo si no viene, lo comprueba, pide confirmación,
+/// lo instala y avisa al residente para que recargue (o lo arranca).
+pub fn install_ui(path: Option<PathBuf>) {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let Some(pkg) = path.or_else(pick_file) else {
+        return; // cancelado
+    };
+    match install_with_dialogs(&pkg) {
+        Ok(Some(text)) => {
+            message(&text, MB_ICONINFORMATION);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let file = pkg.file_name().unwrap_or_default().to_string_lossy();
+            message(&format!("No se pudo instalar {file}:\n\n{e}"), MB_ICONERROR);
+        }
+    }
+}
+
+/// Instala `pkg` tras confirmarlo. Devuelve el aviso final, si hace falta
+/// alguno (los widgets de escritorio se ven al aparecer; los de acción, no).
+fn install_with_dialogs(pkg: &Path) -> Result<Option<String>, String> {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let widgets = library::default_dir()?;
+    std::fs::create_dir_all(&widgets).map_err(|e| format!("{}:\n{e}", widgets.display()))?;
+    let staged = prepare(pkg, &widgets)?;
+    let w = &staged.widget;
+    let replaces = match &staged.previous {
+        Some((name, version)) => format!("\n\nSustituye a «{name}» {version}, ya instalado."),
+        None => String::new(),
+    };
+    // En el formato 0 el motor no da a los widgets red, archivos ni nada
+    // más: cuando haya permisos (red), hay que enseñarlos aquí.
+    let ask = format!(
+        "¿Instalar «{}» {}?\n\n{}\n\nLos widgets no ejecutan código: no tienen acceso a la red, a tus archivos ni a otros programas.{replaces}",
+        w.name, w.version, w.id
+    );
+    if message(&ask, MB_ICONQUESTION | MB_YESNO) != IDYES {
+        return Ok(None);
+    }
+    let done = w.action.as_ref().map(|a| {
+        format!(
+            "«{}» instalado. Ábrelo con {}.",
+            w.name,
+            widget::hotkey_text(a.hotkey)
+        )
+    });
+    staged.commit()?;
+    notify_resident();
+    Ok(done)
+}
+
+fn message(
+    text: &str,
+    flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows::core::*;
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("Harusaka"),
+            flags | MB_SETFOREGROUND,
+        )
+    }
+}
+
+/// Pide al residente que recargue los widgets; si no está en marcha, lo
+/// arranca con la carpeta de siempre.
+fn notify_resident() {
+    use windows::Win32::Foundation::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        if let Ok(host) = FindWindowW(crate::HOST_CLASS, None)
+            && PostMessageW(Some(host), crate::RELOAD_MSG, WPARAM(0), LPARAM(0)).is_ok()
+        {
+            return;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).spawn();
+    }
+}
+
+/// Diálogo estándar de Windows para elegir un `.hwidget`. `None` si se
+/// cancela o falla.
+fn pick_file() -> Option<PathBuf> {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::*;
+    use windows::core::*;
+
+    let _com = crate::backdrop::ComScope::new();
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let types = [COMDLG_FILTERSPEC {
+            pszName: w!("Widgets de Harusaka (*.hwidget)"),
+            pszSpec: w!("*.hwidget"),
+        }];
+        dialog.SetFileTypes(&types).ok()?;
+        dialog.SetTitle(w!("Instalar widget")).ok()?;
+        dialog.Show(None).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        path.map(PathBuf::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zip::write::SimpleFileOptions;
+
+    const CLOCK: &str = include_str!("../examples/clock/widget.json");
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nresto";
+
+    /// Carpeta temporal propia de cada prueba, borrada al terminar.
+    struct Tmp(PathBuf);
+    impl Tmp {
+        fn new(tag: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("harusaka-pkg-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Nombre y contenido de una entrada de zip de prueba.
+    type Entry<'a> = (&'a str, &'a [u8]);
+
+    /// Escribe un zip con estas entradas (las que acaban en `/` son carpetas).
+    fn make(path: &Path, entries: &[Entry]) {
+        let mut z = zip::ZipWriter::new(File::create(path).unwrap());
+        let opt = SimpleFileOptions::default();
+        for (name, data) in entries {
+            if name.ends_with('/') {
+                z.add_directory(*name, opt).unwrap();
+            } else {
+                z.start_file(*name, opt).unwrap();
+                z.write_all(data).unwrap();
+            }
+        }
+        z.finish().unwrap();
+    }
+
+    fn good<'a>() -> Vec<Entry<'a>> {
+        vec![
+            ("widget.json", CLOCK.as_bytes()),
+            ("preview.png", PNG),
+            ("assets/", b""),
+            ("assets/img/fondo.png", b"datos"),
+        ]
+    }
+
+    #[test]
+    fn unpacks_a_good_package() {
+        let t = Tmp::new("good");
+        let pkg = t.0.join("reloj.hwidget");
+        make(&pkg, &good());
+        let dest = t.0.join("dest");
+        let w = unpack(&pkg, &dest).unwrap();
+        assert_eq!(w.id, "dev.harusaka.clock");
+        assert_eq!(
+            std::fs::read(dest.join("assets/img/fondo.png")).unwrap(),
+            b"datos"
+        );
+        assert!(dest.join("preview.png").is_file());
+    }
+
+    #[test]
+    fn rejects_bad_packages() {
+        let t = Tmp::new("bad");
+        let big = vec![0u8; (widget::MAX_ASSETS_BYTES + 1) as usize];
+        let cases: Vec<(Vec<Entry>, &str)> = vec![
+            (vec![("preview.png", PNG)], "falta widget.json"),
+            (vec![("widget.json", CLOCK.as_bytes())], "falta preview.png"),
+            (
+                vec![
+                    ("widget.json", CLOCK.as_bytes()),
+                    ("preview.png", b"no es png"),
+                ],
+                "PNG",
+            ),
+            ([good(), vec![("../fuera.txt", b"x")]].concat(), "no válido"),
+            (
+                [good(), vec![("assets/../../fuera.txt", b"x")]].concat(),
+                "no válido",
+            ),
+            ([good(), vec![("/abs.txt", b"x")]].concat(), "no válido"),
+            ([good(), vec![("C:/x.txt", b"x")]].concat(), "no válido"),
+            (
+                [good(), vec![("assets/a.png:flujo", b"x")]].concat(),
+                "no válido",
+            ),
+            (
+                [good(), vec![("assets/con.png", b"x")]].concat(),
+                "no válido",
+            ),
+            (
+                [good(), vec![("assets/.oculto", b"x")]].concat(),
+                "no válido",
+            ),
+            (
+                [good(), vec![("script.ps1", b"x")]].concat(),
+                "solo se admiten",
+            ),
+            (
+                [good(), vec![("assets/img/FONDO.png", b"x")]].concat(),
+                "repetido",
+            ),
+            (
+                [good(), vec![("assets/grande.bin", big.as_slice())]].concat(),
+                "límite",
+            ),
+        ];
+        for (k, (entries, why)) in cases.iter().enumerate() {
+            let pkg = t.0.join(format!("p{k}.hwidget"));
+            make(&pkg, entries);
+            let dest = t.0.join(format!("d{k}"));
+            let err = unpack(&pkg, &dest).err().unwrap_or_default();
+            assert!(err.contains(why), "caso {k} ({why}): {err:?}");
+        }
+        // Un archivo que no es zip.
+        let fake = t.0.join("falso.hwidget");
+        std::fs::write(&fake, b"hola").unwrap();
+        assert!(unpack(&fake, &t.0.join("df")).unwrap_err().contains("zip"));
+    }
+
+    /// Una bomba zip: poco en disco, mucho al descomprimir. El límite se
+    /// cuenta al leer, así que se corta sin escribir de más.
+    #[test]
+    fn stops_zip_bombs() {
+        let t = Tmp::new("bomb");
+        let pkg = t.0.join("bomba.hwidget");
+        let zeros = vec![0u8; 64 * 1024 * 1024];
+        let mut z = zip::ZipWriter::new(File::create(&pkg).unwrap());
+        let opt = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("widget.json", opt).unwrap();
+        z.write_all(CLOCK.as_bytes()).unwrap();
+        z.start_file("preview.png", opt).unwrap();
+        z.write_all(PNG).unwrap();
+        z.start_file("assets/ceros.bin", opt).unwrap();
+        z.write_all(&zeros).unwrap();
+        z.finish().unwrap();
+        assert!(std::fs::metadata(&pkg).unwrap().len() < MAX_PACKAGE_BYTES);
+        let dest = t.0.join("d");
+        assert!(unpack(&pkg, &dest).unwrap_err().contains("límite"));
+        let written = std::fs::metadata(dest.join("assets/ceros.bin")).map_or(0, |m| m.len());
+        assert!(written <= widget::MAX_ASSETS_BYTES, "{written}");
+    }
+
+    #[test]
+    fn installs_and_replaces_by_id() {
+        let t = Tmp::new("install");
+        let widgets = t.0.join("widgets");
+        // Ya hay un reloj con el mismo id en una carpeta con otro nombre.
+        std::fs::create_dir_all(widgets.join("clock")).unwrap();
+        std::fs::write(widgets.join("clock/widget.json"), CLOCK).unwrap();
+        let pkg = t.0.join("reloj.hwidget");
+        let newer = CLOCK.replace("\"1.0.0\"", "\"1.1.0\"");
+        make(
+            &pkg,
+            &[("widget.json", newer.as_bytes()), ("preview.png", PNG)],
+        );
+
+        let staged = prepare(&pkg, &widgets).unwrap();
+        assert_eq!(staged.previous, Some(("Clock".into(), "1.0.0".into())));
+        let dir = staged.commit().unwrap();
+        assert_eq!(dir, widgets.join("clock"));
+        let w = library::read_widget(&dir.join("widget.json")).unwrap();
+        assert_eq!(w.version, "1.1.0");
+        // No quedan carpetas provisionales.
+        let left: Vec<_> = std::fs::read_dir(t.0.join("instalando")).unwrap().collect();
+        assert!(left.is_empty());
+
+        // Uno nuevo va a una carpeta con su id; si no se confirma, no queda nada.
+        let other = CLOCK.replace("dev.harusaka.clock", "dev.autor.otro");
+        make(
+            &pkg,
+            &[("widget.json", other.as_bytes()), ("preview.png", PNG)],
+        );
+        drop(prepare(&pkg, &widgets).unwrap());
+        assert!(!widgets.join("dev.autor.otro").exists());
+        let dir = prepare(&pkg, &widgets).unwrap().commit().unwrap();
+        assert_eq!(dir, widgets.join("dev.autor.otro"));
+    }
+
+    #[test]
+    fn paths() {
+        assert!(check_path("widget.json", false).is_ok());
+        assert!(check_path("assets/", true).is_ok());
+        assert!(check_path("assets/a/b/c.png", false).is_ok());
+        // Con `\`, como escribe Compress-Archive en PowerShell 5.1.
+        assert_eq!(
+            check_path("assets\\img\\a.png", false).unwrap(),
+            ["assets", "img", "a.png"]
+        );
+        assert!(check_path("assets\\..\\x.png", false).is_err());
+        assert!(check_path("assets/lpt1.txt", false).is_err());
+        assert!(check_path("assets/espacio .png", false).is_err());
+        assert!(check_path("preview.png/", true).is_err());
+        let deep = format!("assets/{}x.png", "d/".repeat(MAX_DEPTH));
+        assert!(check_path(&deep, false).is_err());
+    }
+}

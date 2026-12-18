@@ -24,10 +24,15 @@ pub const MAX_LIST: usize = 20;
 pub const MAX_URL: usize = 512;
 /// Caracteres del `placeholder` de `input`.
 pub const MAX_PLACEHOLDER: usize = 120;
+/// Longitud del `id`.
+pub const MAX_ID: usize = 100;
 
 #[derive(Debug)]
 pub struct Widget {
+    /// Identificador único en notación de dominio invertido (ver [`valid_id`]).
+    pub id: String,
     pub name: String,
+    pub version: String,
     pub w: f32,
     pub h: f32,
     pub surface: Surface,
@@ -183,10 +188,18 @@ pub fn load(src: &str) -> Result<Widget, String> {
     if req("format")?.as_f64() != Some(0.0) {
         return Err("\"format\" no compatible: este motor lee el formato 0".into());
     }
-    // Se valida ya; lo usarán la instalación y los ajustes.
-    req_str("id")?;
+    // La instalación usa el `id` como nombre de carpeta.
+    let id = req_str("id")?;
+    if !valid_id(&id) {
+        return Err(format!(
+            "\"id\" no válido: \"{id}\". Usa notación de dominio invertido con letras, cifras, «-» y «_» (p. ej. \"dev.autor.nombre\"), de hasta {MAX_ID} caracteres"
+        ));
+    }
     let name = req_str("name")?;
-    req_str("version")?;
+    let version = req_str("version")?;
+    if version.is_empty() || version.chars().count() > 64 {
+        return Err("\"version\" debe tener entre 1 y 64 caracteres".into());
+    }
 
     let size = req("size")?;
     let dim = |k: &str| {
@@ -260,7 +273,9 @@ pub fn load(src: &str) -> Result<Widget, String> {
         check_action_ui(&nodes)?;
     }
     Ok(Widget {
+        id,
         name,
+        version,
         w,
         h,
         surface,
@@ -293,6 +308,26 @@ fn parse_action(v: &Value) -> Result<Action, String> {
         }
     };
     Ok(Action { hotkey, web })
+}
+
+/// El atajo escrito como en `action.hotkey` (p. ej. «Alt+Shift+Space»).
+pub fn hotkey_text(hk: Hotkey) -> String {
+    let mut parts: Vec<String> = [
+        (hk.ctrl, "Ctrl"),
+        (hk.alt, "Alt"),
+        (hk.shift, "Shift"),
+        (hk.win, "Win"),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, n)| (*n).to_owned())
+    .collect();
+    parts.push(match hk.vk {
+        0x20 => "Space".to_owned(),
+        0x70..=0x87 => format!("F{}", hk.vk - 0x70 + 1),
+        v => char::from(v as u8).to_string(),
+    });
+    parts.join("+")
 }
 
 /// "Alt+Shift+Space" → modificadores y tecla virtual. Al menos un
@@ -336,6 +371,34 @@ pub fn parse_hotkey(s: &str) -> Option<Hotkey> {
         _ => return None,
     };
     Some(hk)
+}
+
+/// `id` en notación de dominio invertido: dos o más partes separadas por
+/// puntos, cada una con minúsculas ASCII, cifras, `-` o `_`. Solo minúsculas
+/// porque se usa como nombre de carpeta y Windows no distingue mayúsculas.
+/// La primera parte no puede ser un nombre de dispositivo de Windows (`con`,
+/// `nul`…), que lo es aunque lleve extensión.
+pub fn valid_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.split('.').collect();
+    id.len() <= MAX_ID
+        && parts.len() >= 2
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        })
+        && !is_device_name(parts[0])
+}
+
+/// Nombres de dispositivo de Windows (sin la extensión).
+pub fn is_device_name(stem: &str) -> bool {
+    let s = stem.to_ascii_lowercase();
+    matches!(
+        s.as_str(),
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+    ) || ((s.starts_with("com") || s.starts_with("lpt"))
+        && s.len() == 4
+        && s.as_bytes()[3].is_ascii_digit())
 }
 
 /// Por ahora un widget de acción es siempre una columna con un `input` y,
@@ -828,6 +891,24 @@ mod tests {
         assert!(w.sources[0].used);
         assert!(matches!(&w.nodes[1], Node::Input { placeholder } if !placeholder.is_empty()));
         assert!(matches!(w.nodes[2], Node::List { max: 7 }));
+    }
+
+    #[test]
+    fn ids_and_hotkey_text() {
+        for ok in ["dev.harusaka.clock", "com.a-b.c_d", "a.b"] {
+            assert!(valid_id(ok), "{ok}");
+        }
+        for bad in [
+            "clock", "Dev.x", "a..b", ".a.b", "a.b.", "a/b.c", "con.x", "com1.y", "a.b c",
+        ] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+        assert!(!valid_id(&format!("a.{}", "b".repeat(MAX_ID))));
+        // Ida y vuelta: el texto vuelve a leerse como el mismo atajo.
+        for s in ["Alt+Shift+Space", "Ctrl+Win+K", "Ctrl+F5", "Alt+7"] {
+            let hk = parse_hotkey(s).unwrap();
+            assert_eq!(hotkey_text(hk), s);
+        }
     }
 
     #[test]
