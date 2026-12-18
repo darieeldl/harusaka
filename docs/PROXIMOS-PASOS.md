@@ -5,9 +5,9 @@
 - Prototipo 1: el reloj descrito en `widget.json`, planificador central y repintado por región.
 - Prototipo 2: bandeja del sistema, recarga e instancia única.
 - Prototipo 3: varios widgets, proveedor `system`, componentes `bar` y `ring`.
+- Prototipo 4: panel glass con el fondo de escritorio desenfocado; se actualiza al cambiar el fondo desde Configuración.
 
 ## Pendiente
-- Panel glass con el fondo de escritorio desenfocado (Prototipo 4, en curso).
 - Glass con fondos animados (Wallpaper Engine): el panel solo lee el fondo estático de Windows y puede no coincidir con lo que se ve. Idea: captura única, reducida, de la pantalla detrás de cada widget, con actualización lenta opcional.
 - Buscador con atajo de teclado.
 - Prueba larga de memoria, con un registro cada 5 minutos.
