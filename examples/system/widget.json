@@ -1,0 +1,33 @@
+{
+  "format": 0,
+  "id": "dev.harusaka.system",
+  "name": "System",
+  "version": "1.0.0",
+  "size": { "w": 260, "h": 200 },
+  "surface": "glass",
+  "data": {
+    "sys": { "provider": "system", "every": "2s" }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "row", "children": [
+        { "type": "text", "value": "CPU", "style": "caption" },
+        { "type": "text", "value": "{{sys.cpu}} %", "style": "caption" }
+      ]},
+      { "type": "bar", "value": "{{sys.cpu}}" },
+      { "type": "row", "children": [
+        { "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%" },
+        { "type": "column", "children": [
+          { "type": "text", "value": "RAM", "style": "caption" },
+          { "type": "text", "value": "{{sys.mem_mb}} MB en uso", "style": "caption" }
+        ]}
+      ]},
+      { "type": "row", "children": [
+        { "type": "text", "value": "Disco C: libre", "style": "caption" },
+        { "type": "text", "value": "{{sys.disk_free}} %", "style": "caption" }
+      ]},
+      { "type": "bar", "value": "{{sys.disk_free}}" }
+    ]
+  }
+}

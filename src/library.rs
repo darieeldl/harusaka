@@ -1,0 +1,262 @@
+//! Carpeta de widgets: dónde está, qué contiene y dónde se coloca cada uno.
+//!
+//! Cada subcarpeta de `%APPDATA%\Harusaka\widgets` con un `widget.json` es un
+//! widget. Se leen por orden alfabético y cada uno por separado: uno roto se
+//! informa y no impide cargar los demás.
+
+use std::path::{Path, PathBuf};
+
+use windows::Win32::Foundation::{POINT, RECT, SIZE};
+
+use crate::widget::{self, Widget};
+
+/// Widgets que se cargan como máximo, para proteger el presupuesto de memoria.
+pub const MAX_WIDGETS: usize = 32;
+const CLOCK_JSON: &str = include_str!("../examples/clock/widget.json");
+
+/// Resultado de leer una subcarpeta: la ruta de su `widget.json` y el widget
+/// o el motivo por el que no se pudo cargar.
+pub type Entry = (PathBuf, Result<Widget, String>);
+
+/// `%APPDATA%\Harusaka\widgets`.
+pub fn default_dir() -> Result<PathBuf, String> {
+    std::env::var_os("APPDATA")
+        .map(|a| PathBuf::from(a).join("Harusaka").join("widgets"))
+        .ok_or_else(|| "No se encontró la variable APPDATA".into())
+}
+
+/// Si la carpeta no existe, la crea con el reloj de ejemplo. Si existe (aunque
+/// esté vacía) no la toca: el usuario puede haber quitado el reloj a propósito.
+pub fn ensure_default(dir: &Path) -> Result<(), String> {
+    if dir.exists() {
+        return Ok(());
+    }
+    let clock = dir.join("clock");
+    std::fs::create_dir_all(&clock)
+        .and_then(|_| std::fs::write(clock.join("widget.json"), CLOCK_JSON))
+        .map_err(|e| format!("No se pudo crear {}:\n{e}", dir.display()))
+}
+
+/// Lee los widgets de `dir`: cada subcarpeta es uno. Si `dir` contiene un
+/// `widget.json` directamente, es un único widget (útil para desarrollo).
+/// Los archivos sueltos se ignoran. Solo falla si no se puede leer `dir`.
+pub fn scan(dir: &Path) -> Result<Vec<Entry>, String> {
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let single = dir.join("widget.json");
+    if single.is_file() {
+        let w = read_widget(&single);
+        return Ok(vec![(single, w)]);
+    }
+    let list = std::fs::read_dir(&dir).map_err(|e| format!("{}:\n{e}", dir.display()))?;
+    let mut subdirs: Vec<PathBuf> = list
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .collect();
+    subdirs.sort();
+    Ok(subdirs
+        .into_iter()
+        .enumerate()
+        .map(|(i, sub)| {
+            let json = sub.join("widget.json");
+            let w = if i >= MAX_WIDGETS {
+                Err(format!(
+                    "{}:\nse superó el máximo de {MAX_WIDGETS} widgets",
+                    sub.display()
+                ))
+            } else {
+                read_widget(&json)
+            };
+            (json, w)
+        })
+        .collect())
+}
+
+pub fn read_widget(path: &Path) -> Result<Widget, String> {
+    let ctx = |e: String| format!("{}:\n{e}", path.display());
+    let meta = std::fs::metadata(path).map_err(|e| ctx(e.to_string()))?;
+    if meta.len() > widget::MAX_JSON_BYTES {
+        return Err(ctx(format!(
+            "widget.json supera el límite de {} KB",
+            widget::MAX_JSON_BYTES / 1024
+        )));
+    }
+    let src = std::fs::read_to_string(path).map_err(|e| ctx(e.to_string()))?;
+    let w = widget::load(&src).map_err(ctx)?;
+    if let Some(dir) = path.parent() {
+        widget::check_assets(&dir.join("assets")).map_err(ctx)?;
+    }
+    Ok(w)
+}
+
+/// Coloca ventanas de los tamaños dados, de arriba abajo, pegadas al borde
+/// derecho del área de trabajo (a `margin` del borde) y separadas `gap`. Si
+/// una no cabe por abajo, empieza otra columna a la izquierda.
+pub fn stack(sizes: &[SIZE], work: RECT, margin: i32, gap: i32) -> Vec<POINT> {
+    let top = work.top + margin;
+    let (mut right, mut y, mut col_w) = (work.right - margin, top, 0);
+    sizes
+        .iter()
+        .map(|s| {
+            if y > top && y + s.cy > work.bottom - margin {
+                right -= col_w + gap;
+                y = top;
+                col_w = 0;
+            }
+            let p = POINT { x: right - s.cx, y };
+            y += s.cy + gap;
+            col_w = col_w.max(s.cx);
+            p
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Carpeta temporal propia de cada prueba, borrada al terminar.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("harusaka-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+        fn put(&self, sub: &str, json: &str) {
+            std::fs::create_dir_all(self.0.join(sub)).unwrap();
+            std::fs::write(self.0.join(sub).join("widget.json"), json).unwrap();
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const SYSTEM: &str = include_str!("../examples/system/widget.json");
+
+    /// Un widget roto no impide cargar los demás, y su error dice cuál es.
+    #[test]
+    fn broken_widgets_do_not_block_others() {
+        let dir = TempDir::new("scan");
+        dir.put("a-clock", CLOCK_JSON);
+        dir.put("b-broken", "{ \"format\": 0,");
+        dir.put("c-system", SYSTEM);
+        dir.put("d-unknown", &SYSTEM.replace("\"bar\"", "\"gauge\""));
+        std::fs::create_dir_all(dir.0.join("e-empty")).unwrap();
+        std::fs::write(dir.0.join("notes.txt"), "no es un widget").unwrap();
+
+        let entries = scan(&dir.0).unwrap();
+        let names: Vec<_> = entries
+            .iter()
+            .map(|(p, w)| {
+                let sub = p.parent().unwrap().file_name().unwrap().to_str().unwrap();
+                (sub.to_owned(), w.as_ref().map(|w| w.name.clone()))
+            })
+            .collect();
+        assert_eq!(names.len(), 5, "{names:?}");
+        assert_eq!(names[0].1.as_deref(), Ok("Clock"));
+        assert_eq!(names[2].1.as_deref(), Ok("System"));
+        for (i, why) in [(1, "JSON"), (3, "gauge"), (4, "widget.json")] {
+            let err = names[i].1.as_ref().unwrap_err();
+            assert!(err.contains(&names[i].0), "{err}");
+            assert!(err.contains(why), "{err}");
+        }
+    }
+
+    #[test]
+    fn too_many_widgets() {
+        let dir = TempDir::new("many");
+        for i in 0..MAX_WIDGETS + 2 {
+            dir.put(&format!("w{i:02}"), CLOCK_JSON);
+        }
+        let entries = scan(&dir.0).unwrap();
+        assert_eq!(entries.len(), MAX_WIDGETS + 2);
+        assert!(entries[..MAX_WIDGETS].iter().all(|(_, w)| w.is_ok()));
+        assert!(entries[MAX_WIDGETS..].iter().all(|(_, w)| {
+            w.as_ref()
+                .is_err_and(|e| e.contains(&MAX_WIDGETS.to_string()))
+        }));
+    }
+
+    #[test]
+    fn single_widget_folder() {
+        let dir = TempDir::new("single");
+        dir.put(".", CLOCK_JSON);
+        let entries = scan(&dir.0).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].0.is_absolute());
+        assert_eq!(entries[0].1.as_ref().unwrap().name, "Clock");
+    }
+
+    #[test]
+    fn creates_default_folder_once() {
+        let dir = TempDir::new("default");
+        let widgets = dir.0.join("widgets");
+        ensure_default(&widgets).unwrap();
+        let entries = scan(&widgets).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].1.as_ref().unwrap().name, "Clock");
+        // Si el usuario lo borra, no vuelve a aparecer.
+        std::fs::remove_dir_all(widgets.join("clock")).unwrap();
+        ensure_default(&widgets).unwrap();
+        assert!(scan(&widgets).unwrap().is_empty());
+        assert!(scan(&dir.0.join("nope")).is_err());
+    }
+
+    /// Los errores que «Recargar» muestra llevan la ruta y el motivo.
+    #[test]
+    fn read_errors_explain_why() {
+        let dir = TempDir::new("bad");
+        let json = dir.0.join("widget.json");
+
+        let missing = read_widget(&json).unwrap_err();
+        assert!(
+            missing.starts_with(&json.display().to_string()),
+            "{missing}"
+        );
+
+        std::fs::write(&json, "{ \"format\": 0,").unwrap();
+        let syntax = read_widget(&json).unwrap_err();
+        assert!(syntax.contains(&json.display().to_string()), "{syntax}");
+        assert!(syntax.lines().count() >= 2, "{syntax}");
+
+        let big = " ".repeat(widget::MAX_JSON_BYTES as usize + 1);
+        std::fs::write(&json, big).unwrap();
+        assert!(read_widget(&json).unwrap_err().contains("límite"));
+
+        // Corregido el archivo, vuelve a cargar.
+        std::fs::write(&json, CLOCK_JSON).unwrap();
+        assert!(read_widget(&json).is_ok());
+    }
+
+    #[test]
+    fn stacking() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let s = |cx, cy| SIZE { cx, cy };
+        let p = stack(&[s(260, 120), s(260, 200), s(200, 120)], work, 24, 16);
+        let xy: Vec<_> = p.iter().map(|p| (p.x, p.y)).collect();
+        assert_eq!(xy, [(1636, 24), (1636, 160), (1696, 376)]);
+
+        // Diez relojes no caben en una columna: la segunda empieza arriba, a
+        // la izquierda de la primera.
+        let p = stack(&[s(260, 120); 10], work, 24, 16);
+        assert_eq!((p[6].x, p[6].y), (1636, 840));
+        assert_eq!((p[7].x, p[7].y), (1636 - 260 - 16, 24));
+        assert_eq!((p[9].x, p[9].y), (1360, 296));
+
+        // Un widget más alto que la pantalla no deja una columna vacía.
+        let p = stack(&[s(260, 2000), s(260, 120)], work, 24, 16);
+        assert_eq!((p[0].x, p[0].y), (1636, 24));
+        assert_eq!((p[1].x, p[1].y), (1360, 24));
+    }
+}

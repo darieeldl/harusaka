@@ -26,6 +26,28 @@ mi-widget.hwidget
 - Durante el desarrollo el motor también acepta una carpeta descomprimida con
   la misma estructura (así se carga `examples/clock`).
 
+### Carpeta de widgets
+
+Los widgets instalados viven en `%APPDATA%\Harusaka\widgets`, una subcarpeta
+por widget, cada una con su `widget.json`. Si la carpeta no existe, el motor
+la crea al arrancar con el reloj de ejemplo; si existe (aunque esté vacía) no
+la toca.
+
+- Se cargan por orden alfabético de subcarpeta, hasta 32 widgets (§7). Los
+  archivos sueltos se ignoran.
+- Cada widget se carga por separado: si uno falla (JSON roto, componente
+  desconocido, límite superado, subcarpeta sin `widget.json`), se avisa con la
+  ruta y el motivo, y los demás se cargan igual.
+- Cada widget tiene su propia ventana. Se apilan de arriba abajo en el borde
+  derecho del área de trabajo del monitor principal, a 24 px del borde y con
+  16 px de separación entre ellos; si no caben, se abre otra columna a la
+  izquierda.
+- «Recargar widgets» (menú de la bandeja) vuelve a leer la carpeta entera. Un
+  widget que estaba cargado y ahora falla conserva su versión anterior; uno
+  nuevo aparece y uno borrado desaparece.
+- Para desarrollo se puede pasar otra carpeta como argumento
+  (`harusaka.exe C:\ruta`): una carpeta de widgets o la de un solo widget.
+
 ## 2. `widget.json`
 
 ```json
@@ -73,14 +95,36 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 | `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`). |
 | `image`     | hoja        | Imagen de `assets/` o de una URL permitida. |
 | `input`     | hoja        | Campo de texto; solo en widgets de acción (buscador, notas rápidas). |
-| `bar`       | hoja        | Barra de progreso (`value` de 0 a 1). |
-| `ring`      | hoja        | Anillo de progreso (`value` de 0 a 1). |
+| `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
+| `ring`      | hoja        | Anillo de progreso (`value` de 0 a 100) con un texto opcional al centro (`label`). |
 | `sparkline` | hoja        | Línea pequeña a partir de una serie numérica. |
 | `heatmap`   | hoja        | Cuadrícula de intensidades (p. ej. actividad por día). |
 
 Plantillas: cualquier texto puede contener `{{fuente.campo}}`, que se sustituye
 por el valor actual. El motor resuelve las referencias al cargar: una fuente o
 un campo inexistentes son un error de carga, no un texto vacío en ejecución.
+
+### `bar` y `ring`
+
+```json
+{ "type": "bar", "value": "{{sys.cpu}}" }
+{ "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%" }
+```
+
+- `value` (obligatorio) es un número fijo de 0 a 100, o exactamente
+  `"{{fuente.campo}}"` con un campo **porcentual** (marcados en §4). Un número
+  fuera de rango, un texto con algo más que la referencia o un campo que no es
+  un porcentaje son errores de carga. En ejecución, un valor que se saliera de
+  0–100 se acota, y uno que no se pudo leer se dibuja como 0.
+- `bar` ocupa todo el ancho útil del widget (el ancho menos el margen
+  interior), así que no puede ir dentro de un `row`, a ninguna profundidad.
+  El tema fija su grosor (6 px) y su margen vertical (6 px arriba y abajo).
+- `ring` mide 64 px de diámetro con un trazo de 6 px, empieza arriba y avanza
+  en el sentido de las agujas del reloj. `label` (opcional) es una plantilla
+  que se dibuja centrada con el estilo `caption`.
+- Dentro de un `row`, los textos se alinean por la línea base y los anillos se
+  centran en vertical.
+- Solo se repinta la caja de una barra o un anillo cuyo valor o texto cambió.
 
 ## 4. Proveedores de datos
 
@@ -95,9 +139,18 @@ cuando vence alguna.
 | Proveedor   | Campos (v0)                                                                 | Intervalo mínimo |
 |-------------|-----------------------------------------------------------------------------|------------------|
 | `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows) | 1 s |
-| `system`    | CPU, memoria, disco, batería, red (por definir)                              | 2 s |
+| `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Previstos: batería, red. | 1 s |
 | `http-json` | Pide una URL que devuelve JSON y expone rutas dentro de la respuesta. Requiere permiso (§6). | 5 min |
 | `apps`      | Aplicaciones instaladas y recientes, para lanzadores.                        | por evento |
+
+\* Campo porcentual (0–100): puede alimentar `bar` y `ring`. Como texto, todos
+los campos de `system` son enteros sin decimales.
+
+Los proveedores se **comparten entre widgets**: todas las fuentes `time` con el
+mismo `every` leen un único proveedor, y todas las fuentes `system` leen una
+única instancia, que se actualiza al `every` más corto que pida cualquiera de
+ellas. Sus lecturas se alinean al segundo del reloj, como las de `time`, para
+que el motor despierte una sola vez por segundo aunque haya varios widgets.
 
 No hay scripts en v0: las transformaciones que haga falta (formatos de número,
 unidades) se ofrecerán como campos del proveedor o filtros declarativos, nunca
@@ -141,6 +194,8 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Profundidad del árbol `ui`          | 16 niveles (el JSON en sí, 128: límite de `serde_json`) |
 | `size.w`, `size.h`                  | 40–1600 px lógicos |
 | Intervalo mínimo de cada proveedor  | ver §4 |
+| `value` de `bar` y `ring`           | 0–100 |
+| Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
 | Peso total de `assets/`             | 2 MB; no se admiten enlaces simbólicos |
 | Imagen decodificada                 | se reduce al tamaño final al cargar; máximo 1024×1024 (propuesto) |
 | Respuesta de `http-json`            | 256 KB (propuesto) |
@@ -154,13 +209,15 @@ anteriores que soporte.
 
 ---
 
-## Anexo: estado de la implementación (Prototipo 1)
+## Anexo: estado de la implementación (Prototipo 3)
 
-El motor actual implementa solo lo que usa `examples/clock`: `column`, `row`,
-`text`; estilos `display` y `caption`; `surface: "glass"`; `size`; proveedor
-`time` con `every` y los campos `hh`, `mm`, `ss` y `date_long`. Lee una
-carpeta (todavía no el zip). Cualquier otro componente, estilo o proveedor
-produce un error de carga claro («aún no implementado»).
+El motor actual implementa lo que usan `examples/clock` y `examples/system`:
+`column`, `row`, `text`, `bar`, `ring`; estilos `display` y `caption`;
+`surface: "glass"`; `size`; proveedores `time` (`hh`, `mm`, `ss`,
+`date_long`) y `system` (`cpu`, `mem`, `mem_mb`, `disk_free`) con `every`; y
+la carpeta de widgets. Lee carpetas (todavía no el zip). Cualquier otro
+componente, estilo o proveedor produce un error de carga claro («aún no
+implementado»).
 
 Sobre `glass`: con una ventana con capas (`UpdateLayeredWindow`) Windows no
 aplica el desenfoque Acrylic/Mica del sistema, así que de momento es un panel
