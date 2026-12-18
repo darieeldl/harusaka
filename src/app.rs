@@ -7,10 +7,12 @@
 //! único temporizador en la ventana anfitriona.
 
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -20,6 +22,7 @@ use windows::core::*;
 
 use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
+use crate::desk::{self, Placement};
 use crate::library::{self, Entry};
 use crate::sched::Scheduler;
 use crate::search::{Event, Outcome, Search};
@@ -100,7 +103,10 @@ impl Drop for Window {
 struct Instance {
     /// Ruta de su `widget.json`: identifica al widget entre recargas.
     path: PathBuf,
-    widget: Widget,
+    /// Compartido entre las copias del mismo widget.
+    widget: Rc<Widget>,
+    /// Su copia en `App::desk`.
+    copy: usize,
     /// Hueco compartido de cada fuente del widget (`None` si no la usa).
     slot_of: Vec<Option<usize>>,
     win: Window,
@@ -116,7 +122,7 @@ struct SlotKey {
 /// Widget de acción (buscador): sin ventana hasta que se pulsa su atajo.
 struct ActionItem {
     path: PathBuf,
-    widget: Widget,
+    widget: Rc<Widget>,
     /// Se registró su atajo (id = posición en `actions` + 1).
     hotkey: bool,
 }
@@ -128,6 +134,9 @@ pub struct App {
     backdrop: Option<Backdrop>,
     items: Vec<Instance>,
     actions: Vec<ActionItem>,
+    /// Copias de los widgets de escritorio y su archivo (ver `desk`).
+    desk: Vec<Placement>,
+    desk_path: Option<PathBuf>,
     /// El widget de acción abierto, si hay uno.
     search: Option<Search>,
     /// Comprobaciones de fondo animado que quedan tras cargar: al iniciar
@@ -164,6 +173,8 @@ impl App {
             backdrop: None,
             items: Vec::new(),
             actions: Vec::new(),
+            desk: Vec::new(),
+            desk_path: None,
             search: None,
             live_checks: 0,
             foreground_hook: None,
@@ -178,16 +189,25 @@ impl App {
         }
     }
 
-    /// Sustituye los widgets por los de `entries`. Un widget que no se pudo
-    /// leer pero ya estaba cargado conserva su versión anterior. Devuelve los
-    /// errores de carga, los avisos de widgets que sí se cargaron (p. ej. sin
-    /// atajo) y las ventanas viejas, que el llamante suelta sin préstamos.
-    pub fn load(&mut self, entries: Vec<Entry>) -> (Vec<String>, Vec<String>, Retired) {
+    /// Sustituye los widgets por los de `entries` y coloca sus copias (ver
+    /// `desk`). Un widget que no se pudo leer pero ya estaba cargado conserva
+    /// su versión anterior. `desk_path` es el archivo de copias; sin él (un
+    /// solo widget, para desarrollo) las copias solo duran hasta salir.
+    /// Devuelve los errores de carga, los avisos de widgets que sí se
+    /// cargaron (p. ej. sin atajo) y las ventanas viejas, que el llamante
+    /// suelta sin préstamos.
+    pub fn load(
+        &mut self,
+        entries: Vec<Entry>,
+        desk_path: Option<PathBuf>,
+    ) -> (Vec<String>, Vec<String>, Retired) {
         let mut retired = Vec::with_capacity(self.items.len());
-        let mut old: Vec<(PathBuf, Widget)> = Vec::new();
+        let mut old: Vec<(PathBuf, Rc<Widget>)> = Vec::new();
         for i in std::mem::take(&mut self.items) {
             retired.push(i.win);
-            old.push((i.path, i.widget));
+            if !old.iter().any(|(p, _)| *p == i.path) {
+                old.push((i.path, i.widget));
+            }
         }
         for (k, a) in std::mem::take(&mut self.actions).into_iter().enumerate() {
             if a.hotkey {
@@ -201,19 +221,30 @@ impl App {
         // Widgets que sí se cargaron, pero con algo que avisar (atajo ocupado).
         let mut notices = Vec::new();
         let mut widgets = Vec::with_capacity(entries.len());
+        // Carpetas de los widgets de escritorio, en orden; también las de los
+        // que no se pudieron leer, para no perder sus copias.
+        let mut folders = Vec::with_capacity(entries.len());
         for (path, res) in entries {
             let prev = old
                 .iter()
                 .position(|(p, _)| *p == path)
                 .map(|k| old.swap_remove(k).1);
-            match (res, prev) {
-                (Ok(w), _) => widgets.push((path, w)),
+            let w = match (res, prev) {
+                (Ok(w), _) => Rc::new(w),
                 (Err(e), Some(w)) => {
                     errors.push(format!("{e}\n(se mantiene la versión anterior)"));
-                    widgets.push((path, w));
+                    w
                 }
-                (Err(e), None) => errors.push(e),
+                (Err(e), None) => {
+                    errors.push(e);
+                    folders.push(folder(&path));
+                    continue;
+                }
+            };
+            if w.action.is_none() {
+                folders.push(folder(&path));
             }
+            widgets.push((path, w));
         }
         let (actions, widgets): (Vec<_>, Vec<_>) =
             widgets.into_iter().partition(|(_, w)| w.action.is_some());
@@ -233,35 +264,57 @@ impl App {
             });
         }
 
+        let saved = match &desk_path {
+            Some(p) => desk::read(p).unwrap_or_else(|e| {
+                errors.push(format!("{e}\n(los widgets se colocan como al principio)"));
+                None
+            }),
+            None => Some(std::mem::take(&mut self.desk)),
+        };
+        let names: Vec<&str> = folders.iter().map(String::as_str).collect();
+        self.desk = desk::plan(saved.as_deref(), &names);
+        self.desk_path = desk_path;
+        if saved.as_deref() != Some(&self.desk[..]) {
+            self.save_desk();
+        }
+
         let scale = self.gfx.scale();
         // Con un fondo animado aún no se puede capturar (no hay ventanas): se
         // intenta en cuanto se vean, con el temporizador del fondo.
         let live = backdrop::update(&mut self.backdrop, scale, None, false).live;
-        let sizes: Vec<SIZE> = widgets
+        // (copia, widget, tamaño, posición guardada que se ve en pantalla)
+        let placed: Vec<_> = self
+            .desk
             .iter()
-            .map(|(_, w)| SIZE {
-                cx: (w.w * scale).round() as i32,
-                cy: (w.h * scale).round() as i32,
+            .enumerate()
+            .filter_map(|(k, c)| {
+                let (path, w) = widgets.iter().find(|(p, _)| folder(p) == c.widget)?;
+                let size = SIZE {
+                    cx: (w.w * scale).round() as i32,
+                    cy: (w.h * scale).round() as i32,
+                };
+                let pos = c
+                    .pos
+                    .map(|(x, y)| POINT { x, y })
+                    .filter(|&p| on_screen(p, size));
+                Some((k, path, w, size, pos))
             })
             .collect();
-        let mut work = RECT::default();
-        unsafe {
-            // Si falla, (0, 0, 0, 0): los widgets quedarían fuera de la vista,
-            // pero el resto sigue funcionando.
-            let _ = SystemParametersInfoW(
-                SPI_GETWORKAREA,
-                0,
-                Some(&mut work as *mut _ as *mut c_void),
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-            );
-        }
-        let px = |dip: f32| (dip * scale).round() as i32;
-        let places = library::stack(&sizes, work, px(MARGIN), px(GAP));
-        for (((path, widget), size), pos) in widgets.into_iter().zip(sizes).zip(places) {
-            match self.create_window(&widget, size, pos) {
+        // Las copias nunca movidas (o que quedaron fuera de los monitores) se
+        // apilan a la derecha, como antes.
+        let free: Vec<SIZE> = placed
+            .iter()
+            .filter(|p| p.4.is_none())
+            .map(|p| p.3)
+            .collect();
+        let mut stacked = self.stack(&free).into_iter();
+        for (copy, path, widget, size, pos) in placed {
+            let pos = pos.or_else(|| stacked.next()).unwrap_or_default();
+            match self.create_window(widget, size, pos) {
                 Ok(win) => self.items.push(Instance {
-                    path,
-                    widget,
+                    path: path.clone(),
+                    widget: widget.clone(),
+                    copy,
                     slot_of: Vec::new(),
                     win,
                 }),
@@ -475,6 +528,149 @@ impl App {
         Ok(())
     }
 
+    /// El usuario soltó una ventana tras arrastrarla: se guarda su posición
+    /// y se repinta el panel con el fondo de su nuevo sitio.
+    pub fn moved(&mut self, hwnd: HWND) -> Result<()> {
+        let Some(k) = self.items.iter().position(|i| i.win.hwnd == hwnd) else {
+            return Ok(());
+        };
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut r)? };
+        let pos = POINT {
+            x: r.left,
+            y: r.top,
+        };
+        let item = &mut self.items[k];
+        item.win.view.moved(pos, self.backdrop.as_ref());
+        if let Some(c) = self.desk.get_mut(item.copy) {
+            c.pos = Some((pos.x, pos.y));
+        }
+        self.save_desk();
+        self.update_item(k, true)?;
+        // Si salió de la pila, las de debajo suben a ocupar su sitio.
+        self.restack()
+    }
+
+    /// Posiciones de la pila de la derecha para ventanas de los tamaños dados.
+    fn stack(&self, sizes: &[SIZE]) -> Vec<POINT> {
+        let mut work = RECT::default();
+        unsafe {
+            // Si falla, (0, 0, 0, 0): los widgets quedarían fuera de la vista,
+            // pero el resto sigue funcionando.
+            let _ = SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                Some(&mut work as *mut _ as *mut c_void),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            );
+        }
+        let px = |dip: f32| (dip * self.gfx.scale()).round() as i32;
+        library::stack(sizes, work, px(MARGIN), px(GAP))
+    }
+
+    /// Recoloca las copias apiladas (las nunca movidas) que no estén en su
+    /// sitio de la pila.
+    fn restack(&mut self) -> Result<()> {
+        let free: Vec<usize> = (0..self.items.len())
+            .filter(|&k| {
+                self.desk
+                    .get(self.items[k].copy)
+                    .is_some_and(|c| c.pos.is_none())
+            })
+            .collect();
+        let sizes: Vec<SIZE> = free
+            .iter()
+            .map(|&k| self.items[k].win.view.size())
+            .collect();
+        for (k, pos) in free.into_iter().zip(self.stack(&sizes)) {
+            let item = &mut self.items[k];
+            if item.win.view.pos() == pos {
+                continue;
+            }
+            unsafe {
+                SetWindowPos(
+                    item.win.hwnd,
+                    None,
+                    pos.x,
+                    pos.y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )?;
+            }
+            item.win.view.moved(pos, self.backdrop.as_ref());
+            self.update_item(k, true)?;
+        }
+        Ok(())
+    }
+
+    /// Guarda las copias. Si no se puede escribir, lo cambiado vale hasta
+    /// salir: no merece un aviso cada vez que se mueve un widget.
+    fn save_desk(&self) {
+        if let Some(p) = &self.desk_path {
+            let _ = desk::write(p, &self.desk);
+        }
+    }
+
+    /// Lo que ofrece el menú de una ventana de widget.
+    pub fn copy_menu(&self, hwnd: HWND) -> Option<CopyMenu> {
+        let item = self.items.iter().find(|i| i.win.hwnd == hwnd)?;
+        let name = &self.desk.get(item.copy)?.widget;
+        let others = self.desk.iter().filter(|c| c.widget == *name).count() > 1;
+        Some(CopyMenu {
+            copy: item.copy,
+            name: item.widget.name.clone(),
+            can_add: self.desk.len() < library::MAX_WIDGETS,
+            can_remove: others,
+            can_uninstall: !others && self.uninstall_folder(item).is_some(),
+        })
+    }
+
+    /// Carpeta que se borra al quitar el widget: solo una subcarpeta directa
+    /// de la carpeta de widgets (no con un solo widget, para desarrollo).
+    fn uninstall_folder(&self, item: &Instance) -> Option<PathBuf> {
+        let widgets_dir = self.desk_path.as_deref()?.parent()?;
+        let dir = item.path.parent()?;
+        (dir.parent()? == widgets_dir).then(|| dir.to_path_buf())
+    }
+
+    /// Ejecuta una orden del menú de un widget sobre la copia `copy`.
+    pub fn copy_command(&mut self, cmd: u32, copy: usize) -> CopyAction {
+        let Some(c) = self.desk.get(copy).cloned() else {
+            return CopyAction::None;
+        };
+        let others = self.desk.iter().filter(|o| o.widget == c.widget).count() > 1;
+        match cmd {
+            CMD_ADD_COPY if self.desk.len() < library::MAX_WIDGETS => {
+                // Junto a la original si se movió; si no, al final de la pila.
+                let d = (COPY_OFFSET * self.gfx.scale()).round() as i32;
+                self.desk.insert(
+                    copy + 1,
+                    Placement {
+                        widget: c.widget,
+                        pos: c.pos.map(|(x, y)| (x + d, y + d)),
+                    },
+                );
+            }
+            CMD_REMOVE_COPY if others => {
+                self.desk.remove(copy);
+            }
+            CMD_UNINSTALL if !others => {
+                let item = self.items.iter().find(|i| i.copy == copy);
+                return match item.and_then(|i| Some((i, self.uninstall_folder(i)?))) {
+                    Some((i, folder)) => CopyAction::Uninstall {
+                        name: i.widget.name.clone(),
+                        folder,
+                    },
+                    None => CopyAction::None,
+                };
+            }
+            _ => return CopyAction::None,
+        }
+        self.save_desk();
+        CopyAction::Reload
+    }
+
     /// Cambió el fondo de escritorio o la disposición de monitores: rehacer
     /// el mapa (si de verdad es otro) y repintar enteros los paneles.
     pub fn backdrop_changed(&mut self) -> Result<()> {
@@ -632,6 +828,109 @@ unsafe extern "system" fn foreground_changed(
     unsafe {
         SetTimer(Some(host), BACKDROP_TIMER_ID, BACKDROP_DELAY_MS, None);
     }
+}
+
+/// Órdenes del menú de un widget.
+pub const CMD_ADD_COPY: u32 = 1;
+pub const CMD_REMOVE_COPY: u32 = 2;
+pub const CMD_UNINSTALL: u32 = 3;
+/// Desplazamiento de una copia nueva respecto a la original, en DIP.
+const COPY_OFFSET: f32 = 24.0;
+
+/// Lo que ofrece el menú de un widget (ver [`App::copy_menu`]).
+pub struct CopyMenu {
+    pub copy: usize,
+    pub name: String,
+    pub can_add: bool,
+    /// Hay otras copias del mismo widget.
+    pub can_remove: bool,
+    /// Es la última copia y el widget se puede desinstalar.
+    pub can_uninstall: bool,
+}
+
+/// Qué hacer tras una orden del menú de un widget.
+pub enum CopyAction {
+    None,
+    Reload,
+    /// Pedir confirmación, borrar la carpeta y recargar.
+    Uninstall {
+        name: String,
+        folder: PathBuf,
+    },
+}
+
+/// Muestra el menú de un widget en `(x, y)` y devuelve la orden elegida (0 si
+/// ninguna). `owner` es la ventana anfitriona: los widgets no se activan.
+pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
+    let flag = |on: bool| if on { MF_STRING } else { MF_STRING | MF_GRAYED };
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else {
+            return 0;
+        };
+        let title = HSTRING::from(m.name.as_str());
+        let mut ok = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &title)
+            .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    flag(m.can_add),
+                    CMD_ADD_COPY as usize,
+                    w!("Añadir otra copia"),
+                )
+            });
+        ok = ok.and_then(|_| {
+            if m.can_uninstall {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CMD_UNINSTALL as usize,
+                    w!("Quitar widget…"),
+                )
+            } else {
+                AppendMenuW(
+                    menu,
+                    flag(m.can_remove),
+                    CMD_REMOVE_COPY as usize,
+                    w!("Quitar esta copia"),
+                )
+            }
+        });
+        let mut cmd = 0;
+        if ok.is_ok() {
+            // Sin esto el menú no se cierra al hacer clic fuera.
+            let _ = SetForegroundWindow(owner);
+            cmd = TrackPopupMenuEx(
+                menu,
+                (TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON).0,
+                x,
+                y,
+                owner,
+                None,
+            )
+            .0 as u32;
+            let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        }
+        let _ = DestroyMenu(menu);
+        cmd
+    }
+}
+
+/// Nombre de la carpeta de un widget a partir de la ruta de su `widget.json`.
+fn folder(path: &Path) -> String {
+    path.parent()
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Una ventana en `pos` se ve: su centro cae en algún monitor (p. ej. no si
+/// se guardó en uno que ya no está conectado).
+fn on_screen(pos: POINT, size: SIZE) -> bool {
+    let center = POINT {
+        x: pos.x + size.cx / 2,
+        y: pos.y + size.cy / 2,
+    };
+    !unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONULL) }.is_invalid()
 }
 
 /// Registra en la ventana anfitriona el atajo de un widget de acción.

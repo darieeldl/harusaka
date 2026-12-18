@@ -113,4 +113,10 @@ Glass con fondos animados (Wallpaper Engine, Lively…: captura de la pantalla r
 - Binario: 580.096 B (+8 KB). Sin dependencias nuevas (características `Win32_Graphics_Dwm` y `Win32_UI_Accessibility` del crate `windows`).
 - Lecciones: `PrintWindow` sobre la ventana de Wallpaper Engine da negro (dibuja con la GPU). `WDA_EXCLUDEFROMCAPTURE` funciona con ventanas con capas y se aplica tras un `DwmFlush` (~3 ms). Hay apps (p. ej. hechas con Tauri) con una ventana invisible, «siempre encima» y a pantalla completa, que siempre «tapa»: se ignoran esas si no son la ventana activa.
 
+Varias copias del mismo widget (`escritorio.json`, arrastrar para mover, menú con clic derecho), build release, 96 ppp, Windows 11, 18-12-2026. Tanda alterna main (`b459494`) / rama, 1 reloj + 1 monitor, conjunto de trabajo privado a los 60 s:
+- main 4.504 y 4.540 KB; rama 4.676 y 4.328 KB. **Sin coste.** CPU en 1 min: main 2,44 y 2,15 M ciclos/s; rama 2,14 y 2,34 M. Sin cambio.
+- Cada copia es una ventana más: cuesta lo que un widget extra del mismo tipo (ver el P3 y el P4); el `widget.json` leído se comparte entre copias.
+- Binario: 600.576 B (+20 KB). Sin dependencias nuevas.
+- Lección: `UpdateLayeredWindowIndirect` con `pptDst` vuelve a colocar la ventana en cada repintado; para poder arrastrarla se llama sin posición, y la posición propia solo sirve para recortar el fondo del glass.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
