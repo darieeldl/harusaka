@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 serde_json = "1"
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi_Common", "Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Shell", "Win32_System_Com", "Win32_Graphics_Imaging"] }
 windows-numerics = "0.101"
 
 [profile.release]

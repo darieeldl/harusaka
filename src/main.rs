@@ -1,4 +1,4 @@
-//! Harusaka — Prototipo 3: varios widgets y datos del sistema.
+//! Harusaka — Prototipo 4: panel glass con el fondo de escritorio desenfocado.
 //!
 //! Al arrancar se comprueba que no haya otra instancia y se cargan todos los
 //! widgets de `%APPDATA%\Harusaka\widgets` (o de la carpeta pasada por
@@ -11,10 +11,14 @@
 //!
 //! La ventana anfitriona (oculta) posee además el icono de la bandeja. Su
 //! menú permite recargar todos los widgets y salir.
+//!
+//! Detrás de los paneles glass se dibuja el fondo de escritorio desenfocado
+//! (ver `backdrop`). Se rehace solo cuando cambian el fondo o los monitores.
 
 #![windows_subsystem = "windows"]
 
 mod app;
+mod backdrop;
 mod library;
 mod sched;
 mod sys;
@@ -260,6 +264,16 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             {
                 with_app(App::invalidate);
                 LRESULT(0)
+            }
+            // Cambió el fondo de escritorio o los monitores: rehacer el mapa
+            // del panel glass (solo si de verdad es otro).
+            WM_SETTINGCHANGE if wp.0 == SPI_SETDESKWALLPAPER.0 as usize => {
+                with_app(App::backdrop_changed);
+                LRESULT(0)
+            }
+            WM_DISPLAYCHANGE => {
+                with_app(App::backdrop_changed);
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
             tray::CALLBACK_MSG => {
                 // Con NOTIFYICON_VERSION_4: evento en LOWORD(lp), punto en wp.

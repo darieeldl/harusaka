@@ -9,6 +9,10 @@
 //! pinceles y el propio render target, que se enlaza a la DIB de cada ventana
 //! antes de dibujar) vive una sola vez en [`Gfx`] y lo comparten todos los
 //! widgets. Cada [`View`] solo guarda su DIB, su panel y su layout.
+//!
+//! En el panel glass, Direct2D pinta el tinte oscuro, el borde y el contenido;
+//! después, debajo, se compone en la DIB el recorte del fondo de escritorio
+//! desenfocado que queda bajo la ventana (si lo hay).
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
@@ -21,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 use windows_numerics::Vector2;
 
+use crate::backdrop::{self, Backdrop};
 use crate::widget::{Node, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
@@ -224,7 +229,16 @@ pub struct View {
     size: SIZE,
     pos: POINT,
     t: Target,
+    /// Píxeles de la DIB (BGRA premultiplicado), para componer el fondo.
+    bits: *mut u32,
+    /// Fondo de escritorio desenfocado bajo la ventana, ya con la forma del
+    /// panel (BGRA premultiplicado, del tamaño de la ventana), o `None` para
+    /// el panel translúcido sin fondo. Se compone debajo de lo que dibuja
+    /// Direct2D: pintar bitmaps con Direct2D por software cargaba ~1,7 MB.
+    glass: Option<Vec<u32>>,
     panel: ID2D1RoundedRectangleGeometry,
+    /// Radio de las esquinas del panel, en píxeles.
+    radius: f32,
     max_text_w: f32,
     frames: Vec<Frame>,
     /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
@@ -238,7 +252,14 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(gfx: &Gfx, hwnd: HWND, widget: &Widget, size: SIZE, pos: POINT) -> Result<Self> {
+    pub fn new(
+        gfx: &Gfx,
+        hwnd: HWND,
+        widget: &Widget,
+        size: SIZE,
+        pos: POINT,
+        backdrop: Option<&Backdrop>,
+    ) -> Result<Self> {
         let Surface::Glass = widget.surface;
         unsafe {
             let r = RADIUS * gfx.scale;
@@ -289,22 +310,36 @@ impl View {
                 }
             };
             let n = widget.nodes.len();
-            Ok(Self {
+            let mut view = Self {
                 hwnd,
                 mem_dc,
                 dib,
                 size,
                 pos,
                 t,
+                bits: bits.cast(),
+                glass: None,
                 panel,
+                radius: r,
                 max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
                 frames: vec![Frame::default(); n],
                 old_frames: vec![Frame::default(); n],
                 wide: Vec::new(),
                 texts: (0..n).map(|_| None).collect(),
                 values: vec![f32::NAN; n],
-            })
+            };
+            view.set_backdrop(backdrop);
+            Ok(view)
         }
+    }
+
+    /// Toma del mapa compartido la capa de fondo que queda bajo la ventana
+    /// (se calcula una vez por posición). Sin mapa, el panel queda
+    /// translúcido sin fondo. No repinta.
+    pub fn set_backdrop(&mut self, backdrop: Option<&Backdrop>) {
+        let (w, h, r) = (self.size.cx as f32, self.size.cy as f32, self.radius);
+        self.glass =
+            backdrop.and_then(|b| b.under(self.pos, self.size, |x, y| panel_cover(x, y, w, h, r)));
     }
 
     /// Cambia el texto de un nodo. Devuelve `true` si era distinto.
@@ -596,12 +631,25 @@ impl View {
             rt.EndDraw(None, None)?;
             res?;
         }
-        self.present(dirty.map(|r| RECT {
-            left: r.left as i32,
-            top: r.top as i32,
-            right: r.right as i32,
-            bottom: r.bottom as i32,
-        }))
+        let rect = RECT {
+            left: clip.left as i32,
+            top: clip.top as i32,
+            right: clip.right as i32,
+            bottom: clip.bottom as i32,
+        };
+        // Direct2D dibuja directamente en la DIB: el fondo se compone debajo,
+        // solo en lo repintado (fuera, la DIB conserva la composición anterior).
+        if let Some(glass) = &self.glass {
+            let n = self.size.cx as usize * self.size.cy as usize;
+            unsafe {
+                let _ = GdiFlush();
+                // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
+                // como la vista; nadie más la toca mientras tanto.
+                let dst = std::slice::from_raw_parts_mut(self.bits, n);
+                backdrop::compose_under(dst, glass, self.size.cx as usize, rect);
+            }
+        }
+        self.present(dirty.map(|_| rect))
     }
 
     fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32) {
@@ -709,6 +757,20 @@ impl Drop for View {
     }
 }
 
+/// Cobertura (0–1) del píxel (`x`, `y`) por el panel: el rectángulo
+/// redondeado de radio `r` metido medio píxel hacia dentro en una ventana de
+/// `w` × `h`, como la geometría que dibuja Direct2D. Suavizado de 1 px.
+fn panel_cover(x: u32, y: u32, w: f32, h: f32, r: f32) -> f32 {
+    let (hw, hh) = ((w - 1.0) / 2.0, (h - 1.0) / 2.0);
+    let r = r.min(hw).min(hh).max(0.0);
+    // Distancia con signo al borde (negativa dentro).
+    let qx = (x as f32 + 0.5 - w / 2.0).abs() - (hw - r);
+    let qy = (y as f32 + 0.5 - h / 2.0).abs() - (hh - r);
+    let outside = qx.max(0.0).hypot(qy.max(0.0));
+    let d = outside + qx.max(qy).min(0.0) - r;
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
 /// Acota un valor en ejecución a 0–100 (NaN, sin dato, cuenta como 0).
 fn clamp_pct(v: f32) -> f32 {
     if v.is_nan() { 0.0 } else { v.clamp(0.0, 100.0) }
@@ -796,6 +858,24 @@ mod tests {
         assert!(close(ring_arc(50.0), 0.0, -1.0, false));
         assert!(close(ring_arc(75.0), -1.0, 0.0, true));
         assert!(matches!(ring_arc(50.1), Arc::Part { large: true, .. }));
+    }
+
+    #[test]
+    fn panel_coverage() {
+        let c = |x, y| panel_cover(x, y, 260.0, 120.0, 14.0);
+        // Dentro, entero; en el borde de 1 px, a medias (el panel empieza
+        // medio píxel hacia dentro); en la esquina redondeada, nada.
+        assert_eq!(c(130, 60), 1.0);
+        assert_eq!(c(1, 60), 1.0);
+        assert_eq!(c(0, 60), 0.5);
+        assert_eq!(c(259, 60), 0.5);
+        assert_eq!(c(130, 0), 0.5);
+        assert_eq!(c(0, 0), 0.0);
+        assert_eq!(c(1, 1), 0.0);
+        // A lo largo de la diagonal de la esquina, crece hacia dentro.
+        assert!(c(3, 3) < c(4, 4) && c(4, 4) <= c(6, 6) && c(6, 6) == 1.0);
+        // Simétrico.
+        assert_eq!(c(3, 5), c(256, 114));
     }
 
     #[test]

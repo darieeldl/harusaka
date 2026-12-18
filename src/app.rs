@@ -15,6 +15,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::backdrop::{self, Backdrop};
 use crate::library::{self, Entry};
 use crate::sched::Scheduler;
 use crate::sys::SystemProvider;
@@ -93,6 +94,8 @@ struct SlotKey {
 pub struct App {
     host: HWND,
     gfx: Gfx,
+    /// Fondo de escritorio desenfocado que comparten los paneles glass.
+    backdrop: Option<Backdrop>,
     items: Vec<Instance>,
     slots: Vec<Running>,
     sched: Scheduler,
@@ -112,6 +115,7 @@ impl App {
         Self {
             host,
             gfx,
+            backdrop: None,
             items: Vec::new(),
             slots: Vec::new(),
             sched: Scheduler::default(),
@@ -148,6 +152,7 @@ impl App {
         retired.extend(old.into_iter().map(|i| i.win));
 
         let scale = self.gfx.scale();
+        backdrop::update(&mut self.backdrop, scale);
         let sizes: Vec<SIZE> = widgets
             .iter()
             .map(|(_, w)| SIZE {
@@ -220,7 +225,7 @@ impl App {
                 Some(instance.into()),
                 None,
             )?;
-            match View::new(&self.gfx, hwnd, widget, size, pos) {
+            match View::new(&self.gfx, hwnd, widget, size, pos, self.backdrop.as_ref()) {
                 Ok(view) => Ok(Window { hwnd, view }),
                 Err(e) => {
                     let _ = DestroyWindow(hwnd);
@@ -375,6 +380,18 @@ impl App {
             win.view.update(gfx, widget, changed, full)?;
         }
         Ok(())
+    }
+
+    /// Cambió el fondo de escritorio o la disposición de monitores: rehacer
+    /// el mapa (si de verdad es otro) y repintar enteros los paneles.
+    pub fn backdrop_changed(&mut self) -> Result<()> {
+        if !backdrop::update(&mut self.backdrop, self.gfx.scale()) {
+            return Ok(());
+        }
+        for item in &mut self.items {
+            item.win.view.set_backdrop(self.backdrop.as_ref());
+        }
+        self.refresh(false, true)
     }
 
     /// La hora o el formato regional cambiaron: recalcular todo.

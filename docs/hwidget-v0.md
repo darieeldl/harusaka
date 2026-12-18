@@ -209,7 +209,7 @@ anteriores que soporte.
 
 ---
 
-## Anexo: estado de la implementación (Prototipo 3)
+## Anexo: estado de la implementación (Prototipo 4)
 
 El motor actual implementa lo que usan `examples/clock` y `examples/system`:
 `column`, `row`, `text`, `bar`, `ring`; estilos `display` y `caption`;
@@ -220,8 +220,11 @@ componente, estilo o proveedor produce un error de carga claro («aún no
 implementado»).
 
 Sobre `glass`: con una ventana con capas (`UpdateLayeredWindow`) Windows no
-aplica el desenfoque Acrylic/Mica del sistema, así que de momento es un panel
-translúcido sin desenfoque.
+aplica el desenfoque Acrylic/Mica del sistema. Por eso el motor dibuja él
+mismo el fondo de escritorio del monitor principal, reducido y desenfocado,
+detrás del tinte oscuro. Solo con los modos de ajuste Rellenar y Estirar; con
+otro modo, sin imagen o ante un error, el panel es translúcido sin
+desenfoque, como antes.
 
 ### Lectura del JSON
 

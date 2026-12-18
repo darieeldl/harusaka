@@ -58,4 +58,13 @@ Prototipo 3 (varios widgets desde `%APPDATA%\Harusaka\widgets`, proveedor `syste
 - Binario: 253,5 KB (259.584 B). Sin dependencias nuevas.
 - Lección: compartir un único render target entre ventanas y llamar a `BindDC` en cada repintado subía un reloj de ~0,97 M a ~1,39 M ciclos/s. Cada ventana tiene su render target enlazado una sola vez; fábricas, formatos de texto y trazos sí se comparten.
 
+Prototipo 4 (panel glass con el fondo de escritorio desenfocado: IDesktopWallpaper + WIC a un mapa de 240 × 135, desenfoque de caja 3 × radio 3), build release, 96 ppp, 1920 × 1080, fondo PNG en modo Rellenar, Windows 11, 17-12-2026. 3 widgets (2 relojes + 1 monitor), una tanda antes (main) y otra después, comprobando antes con `Get-Process` que solo había un `harusaka.exe`:
+- Memoria privada a los 60 s: 7.224 KB, frente a 6.596 KB en main (**+628 KB**). Son el mapa (127 KB) y la capa de fondo de cada ventana (ancho × alto × 4: 125 KB por reloj, 208 KB el monitor).
+- CPU en 5 min: 2,01 M ciclos/s, frente a 2,86 M en main. Las tandas repetidas del mismo binario oscilan entre 2,0 y 2,9 M: sin cambio apreciable.
+- Reconstruir el mapa: ~40 ms, solo al arrancar, al recargar y con `WM_SETTINGCHANGE` (`SPI_SETDESKWALLPAPER`) o `WM_DISPLAYCHANGE`.
+- Binario: 262,5 KB (268.800 B). Sin dependencias nuevas (características `Win32_System_Com` y `Win32_Graphics_Imaging` del crate `windows`).
+- Lecciones (medidas por separado, memoria privada a los 60 s):
+  - Dejar COM abierto todo el proceso tras usar WIC mantiene WIC cargado: +1,5 MB. Se abre COM solo mientras se rehace el mapa.
+  - Pintar cualquier bitmap con Direct2D por software (pincel de bitmap, escalado o no) cuesta ~1,7 MB. El fondo se compone a mano en la DIB, debajo de lo que pinta Direct2D y solo en la región repintada.
+
 Una regresión se mide en valores absolutos: memoria privada +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
