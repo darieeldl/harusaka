@@ -52,8 +52,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU,
-    VK_RIGHT, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
+    VK_HOME, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 
 use app::{App, CopyAction};
@@ -67,6 +67,13 @@ const RELOAD_MSG: u32 = WM_APP + 2;
 /// Orden del menú de un widget: `wp` es la orden y `lp` la copia. Se atiende
 /// fuera del procedimiento del widget, porque puede destruir su ventana.
 const COPY_MSG: u32 = WM_APP + 3;
+/// La caché de iconos de las aplicaciones es nueva (la envía el proceso hijo
+/// `--list-apps`, ver `apps`).
+const ICONS_MSG: u32 = WM_APP + 4;
+/// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
+/// solo dos números, no merecen otra característica del crate `windows`.
+const MK_LBUTTON: usize = 0x1;
+const MK_SHIFT: usize = 0x4;
 /// Mutex con nombre en la sesión: si ya existe, hay otra instancia.
 const INSTANCE_MUTEX: PCWSTR = w!("Local\\Harusaka.Instance");
 
@@ -545,13 +552,28 @@ fn key(vk: u16) -> Option<search::Key> {
 }
 
 extern "system" fn action_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     let ev = match msg {
         WM_CHAR => Some(Event::Char(wp.0 as u16)),
         WM_KEYDOWN => key(wp.0 as u16).map(|k| {
-            let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
-            Event::Key(k, ctrl)
+            let down = |vk: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(vk.0)) } < 0;
+            let mods = search::Mods {
+                ctrl: down(VK_CONTROL),
+                shift: down(VK_SHIFT),
+            };
+            Event::Key(k, mods)
         }),
-        WM_LBUTTONDOWN => Some(Event::Click(lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32)),
+        // Se captura el ratón para seguir el arrastre aunque salga de la
+        // ventana mientras se selecciona texto.
+        WM_LBUTTONDOWN => {
+            unsafe { SetCapture(hwnd) };
+            Some(Event::Click(x, y, wp.0 & MK_SHIFT != 0))
+        }
+        WM_MOUSEMOVE if wp.0 & MK_LBUTTON != 0 => Some(Event::Drag(x)),
+        WM_LBUTTONUP => {
+            let _ = unsafe { ReleaseCapture() };
+            None
+        }
         WM_ACTIVATE if wp.0 & 0xFFFF == WA_INACTIVE as usize => Some(Event::Deactivate),
         WM_CLOSE => Some(Event::Deactivate),
         _ => None,
@@ -630,6 +652,10 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 if !BUSY.get() {
                     copy_command(wp.0 as u32, lp.0 as usize);
                 }
+                LRESULT(0)
+            }
+            ICONS_MSG => {
+                with_app(App::icons_ready);
                 LRESULT(0)
             }
             // Un widget recién instalado (ver `package`).

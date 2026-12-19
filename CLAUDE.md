@@ -124,4 +124,9 @@ Detalles de las copias (pegar a bordes y widgets al arrastrar, «Bloquear posici
 - Binario: 605.696 B (+5 KB). Sin dependencias nuevas.
 - Lección: los clics simulados (`SetCursorPos` + `mouse_event`) no sirven para probar los widgets con ventanas abiertas: están al fondo y el clic cae en la ventana de encima. El ajuste se prueba con pruebas unitarias (`desk::snap`) y a mano, con el escritorio a la vista.
 
+Detalles del buscador (seleccionar y copiar texto, quitar de recientes, iconos en la primera apertura), build release, 96 ppp, Windows 11, 19-12-2026. Tanda alterna main (`9c812c5`) / rama, 1 reloj + 1 monitor, buscador cerrado, conjunto de trabajo privado a los 60 s:
+- main 4.536 y 4.544 KB; rama 4.484 y 4.336 KB. **Sin coste.** CPU (segundos 5 a 60): main 1,94 y 2,09 M ciclos/s; rama 2,16 y 1,97 M. Sin cambio.
+- Binario: 610.816 B (+4,6 KB). Sin dependencias nuevas.
+- Lecciones: `cargo test` y `cargo clippy` no rehacen el ejecutable release: antes de probar o medir, `cargo build --release`. Las pulsaciones simuladas solo se envían si la ventana activa es el buscador: con un juego a pantalla completa delante, el buscador no recibe el foco.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
