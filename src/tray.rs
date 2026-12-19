@@ -19,6 +19,9 @@ const ICON_ID: u32 = 1;
 pub const CMD_RELOAD: u32 = 1;
 pub const CMD_EXIT: u32 = 2;
 pub const CMD_INSTALL: u32 = 3;
+pub const CMD_LOCK: u32 = 4;
+/// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
+pub const CMD_REMOVE: u32 = 100;
 
 /// Color del disco (rosa cerezo), visible sobre barras claras y oscuras.
 const DISC: [f32; 3] = [232.0, 97.0, 140.0];
@@ -69,17 +72,44 @@ impl Tray {
     }
 
     /// Muestra el menú en `(x, y)` y devuelve la orden elegida (0 si ninguna).
-    pub fn menu(&self, x: i32, y: i32) -> u32 {
+    /// `widgets` son los nombres del submenú «Quitar widget» y `locked`, si
+    /// las posiciones están bloqueadas.
+    pub fn menu(&self, x: i32, y: i32, widgets: &[String], locked: bool) -> u32 {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return 0;
             };
+            // El submenú se destruye con el menú que lo contiene.
+            let remove = CreatePopupMenu().and_then(|sub| {
+                for (n, name) in widgets.iter().enumerate() {
+                    let text = HSTRING::from(crate::app::menu_text(name));
+                    AppendMenuW(sub, MF_STRING, CMD_REMOVE as usize + n, &text)?;
+                }
+                Ok(sub)
+            });
             let ok = AppendMenuW(
                 menu,
                 MF_STRING,
                 CMD_INSTALL as usize,
                 w!("Instalar widget…"),
             )
+            .and_then(|_| {
+                let sub = remove?;
+                let flags = if widgets.is_empty() {
+                    MF_POPUP | MF_GRAYED
+                } else {
+                    MF_POPUP
+                };
+                AppendMenuW(menu, flags, sub.0 as usize, w!("Quitar widget"))
+            })
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    crate::app::lock_flag(locked),
+                    CMD_LOCK as usize,
+                    crate::app::LOCK_TEXT,
+                )
+            })
             .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widgets")))
             .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
             .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Salir")));

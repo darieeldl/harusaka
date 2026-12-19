@@ -119,4 +119,9 @@ Varias copias del mismo widget (`escritorio.json`, arrastrar para mover, menú c
 - Binario: 600.576 B (+20 KB). Sin dependencias nuevas.
 - Lección: `UpdateLayeredWindowIndirect` con `pptDst` vuelve a colocar la ventana en cada repintado; para poder arrastrarla se llama sin posición, y la posición propia solo sirve para recortar el fondo del glass.
 
+Detalles de las copias (pegar a bordes y widgets al arrastrar, «Bloquear posición», quitar widgets desde la bandeja), build release, 96 ppp, Windows 11, 19-12-2026. Tanda alterna main (`40fa227`) / rama, 1 reloj + 1 monitor, conjunto de trabajo privado a los 60 s:
+- main 4.444 y 4.516 KB; rama 4.516 y 4.296 KB. **Sin coste.** CPU (segundos 5 a 60): main 1,31 y 1,49 M ciclos/s; rama 1,54 y 1,32 M. Sin cambio.
+- Binario: 605.696 B (+5 KB). Sin dependencias nuevas.
+- Lección: los clics simulados (`SetCursorPos` + `mouse_event`) no sirven para probar los widgets con ventanas abiertas: están al fondo y el clic cae en la ventana de encima. El ajuste se prueba con pruebas unitarias (`desk::snap`) y a mano, con el escritorio a la vista.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
