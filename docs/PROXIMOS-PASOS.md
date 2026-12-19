@@ -18,12 +18,13 @@
   - «Bloquear posición», global (en el menú del widget y en el de la bandeja), guardado en `escritorio.json` y se mantiene al reiniciar. Decisión, confirmada con el usuario: uno para todos, porque lo que se quiere evitar es mover el escritorio sin querer.
   - «Quitar widget» en la bandeja: submenú con todos los widgets, también los de acción (el buscador), que no tienen ventana y antes no se podían quitar.
   - El menú del widget muestra siempre «Quitar esta copia» (en gris si es la única) y «Quitar widget…» (quita todas sus copias y lo dice al confirmar). Antes «Quitar widget…» solo salía con la última copia y confundía.
-
-## En curso
-- **Detalles del buscador** (rama `buscador-detalles`), hechos y medidos (sin coste con el buscador cerrado), falta probarlos a mano:
+- Detalles del buscador (probados a mano, sin coste con el buscador cerrado):
   - Seleccionar texto: Shift con flechas, Inicio y Fin (Ctrl, por palabras), Ctrl+A, arrastrar o Shift+clic; Ctrl+C copia y Ctrl+X corta. Escribir, pegar o borrar sustituye lo seleccionado.
   - Quitar una app de recientes: Supr con el campo vacío; la fila elegida lo indica («Supr: quitar»). Decisión: Supr y no un menú, porque el buscador se usa con el teclado y con el campo vacío Supr no hacía nada.
   - Iconos en la primera apertura: el proceso hijo, al terminar de escribir la caché, avisa a la ventana anfitriona (`ICONS_MSG`, como el aviso del instalador) y, si el buscador sigue abierto, la vuelve a abrir y se repinta. Sin sondeo.
+
+## En curso
+- Nada. Siguiente: elegir entre los puntos de abajo.
 
 ## Siguiente, en orden
 1. **Prueba de memoria de unas 3 h** (pendiente; se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
