@@ -92,11 +92,12 @@ esté vacía) no la toca.
   carpeta de widgets:
 
   ```json
-  {"copias": [{"widget": "clock", "x": 1650, "y": 40}, {"widget": "clock"}]}
+  {"bloqueado": true, "copias": [{"widget": "clock", "x": 1650, "y": 40}, {"widget": "clock"}]}
   ```
 
   `widget` es el nombre de la subcarpeta; `x` e `y`, la esquina superior
-  izquierda en píxeles de pantalla (sin ellas, la copia va en la pila). Un
+  izquierda en píxeles de pantalla (sin ellas, la copia va en la pila).
+  `bloqueado` (opcional, `false` si falta) impide moverlos arrastrando. Un
   widget sin ninguna copia es uno recién instalado y recibe una al final; las
   copias de un widget que ya no está se descartan; las de uno que no se pudo
   leer se conservan. Hasta 32 copias en total (§7). Si el archivo no existe,
@@ -108,10 +109,20 @@ esté vacía) no la toca.
     el fondo de su nuevo sitio. Las copias apiladas suben a ocupar el hueco.
     Una posición guardada fuera de los monitores (p. ej. uno desconectado)
     vuelve a la pila.
+  - Mientras se arrastra, se **pega** (a menos de 10 px) a los bordes del
+    área de trabajo de su monitor, justo en el borde o a 24 px como la pila,
+    y a los widgets que tenga al lado: alineado con sus bordes o a 16 px de
+    ellos. Con Alt pulsado no se pega.
   - **Clic derecho** abre un menú con su nombre, «Añadir otra copia» (junto a
     la original si se movió; si no, al final de la pila) y «Quitar esta
     copia». Con la última copia, «Quitar widget…» pide confirmación y borra
     su carpeta. Los widgets de acción no tienen copias.
+  - «**Bloquear posición**» (en ese menú y en el de la bandeja) deja todos
+    los widgets quietos: arrastrar no los mueve, y el clic derecho sigue
+    abriendo el menú.
+- «Quitar widget» (menú de la bandeja) lista todos los widgets instalados,
+  también los de acción, que no tienen ventana; pide confirmación y borra su
+  carpeta.
 - «Recargar widgets» (menú de la bandeja) vuelve a leer la carpeta entera. Un
   widget que estaba cargado y ahora falla conserva su versión anterior; uno
   nuevo aparece y uno borrado desaparece.

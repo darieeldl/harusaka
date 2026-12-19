@@ -12,7 +12,10 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
+    MonitorFromPoint, MonitorFromRect,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -53,6 +56,17 @@ pub const WIDGET_CLASS: PCWSTR = w!("HarusakaWidget");
 /// Distancia al borde del área de trabajo y separación entre widgets (DIP).
 const MARGIN: f32 = 24.0;
 const GAP: f32 = 16.0;
+/// Distancia a la que un widget que se arrastra se pega a un borde (DIP).
+const SNAP_REACH: f32 = 10.0;
+
+/// Los widgets no se mueven al arrastrarlos (ver `desk`). Lo lee el
+/// procedimiento de ventana en cada `WM_NCHITTEST`, sin pedir prestada la
+/// `App`.
+static LOCKED: AtomicBool = AtomicBool::new(false);
+
+pub fn locked() -> bool {
+    LOCKED.load(Ordering::Relaxed)
+}
 
 enum Running {
     Time(TimeProvider),
@@ -269,12 +283,16 @@ impl App {
                 errors.push(format!("{e}\n(los widgets se colocan como al principio)"));
                 None
             }),
-            None => Some(std::mem::take(&mut self.desk)),
+            None => Some(desk::Saved {
+                locked: locked(),
+                copies: std::mem::take(&mut self.desk),
+            }),
         };
         let names: Vec<&str> = folders.iter().map(String::as_str).collect();
-        self.desk = desk::plan(saved.as_deref(), &names);
+        self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
+        LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         self.desk_path = desk_path;
-        if saved.as_deref() != Some(&self.desk[..]) {
+        if saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
         }
 
@@ -551,6 +569,49 @@ impl App {
         self.restack()
     }
 
+    /// Mientras se arrastra `hwnd` (`WM_MOVING`): desplaza `r` para pegarlo a
+    /// los bordes del área de trabajo de su monitor y a los otros widgets
+    /// cercanos (ver `desk::snap`).
+    pub fn snap(&self, hwnd: HWND, r: &mut RECT) {
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let mon = MonitorFromRect(r, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(mon, &mut info).as_bool() {
+                return;
+            }
+        }
+        let others: Vec<RECT> = self
+            .items
+            .iter()
+            .filter(|i| i.win.hwnd != hwnd)
+            .map(|i| {
+                let (p, s) = (i.win.view.pos(), i.win.view.size());
+                RECT {
+                    left: p.x,
+                    top: p.y,
+                    right: p.x + s.cx,
+                    bottom: p.y + s.cy,
+                }
+            })
+            .collect();
+        let px = |dip: f32| (dip * self.gfx.scale()).round() as i32;
+        let (dx, dy) = desk::snap(
+            *r,
+            info.rcWork,
+            &others,
+            px(MARGIN),
+            px(GAP),
+            px(SNAP_REACH),
+        );
+        r.left += dx;
+        r.right += dx;
+        r.top += dy;
+        r.bottom += dy;
+    }
+
     /// Posiciones de la pila de la derecha para ventanas de los tamaños dados.
     fn stack(&self, sizes: &[SIZE]) -> Vec<POINT> {
         let mut work = RECT::default();
@@ -608,8 +669,14 @@ impl App {
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
         if let Some(p) = &self.desk_path {
-            let _ = desk::write(p, &self.desk);
+            let _ = desk::write(p, &self.desk, locked());
         }
+    }
+
+    /// Bloquea o desbloquea la posición de todos los widgets.
+    pub fn set_locked(&mut self, on: bool) {
+        LOCKED.store(on, Ordering::Relaxed);
+        self.save_desk();
     }
 
     /// Lo que ofrece el menú de una ventana de widget.
@@ -622,16 +689,35 @@ impl App {
             name: item.widget.name.clone(),
             can_add: self.desk.len() < library::MAX_WIDGETS,
             can_remove: others,
-            can_uninstall: !others && self.uninstall_folder(item).is_some(),
+            can_uninstall: !others && self.uninstall_folder(&item.path).is_some(),
+            locked: locked(),
         })
     }
 
-    /// Carpeta que se borra al quitar el widget: solo una subcarpeta directa
-    /// de la carpeta de widgets (no con un solo widget, para desarrollo).
-    fn uninstall_folder(&self, item: &Instance) -> Option<PathBuf> {
+    /// Carpeta que se borra al quitar el widget del `widget.json` en `path`:
+    /// solo una subcarpeta directa de la carpeta de widgets (no con un solo
+    /// widget, para desarrollo).
+    fn uninstall_folder(&self, path: &Path) -> Option<PathBuf> {
         let widgets_dir = self.desk_path.as_deref()?.parent()?;
-        let dir = item.path.parent()?;
+        let dir = path.parent()?;
         (dir.parent()? == widgets_dir).then(|| dir.to_path_buf())
+    }
+
+    /// Widgets que se pueden quitar desde la bandeja: los de escritorio (una
+    /// vez cada uno, tengan las copias que tengan) y los de acción, que no
+    /// tienen ventana en la que hacer clic derecho. (nombre, carpeta)
+    pub fn removable(&self) -> Vec<(String, PathBuf)> {
+        let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
+        let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
+        let mut out: Vec<(String, PathBuf)> = Vec::new();
+        for (path, widget) in desktop.chain(actions) {
+            if let Some(dir) = self.uninstall_folder(path)
+                && !out.iter().any(|(_, d)| *d == dir)
+            {
+                out.push((widget.name.clone(), dir));
+            }
+        }
+        out
     }
 
     /// Ejecuta una orden del menú de un widget sobre la copia `copy`.
@@ -641,6 +727,10 @@ impl App {
         };
         let others = self.desk.iter().filter(|o| o.widget == c.widget).count() > 1;
         match cmd {
+            CMD_LOCK => {
+                self.set_locked(!locked());
+                return CopyAction::None;
+            }
             CMD_ADD_COPY if self.desk.len() < library::MAX_WIDGETS => {
                 // Junto a la original si se movió; si no, al final de la pila.
                 let d = (COPY_OFFSET * self.gfx.scale()).round() as i32;
@@ -657,7 +747,7 @@ impl App {
             }
             CMD_UNINSTALL if !others => {
                 let item = self.items.iter().find(|i| i.copy == copy);
-                return match item.and_then(|i| Some((i, self.uninstall_folder(i)?))) {
+                return match item.and_then(|i| Some((i, self.uninstall_folder(&i.path)?))) {
                     Some((i, folder)) => CopyAction::Uninstall {
                         name: i.widget.name.clone(),
                         folder,
@@ -834,6 +924,7 @@ unsafe extern "system" fn foreground_changed(
 pub const CMD_ADD_COPY: u32 = 1;
 pub const CMD_REMOVE_COPY: u32 = 2;
 pub const CMD_UNINSTALL: u32 = 3;
+pub const CMD_LOCK: u32 = 4;
 /// Desplazamiento de una copia nueva respecto a la original, en DIP.
 const COPY_OFFSET: f32 = 24.0;
 
@@ -846,6 +937,8 @@ pub struct CopyMenu {
     pub can_remove: bool,
     /// Es la última copia y el widget se puede desinstalar.
     pub can_uninstall: bool,
+    /// Las posiciones están bloqueadas.
+    pub locked: bool,
 }
 
 /// Qué hacer tras una orden del menú de un widget.
@@ -867,7 +960,7 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
         let Ok(menu) = CreatePopupMenu() else {
             return 0;
         };
-        let title = HSTRING::from(m.name.as_str());
+        let title = HSTRING::from(menu_text(&m.name));
         let mut ok = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &title)
             .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
             .and_then(|_| {
@@ -878,23 +971,26 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                     w!("Añadir otra copia"),
                 )
             });
-        ok = ok.and_then(|_| {
-            if m.can_uninstall {
-                AppendMenuW(
-                    menu,
-                    MF_STRING,
-                    CMD_UNINSTALL as usize,
-                    w!("Quitar widget…"),
-                )
-            } else {
-                AppendMenuW(
-                    menu,
-                    flag(m.can_remove),
-                    CMD_REMOVE_COPY as usize,
-                    w!("Quitar esta copia"),
-                )
-            }
-        });
+        ok = ok
+            .and_then(|_| {
+                if m.can_uninstall {
+                    AppendMenuW(
+                        menu,
+                        MF_STRING,
+                        CMD_UNINSTALL as usize,
+                        w!("Quitar widget…"),
+                    )
+                } else {
+                    AppendMenuW(
+                        menu,
+                        flag(m.can_remove),
+                        CMD_REMOVE_COPY as usize,
+                        w!("Quitar esta copia"),
+                    )
+                }
+            })
+            .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
+            .and_then(|_| AppendMenuW(menu, lock_flag(m.locked), CMD_LOCK as usize, LOCK_TEXT));
         let mut cmd = 0;
         if ok.is_ok() {
             // Sin esto el menú no se cierra al hacer clic fuera.
@@ -913,6 +1009,24 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
         let _ = DestroyMenu(menu);
         cmd
     }
+}
+
+/// Texto de la orden de bloquear, igual en el menú del widget y en el de la
+/// bandeja; lleva una marca cuando está activa.
+pub const LOCK_TEXT: PCWSTR = w!("Bloquear posición");
+
+pub fn lock_flag(locked: bool) -> MENU_ITEM_FLAGS {
+    if locked {
+        MF_STRING | MF_CHECKED
+    } else {
+        MF_STRING
+    }
+}
+
+/// Texto que viene de un widget, para un menú: `&` marcaría la letra
+/// siguiente como atajo y desaparecería.
+pub fn menu_text(s: &str) -> String {
+    s.replace('&', "&&")
 }
 
 /// Nombre de la carpeta de un widget a partir de la ruta de su `widget.json`.

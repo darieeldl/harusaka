@@ -4,18 +4,28 @@
 //! archivos sueltos no son widgets):
 //!
 //! ```json
-//! {"copias": [{"widget": "clock", "x": 1650, "y": 40}, {"widget": "clock"}]}
+//! {"bloqueado": true, "copias": [{"widget": "clock", "x": 1650, "y": 40}, {"widget": "clock"}]}
 //! ```
 //!
 //! `widget` es el nombre de la carpeta del widget; `x` e `y`, la esquina
 //! superior izquierda en píxeles de pantalla. Una copia sin posición (nunca
 //! movida) se apila sola a la derecha, como antes de existir este archivo.
+//! `bloqueado` (opcional) impide mover los widgets arrastrándolos.
 
 use std::path::Path;
 
 use serde_json::{Value, json};
+use windows::Win32::Foundation::RECT;
 
 use crate::library::MAX_WIDGETS;
+
+/// Lo que guarda el archivo.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Saved {
+    /// Los widgets no se mueven al arrastrarlos.
+    pub locked: bool,
+    pub copies: Vec<Placement>,
+}
 
 /// Nombre del archivo, dentro de la carpeta de widgets.
 pub const FILE: &str = "escritorio.json";
@@ -33,7 +43,7 @@ pub struct Placement {
 
 /// Lee el archivo. `Ok(None)` si no existe; las copias mal escritas se
 /// ignoran una a una, y solo falla si el archivo entero no se puede usar.
-pub fn read(path: &Path) -> Result<Option<Vec<Placement>>, String> {
+pub fn read(path: &Path) -> Result<Option<Saved>, String> {
     let ctx = |e: String| format!("{}:\n{e}", path.display());
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
@@ -50,14 +60,15 @@ pub fn read(path: &Path) -> Result<Option<Vec<Placement>>, String> {
     parse(&src).map(Some).map_err(ctx)
 }
 
-fn parse(src: &str) -> Result<Vec<Placement>, String> {
+fn parse(src: &str) -> Result<Saved, String> {
     let v: Value = serde_json::from_str(src).map_err(|e| format!("JSON no válido: {e}"))?;
     let list = v
         .get("copias")
         .and_then(Value::as_array)
         .ok_or("falta la lista «copias»")?;
+    let locked = v.get("bloqueado").and_then(Value::as_bool).unwrap_or(false);
     let coord = |c: &Value, k: &str| c.get(k)?.as_i64()?.try_into().ok();
-    Ok(list
+    let copies = list
         .iter()
         .filter_map(|c| {
             let widget = c.get("widget")?.as_str()?;
@@ -71,12 +82,13 @@ fn parse(src: &str) -> Result<Vec<Placement>, String> {
             })
         })
         .take(MAX_WIDGETS)
-        .collect())
+        .collect();
+    Ok(Saved { locked, copies })
 }
 
 /// Escribe el archivo entero. Primero a un temporal y luego se renombra:
 /// un corte a mitad no deja un archivo a medias.
-pub fn write(path: &Path, copies: &[Placement]) -> std::io::Result<()> {
+pub fn write(path: &Path, copies: &[Placement], locked: bool) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
         .map(|c| match c.pos {
@@ -84,7 +96,14 @@ pub fn write(path: &Path, copies: &[Placement]) -> std::io::Result<()> {
             None => json!({ "widget": c.widget }),
         })
         .collect();
-    let text = serde_json::to_string_pretty(&json!({ "copias": list }))?;
+    // `bloqueado` solo se escribe si está puesto: sin él, el archivo es
+    // igual que antes.
+    let doc = if locked {
+        json!({ "bloqueado": true, "copias": list })
+    } else {
+        json!({ "copias": list })
+    };
+    let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
@@ -117,6 +136,56 @@ pub fn plan(saved: Option<&[Placement]>, widgets: &[&str]) -> Vec<Placement> {
     out
 }
 
+/// Cuánto hay que mover (dx, dy) la ventana `r` que se arrastra para pegarla
+/// a lo que tenga a menos de `reach` píxeles, en cada eje por separado: los
+/// bordes del área de trabajo `work` (pegada o a `margin`, como la pila) y
+/// los de las otras ventanas (alineada con ellas o a `gap`, solo si están a
+/// su lado en el otro eje). Gana el borde más cercano; sin ninguno, 0.
+pub fn snap(r: RECT, work: RECT, others: &[RECT], margin: i32, gap: i32, reach: i32) -> (i32, i32) {
+    // Cada candidato: (borde de `r` que se pega, posición a la que se pega).
+    let mut xs = vec![
+        (r.left, work.left),
+        (r.left, work.left + margin),
+        (r.right, work.right),
+        (r.right, work.right - margin),
+    ];
+    let mut ys = vec![
+        (r.top, work.top),
+        (r.top, work.top + margin),
+        (r.bottom, work.bottom),
+        (r.bottom, work.bottom - margin),
+    ];
+    // Dos tramos están «al lado» si se solapan o los separa poco más que `gap`.
+    let near = |a0: i32, a1: i32, b0: i32, b1: i32| a0 < b1 + gap + reach && b0 < a1 + gap + reach;
+    for o in others {
+        if near(r.top, r.bottom, o.top, o.bottom) {
+            xs.extend([
+                (r.left, o.left),
+                (r.right, o.right),
+                (r.left, o.right + gap),
+                (r.right, o.left - gap),
+            ]);
+        }
+        if near(r.left, r.right, o.left, o.right) {
+            ys.extend([
+                (r.top, o.top),
+                (r.bottom, o.bottom),
+                (r.top, o.bottom + gap),
+                (r.bottom, o.top - gap),
+            ]);
+        }
+    }
+    let best = |cands: &[(i32, i32)]| {
+        cands
+            .iter()
+            .map(|&(edge, to)| to - edge)
+            .filter(|d| d.abs() <= reach)
+            .min_by_key(|d| d.abs())
+            .unwrap_or(0)
+    };
+    (best(&xs), best(&ys))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,14 +208,26 @@ mod tests {
             {"widget": "big", "x": 99999999999, "y": 0},
             "texto"
         ]}"#;
+        let saved = parse(src).unwrap();
+        assert!(!saved.locked);
         assert_eq!(
-            parse(src).unwrap(),
+            saved.copies,
             [
                 p("clock", Some((10, -20))),
                 p("clock", None),
                 p("system", None),
                 p("big", None),
             ]
+        );
+        assert!(
+            parse(r#"{"bloqueado": true, "copias": []}"#)
+                .unwrap()
+                .locked
+        );
+        assert!(
+            !parse(r#"{"bloqueado": "sí", "copias": []}"#)
+                .unwrap()
+                .locked
         );
         assert!(parse("{}").is_err());
         assert!(parse("no es json").is_err());
@@ -156,7 +237,38 @@ mod tests {
     fn caps_copies() {
         let many: Vec<Value> = (0..40).map(|_| json!({ "widget": "clock" })).collect();
         let src = json!({ "copias": many }).to_string();
-        assert_eq!(parse(&src).unwrap().len(), MAX_WIDGETS);
+        assert_eq!(parse(&src).unwrap().copies.len(), MAX_WIDGETS);
+    }
+
+    fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
+        RECT {
+            left: x,
+            top: y,
+            right: x + w,
+            bottom: y + h,
+        }
+    }
+
+    #[test]
+    fn snaps_to_edges_and_widgets() {
+        let work = rect(0, 0, 1920, 1040);
+        let s = |r: RECT, others: &[RECT]| snap(r, work, others, 24, 16, 10);
+        // Lejos de todo: no se mueve.
+        assert_eq!(s(rect(500, 500, 200, 100), &[]), (0, 0));
+        // Cerca del margen izquierdo y del borde superior.
+        assert_eq!(s(rect(30, 4, 200, 100), &[]), (-6, -4));
+        // Cerca del margen derecho (1920 - 24 = 1896) y del inferior.
+        assert_eq!(s(rect(1690, 920, 200, 100), &[]), (6, -4));
+        // Debajo de otra ventana: a 16 px de ella y alineada a su izquierda.
+        let other = rect(1000, 100, 300, 150);
+        assert_eq!(s(rect(1004, 270, 200, 100), &[other]), (-4, -4));
+        // A su derecha, a 16 px, con los bordes superiores alineados.
+        assert_eq!(s(rect(1320, 95, 200, 100), &[other]), (-4, 5));
+        // Lejos en el otro eje: no se alinea con ella.
+        assert_eq!(s(rect(1004, 700, 200, 100), &[other]), (0, 0));
+        // Gana el borde más cercano: el margen derecho (+2) frente a los
+        // 16 px de la otra ventana (+6).
+        assert_eq!(s(rect(1310, 100, 584, 100), &[other]), (2, 0));
     }
 
     #[test]
@@ -191,9 +303,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE);
         assert_eq!(read(&path).unwrap(), None);
-        let copies = [p("clock", Some((-5, 7))), p("system", None)];
-        write(&path, &copies).unwrap();
-        assert_eq!(read(&path).unwrap().unwrap(), copies);
+        let copies = vec![p("clock", Some((-5, 7))), p("system", None)];
+        for locked in [false, true] {
+            write(&path, &copies, locked).unwrap();
+            let saved = read(&path).unwrap().unwrap();
+            assert_eq!(saved.copies, copies);
+            assert_eq!(saved.locked, locked);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

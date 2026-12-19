@@ -52,8 +52,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT,
-    VK_UP,
+    GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU,
+    VK_RIGHT, VK_UP,
 };
 
 use app::{App, CopyAction};
@@ -367,19 +367,57 @@ fn copy_command(cmd: u32, copy: usize) {
     });
     match action {
         Some(CopyAction::Reload) => reload(),
-        Some(CopyAction::Uninstall { name, folder }) => {
-            let msg = format!(
-                "¿Quitar el widget «{name}»?\n\nSe borrará su carpeta:\n{}",
-                folder.display()
-            );
-            if confirm(&msg) {
-                if let Err(e) = std::fs::remove_dir_all(&folder) {
-                    warn(&format!("No se pudo borrar {}:\n{e}", folder.display()));
-                }
-                reload();
+        Some(CopyAction::Uninstall { name, folder }) => uninstall(&name, &folder),
+        Some(CopyAction::None) | None => {}
+    }
+}
+
+/// Pide confirmación, borra la carpeta del widget y recarga.
+fn uninstall(name: &str, folder: &Path) {
+    let msg = format!(
+        "¿Quitar el widget «{name}»?\n\nSe borrará su carpeta:\n{}",
+        folder.display()
+    );
+    if confirm(&msg) {
+        if let Err(e) = std::fs::remove_dir_all(folder) {
+            warn(&format!("No se pudo borrar {}:\n{e}", folder.display()));
+        }
+        reload();
+    }
+}
+
+/// Menú del icono de la bandeja en `(x, y)`. Se llama con `BUSY` puesto.
+fn tray_menu(host: HWND, x: i32, y: i32) {
+    let removable = APP.with(|a| {
+        a.try_borrow()
+            .ok()
+            .and_then(|a| a.as_ref().map(App::removable))
+            .unwrap_or_default()
+    });
+    let names: Vec<String> = removable.iter().map(|(n, _)| n.clone()).collect();
+    let cmd = HOST.with(|h| {
+        h.borrow()
+            .as_ref()
+            .map_or(0, |h| h.tray.menu(x, y, &names, app::locked()))
+    });
+    match cmd {
+        tray::CMD_RELOAD => reload(),
+        // En un proceso hijo: el diálogo de archivos y el zip no se cargan en
+        // el residente.
+        tray::CMD_INSTALL => package::spawn_install(),
+        tray::CMD_LOCK => with_app(|a| {
+            a.set_locked(!app::locked());
+            Ok(())
+        }),
+        tray::CMD_EXIT => unsafe {
+            let _ = DestroyWindow(host);
+        },
+        c if c >= tray::CMD_REMOVE => {
+            if let Some((name, folder)) = removable.get((c - tray::CMD_REMOVE) as usize) {
+                uninstall(name, folder);
             }
         }
-        Some(CopyAction::None) | None => {}
+        _ => {}
     }
 }
 
@@ -424,7 +462,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             // Todo el widget es «barra de título»: se mueve arrastrándolo.
+            // Bloqueado, es cliente: el clic derecho sigue abriendo el menú
+            // (llega como `WM_CONTEXTMENU`).
+            WM_NCHITTEST if app::locked() => LRESULT(HTCLIENT as isize),
             WM_NCHITTEST => LRESULT(HTCAPTION as isize),
+            // Mientras se arrastra, se pega a bordes y widgets cercanos; con
+            // Alt pulsado, no.
+            WM_MOVING => {
+                if GetKeyState(i32::from(VK_MENU.0)) >= 0 {
+                    let r = &mut *(lp.0 as *mut RECT);
+                    APP.with(|a| {
+                        if let Ok(a) = a.try_borrow()
+                            && let Some(app) = a.as_ref()
+                        {
+                            app.snap(hwnd, r);
+                        }
+                    });
+                }
+                LRESULT(1)
+            }
             // Sin maximizar con doble clic.
             WM_NCLBUTTONDBLCLK => LRESULT(0),
             WM_EXITSIZEMOVE => {
@@ -576,17 +632,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 let click = event == WM_CONTEXTMENU || event & !NINF_KEY == NIN_SELECT;
                 if click && !BUSY.replace(true) {
                     let (x, y) = (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32);
-                    let cmd = HOST.with(|h| h.borrow().as_ref().map_or(0, |h| h.tray.menu(x, y)));
-                    match cmd {
-                        tray::CMD_RELOAD => reload(),
-                        // En un proceso hijo: el diálogo de archivos y el zip
-                        // no se cargan en el residente.
-                        tray::CMD_INSTALL => package::spawn_install(),
-                        tray::CMD_EXIT => {
-                            let _ = DestroyWindow(hwnd);
-                        }
-                        _ => {}
-                    }
+                    tray_menu(hwnd, x, y);
                     BUSY.set(false);
                 }
                 LRESULT(0)
