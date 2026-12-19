@@ -689,7 +689,7 @@ impl App {
             name: item.widget.name.clone(),
             can_add: self.desk.len() < library::MAX_WIDGETS,
             can_remove: others,
-            can_uninstall: !others && self.uninstall_folder(&item.path).is_some(),
+            can_uninstall: self.uninstall_folder(&item.path).is_some(),
             locked: locked(),
         })
     }
@@ -705,19 +705,30 @@ impl App {
 
     /// Widgets que se pueden quitar desde la bandeja: los de escritorio (una
     /// vez cada uno, tengan las copias que tengan) y los de acción, que no
-    /// tienen ventana en la que hacer clic derecho. (nombre, carpeta)
-    pub fn removable(&self) -> Vec<(String, PathBuf)> {
+    /// tienen ventana en la que hacer clic derecho.
+    pub fn removable(&self) -> Vec<Removable> {
         let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
         let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
-        let mut out: Vec<(String, PathBuf)> = Vec::new();
+        let mut out: Vec<Removable> = Vec::new();
         for (path, widget) in desktop.chain(actions) {
-            if let Some(dir) = self.uninstall_folder(path)
-                && !out.iter().any(|(_, d)| *d == dir)
+            if !out
+                .iter()
+                .any(|r| Some(r.folder.as_path()) == path.parent())
+                && let Some(r) = self.removable_of(path, widget)
             {
-                out.push((widget.name.clone(), dir));
+                out.push(r);
             }
         }
         out
+    }
+
+    fn removable_of(&self, path: &Path, widget: &Widget) -> Option<Removable> {
+        let folder_name = folder(path);
+        Some(Removable {
+            name: widget.name.clone(),
+            folder: self.uninstall_folder(path)?,
+            copies: self.desk.iter().filter(|c| c.widget == folder_name).count(),
+        })
     }
 
     /// Ejecuta una orden del menú de un widget sobre la copia `copy`.
@@ -745,13 +756,10 @@ impl App {
             CMD_REMOVE_COPY if others => {
                 self.desk.remove(copy);
             }
-            CMD_UNINSTALL if !others => {
+            CMD_UNINSTALL => {
                 let item = self.items.iter().find(|i| i.copy == copy);
-                return match item.and_then(|i| Some((i, self.uninstall_folder(&i.path)?))) {
-                    Some((i, folder)) => CopyAction::Uninstall {
-                        name: i.widget.name.clone(),
-                        folder,
-                    },
+                return match item.and_then(|i| self.removable_of(&i.path, &i.widget)) {
+                    Some(r) => CopyAction::Uninstall(r),
                     None => CopyAction::None,
                 };
             }
@@ -935,7 +943,7 @@ pub struct CopyMenu {
     pub can_add: bool,
     /// Hay otras copias del mismo widget.
     pub can_remove: bool,
-    /// Es la última copia y el widget se puede desinstalar.
+    /// El widget (con todas sus copias) se puede desinstalar.
     pub can_uninstall: bool,
     /// Las posiciones están bloqueadas.
     pub locked: bool,
@@ -946,10 +954,15 @@ pub enum CopyAction {
     None,
     Reload,
     /// Pedir confirmación, borrar la carpeta y recargar.
-    Uninstall {
-        name: String,
-        folder: PathBuf,
-    },
+    Uninstall(Removable),
+}
+
+/// Un widget que se puede quitar entero.
+pub struct Removable {
+    pub name: String,
+    pub folder: PathBuf,
+    /// Sus copias en el escritorio (0 en uno de acción).
+    pub copies: usize,
 }
 
 /// Muestra el menú de un widget en `(x, y)` y devuelve la orden elegida (0 si
@@ -971,23 +984,24 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                     w!("Añadir otra copia"),
                 )
             });
+        // Las dos siempre a la vista: con una sola copia, «Quitar esta copia»
+        // sale en gris y queda claro que lo que se quita es el widget.
         ok = ok
             .and_then(|_| {
-                if m.can_uninstall {
-                    AppendMenuW(
-                        menu,
-                        MF_STRING,
-                        CMD_UNINSTALL as usize,
-                        w!("Quitar widget…"),
-                    )
-                } else {
-                    AppendMenuW(
-                        menu,
-                        flag(m.can_remove),
-                        CMD_REMOVE_COPY as usize,
-                        w!("Quitar esta copia"),
-                    )
-                }
+                AppendMenuW(
+                    menu,
+                    flag(m.can_remove),
+                    CMD_REMOVE_COPY as usize,
+                    w!("Quitar esta copia"),
+                )
+            })
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    flag(m.can_uninstall),
+                    CMD_UNINSTALL as usize,
+                    w!("Quitar widget…"),
+                )
             })
             .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
             .and_then(|_| AppendMenuW(menu, lock_flag(m.locked), CMD_LOCK as usize, LOCK_TEXT));

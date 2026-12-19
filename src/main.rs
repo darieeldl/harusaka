@@ -367,15 +367,18 @@ fn copy_command(cmd: u32, copy: usize) {
     });
     match action {
         Some(CopyAction::Reload) => reload(),
-        Some(CopyAction::Uninstall { name, folder }) => uninstall(&name, &folder),
+        Some(CopyAction::Uninstall(r)) => uninstall(&r),
         Some(CopyAction::None) | None => {}
     }
 }
 
 /// Pide confirmación, borra la carpeta del widget y recarga.
-fn uninstall(name: &str, folder: &Path) {
+fn uninstall(r: &app::Removable) {
+    let folder = &r.folder;
     let msg = format!(
-        "¿Quitar el widget «{name}»?\n\nSe borrará su carpeta:\n{}",
+        "¿Quitar el widget «{}»?{}\n\nSe borrará su carpeta:\n{}",
+        r.name,
+        copies_note(r.copies),
         folder.display()
     );
     if confirm(&msg) {
@@ -383,6 +386,16 @@ fn uninstall(name: &str, folder: &Path) {
             warn(&format!("No se pudo borrar {}:\n{e}", folder.display()));
         }
         reload();
+    }
+}
+
+/// Aviso de cuántas copias desaparecen al quitar un widget (nada si es una o
+/// ninguna).
+fn copies_note(copies: usize) -> String {
+    if copies > 1 {
+        format!(" Se quitarán sus {copies} copias del escritorio.")
+    } else {
+        String::new()
     }
 }
 
@@ -394,7 +407,7 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
             .and_then(|a| a.as_ref().map(App::removable))
             .unwrap_or_default()
     });
-    let names: Vec<String> = removable.iter().map(|(n, _)| n.clone()).collect();
+    let names: Vec<String> = removable.iter().map(|r| r.name.clone()).collect();
     let cmd = HOST.with(|h| {
         h.borrow()
             .as_ref()
@@ -413,8 +426,8 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
             let _ = DestroyWindow(host);
         },
         c if c >= tray::CMD_REMOVE => {
-            if let Some((name, folder)) = removable.get((c - tray::CMD_REMOVE) as usize) {
-                uninstall(name, folder);
+            if let Some(r) = removable.get((c - tray::CMD_REMOVE) as usize) {
+                uninstall(r);
             }
         }
         _ => {}
@@ -652,7 +665,14 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
 
 #[cfg(test)]
 mod tests {
-    use super::load_message;
+    use super::{copies_note, load_message};
+
+    #[test]
+    fn copies_notes() {
+        assert_eq!(copies_note(0), "");
+        assert_eq!(copies_note(1), "");
+        assert_eq!(copies_note(3), " Se quitarán sus 3 copias del escritorio.");
+    }
 
     #[test]
     fn load_messages() {

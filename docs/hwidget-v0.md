@@ -114,9 +114,10 @@ esté vacía) no la toca.
     y a los widgets que tenga al lado: alineado con sus bordes o a 16 px de
     ellos. Con Alt pulsado no se pega.
   - **Clic derecho** abre un menú con su nombre, «Añadir otra copia» (junto a
-    la original si se movió; si no, al final de la pila) y «Quitar esta
-    copia». Con la última copia, «Quitar widget…» pide confirmación y borra
-    su carpeta. Los widgets de acción no tienen copias.
+    la original si se movió; si no, al final de la pila), «Quitar esta
+    copia» (en gris si es la única) y «Quitar widget…», que quita el widget
+    con todas sus copias: pide confirmación (diciendo cuántas copias
+    desaparecen) y borra su carpeta. Los widgets de acción no tienen copias.
   - «**Bloquear posición**» (en ese menú y en el de la bandeja) deja todos
     los widgets quietos: arrastrar no los mueve, y el clic derecho sigue
     abriendo el menú.
