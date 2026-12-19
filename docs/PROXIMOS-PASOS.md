@@ -13,12 +13,14 @@
 - Mejoras del buscador: mover el cursor (←/→, Ctrl por palabras, Inicio, Fin, Supr, clic en el texto), Ctrl+V, alto de la ventana ajustado a los resultados, apps recientes (con la búsqueda vacía y en los empates; solo en el equipo) e iconos de las apps (caché en disco que crea el proceso hijo; el residente compone a mano solo los visibles). Sin coste de memoria medible.
 - Glass con fondos animados (Wallpaper Engine, Lively…): se detecta la ventana del fondo animado y se captura la pantalla reducida, sin las ventanas propias (`WDA_EXCLUDEFROMCAPTURE`) y solo si nada tapa los widgets; al mostrarse el escritorio (con dos capturas de seguimiento) y cada minuto mientras se ve. Sin coste de memoria ni de CPU medible.
 - Varias copias del mismo widget (pasos 1 a 3): `escritorio.json` en la carpeta de widgets con las copias y su posición; arrastrar para mover; clic derecho para añadir o quitar una copia, y «Quitar widget…» (con confirmación) en la última. Cada copia cuesta lo que un widget más.
+- Detalles de las copias (probados a mano, sin coste de memoria ni de CPU):
+  - Al arrastrar, el widget se pega a los bordes del área de trabajo (en el borde o a 24 px, como la pila) y a los widgets de al lado (alineado o a 16 px); con Alt, no. Decisión: bordes y widgets en vez de una rejilla, porque alinear con lo que ya hay es lo que deja el escritorio ordenado, y una rejilla fija no encaja con widgets de tamaños distintos.
+  - «Bloquear posición», global (en el menú del widget y en el de la bandeja), guardado en `escritorio.json` y se mantiene al reiniciar. Decisión, confirmada con el usuario: uno para todos, porque lo que se quiere evitar es mover el escritorio sin querer.
+  - «Quitar widget» en la bandeja: submenú con todos los widgets, también los de acción (el buscador), que no tienen ventana y antes no se podían quitar.
+  - El menú del widget muestra siempre «Quitar esta copia» (en gris si es la única) y «Quitar widget…» (quita todas sus copias y lo dice al confirmar). Antes «Quitar widget…» solo salía con la última copia y confundía.
 
 ## En curso
-- **Detalles de las copias** (rama `copias-detalles`), hechos y medidos (sin coste), falta probarlos a mano:
-  - Al arrastrar, el widget se pega a los bordes del área de trabajo (en el borde o a 24 px, como la pila) y a los widgets de al lado (alineado o a 16 px); con Alt, no. Decisión: bordes y widgets en vez de una rejilla, porque alinear con lo que ya hay es lo que deja el escritorio ordenado, y una rejilla fija no encaja con widgets de tamaños distintos.
-  - «Bloquear posición», global (en el menú del widget y en el de la bandeja), guardado en `escritorio.json`. Decisión: uno para todos, porque lo que se quiere evitar es mover el escritorio sin querer; por widget se puede añadir si alguien lo pide.
-  - «Quitar widget» en la bandeja: submenú con todos los widgets, también los de acción (el buscador), que no tienen ventana y antes no se podían quitar.
+- Nada. Siguiente: elegir entre los puntos de abajo.
 
 ## Siguiente, en orden
 1. **Prueba de memoria de unas 3 h** (pendiente; se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
