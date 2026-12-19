@@ -55,6 +55,16 @@ const SELECTED: D2D1_COLOR_F = D2D1_COLOR_F {
     b: 0.55,
     a: 0.28,
 };
+/// Fondo del texto seleccionado: el mismo rosa que la fila elegida, más
+/// visible.
+const HIGHLIGHT: D2D1_COLOR_F = D2D1_COLOR_F {
+    r: 0.91,
+    g: 0.38,
+    b: 0.55,
+    a: 0.5,
+};
+/// Pista en la fila elegida de recientes.
+const FORGET_HINT: &str = "Supr: quitar";
 /// Caracteres de la búsqueda, como máximo.
 const MAX_QUERY: usize = 256;
 
@@ -70,15 +80,24 @@ pub enum Key {
     Delete,
 }
 
+/// Teclas modificadoras pulsadas con una tecla o un clic.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub shift: bool,
+}
+
 /// Lo que llega del procedimiento de ventana.
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
     /// `WM_CHAR`: una unidad UTF-16.
     Char(u16),
-    /// Una tecla, y si Ctrl estaba pulsada.
-    Key(Key, bool),
-    /// Clic en `(x, y)` (píxeles de la ventana).
-    Click(i32, i32),
+    /// Una tecla y sus modificadoras.
+    Key(Key, Mods),
+    /// Clic en `(x, y)` (píxeles de la ventana), y si Shift estaba pulsada.
+    Click(i32, i32, bool),
+    /// El ratón se movió a `x` con el botón izquierdo pulsado.
+    Drag(i32),
     /// La ventana perdió el foco.
     Deactivate,
 }
@@ -98,6 +117,8 @@ pub struct Search {
     full: SIZE,
     bg: ID2D1SolidColorBrush,
     selected: ID2D1SolidColorBrush,
+    /// Fondo del texto seleccionado.
+    highlight: ID2D1SolidColorBrush,
     placeholder: String,
     /// `None` si el widget no tiene `list`.
     max: Option<usize>,
@@ -114,6 +135,8 @@ pub struct Search {
     /// Lupa de la fila de la web (Segoe Fluent Icons), si hay iconos.
     glyph: Option<IDWriteTextLayout>,
     field: TextField,
+    /// El último clic fue en el texto: arrastrar selecciona.
+    dragging: bool,
     /// Desplazamiento del texto hacia la izquierda, para que se vea el cursor.
     scroll: f32,
     /// Primera mitad de un par sustituto UTF-16 recibida por `WM_CHAR`.
@@ -122,9 +145,10 @@ pub struct Search {
     hits: Vec<usize>,
     /// Fila elegida (las de `hits` y, al final, la de la web).
     sel: usize,
-    /// Alto de línea de los estilos `title` y `body`, en píxeles.
+    /// Alto de línea de los estilos `title`, `body` y `caption`, en píxeles.
     title_h: f32,
     body_h: f32,
+    caption_h: f32,
     wide: Vec<u16>,
 }
 
@@ -187,6 +211,7 @@ impl Search {
             let rt = &c.t.rt;
             let bg = rt.CreateSolidColorBrush(&SEARCH_BG, None)?;
             let selected = rt.CreateSolidColorBrush(&SELECTED, None)?;
+            let highlight = rt.CreateSolidColorBrush(&HIGHLIGHT, None)?;
             let recent_path = apps::recent_path().filter(|_| max.is_some());
             let recent = recent_path
                 .as_deref()
@@ -197,6 +222,7 @@ impl Search {
                 full,
                 bg,
                 selected,
+                highlight,
                 placeholder,
                 max,
                 fit,
@@ -210,16 +236,19 @@ impl Search {
                 pixels: HashMap::new(),
                 glyph: None,
                 field: TextField::default(),
+                dragging: false,
                 scroll: 0.0,
                 high: None,
                 hits: Vec::new(),
                 sel: 0,
                 title_h: 0.0,
                 body_h: 0.0,
+                caption_h: 0.0,
                 wide: Vec::new(),
             };
             s.title_h = s.line_height(gfx, Style::Title)?;
             s.body_h = s.line_height(gfx, Style::Body)?;
+            s.caption_h = s.line_height(gfx, Style::Caption)?;
             if s.icons.is_some() {
                 s.glyph = search_glyph(gfx, s.icon_px as f32 * 0.7).ok();
             }
@@ -258,14 +287,23 @@ impl Search {
             Event::Key(Key::Up | Key::Down, _) if rows == 0 => return Ok(Outcome::Keep),
             Event::Key(Key::Up, _) => self.sel = (self.sel + rows - 1) % rows,
             Event::Key(Key::Down, _) => self.sel = (self.sel + 1) % rows,
-            Event::Key(Key::Left, word) => self.field.caret = self.field.left(word),
-            Event::Key(Key::Right, word) => self.field.caret = self.field.right(word),
-            Event::Key(Key::Home, _) => self.field.caret = 0,
-            Event::Key(Key::End, _) => self.field.caret = self.field.text.len(),
-            Event::Key(Key::Delete, word) => edited = self.field.delete(word),
-            Event::Click(x, y) => {
+            Event::Key(Key::Left, m) => self.field.arrow(false, m.ctrl, m.shift),
+            Event::Key(Key::Right, m) => self.field.arrow(true, m.ctrl, m.shift),
+            Event::Key(Key::Home, m) => self.field.move_to(0, m.shift),
+            Event::Key(Key::End, m) => self.field.move_to(self.field.text.len(), m.shift),
+            // Con la búsqueda vacía, Supr quita la app elegida de recientes.
+            Event::Key(Key::Delete, _) if self.field.text.is_empty() => {
+                if !self.forget_recent() {
+                    return Ok(Outcome::Keep);
+                }
+            }
+            Event::Key(Key::Delete, m) => edited = self.field.delete(m.ctrl),
+            Event::Click(x, y, shift) => {
+                self.dragging = false;
                 if (y as f32) < gfx.px(INPUT_H) {
-                    self.click_text(gfx, x as f32)?;
+                    let pos = self.text_pos_at(gfx, x as f32)?;
+                    self.field.move_to(pos, shift);
+                    self.dragging = true;
                 } else {
                     return Ok(match self.row_at(gfx, y) {
                         Some(r) => self.activate(r),
@@ -273,12 +311,36 @@ impl Search {
                     });
                 }
             }
+            // Arrastrar tras un clic en el texto lo selecciona.
+            Event::Drag(x) => {
+                if !self.dragging {
+                    return Ok(Outcome::Keep);
+                }
+                let pos = self.text_pos_at(gfx, x as f32)?;
+                if pos == self.field.caret {
+                    return Ok(Outcome::Keep);
+                }
+                self.field.move_to(pos, true);
+            }
             Event::Char(u) => match u {
                 0x1B => return Ok(Outcome::Close),
                 0x0D => return Ok(self.activate(self.sel)),
                 // Retroceso; con Ctrl (0x7F), la palabra anterior.
                 0x08 => edited = self.field.backspace(false),
                 0x7F => edited = self.field.backspace(true),
+                // Ctrl+A.
+                0x01 => self.field.select_all(),
+                // Ctrl+C y Ctrl+X.
+                0x03 | 0x18 => {
+                    let Some(text) = self.field.selected() else {
+                        return Ok(Outcome::Keep);
+                    };
+                    copy(self.c.hwnd, text);
+                    if u == 0x03 {
+                        return Ok(Outcome::Keep);
+                    }
+                    edited = self.field.delete_selection();
+                }
                 // Ctrl+V.
                 0x16 => edited = paste().is_some_and(|t| self.field.insert_str(&t)),
                 0xD800..=0xDBFF => {
@@ -389,10 +451,28 @@ impl Search {
             icons::blend(dib, w, x, y, icon, px);
         }
     }
-    /// Clic en el campo de texto: pone el cursor donde se ha hecho clic.
-    fn click_text(&mut self, gfx: &Gfx, x: f32) -> Result<()> {
+    /// Con la búsqueda vacía: quita de recientes la app de la fila elegida y
+    /// la guarda. `false` si no había ninguna.
+    fn forget_recent(&mut self) -> bool {
+        let Some(&i) = self.hits.get(self.sel) else {
+            return false;
+        };
+        let target = self.apps[i].target.clone();
+        let Some(path) = &self.recent_path else {
+            return false;
+        };
+        apps::forget_recent(path, &mut self.recent, &target);
+        // La elección se queda en el mismo sitio (o en la última fila).
+        let sel = self.sel;
+        self.research();
+        self.sel = sel.min(self.rows().saturating_sub(1));
+        true
+    }
+
+    /// Posición (de byte) del texto bajo la coordenada `x` de la ventana.
+    fn text_pos_at(&mut self, gfx: &Gfx, x: f32) -> Result<usize> {
         if self.field.text.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let text = self.field.text.clone();
         let layout = self.layout(gfx, Style::Title, &text)?;
@@ -406,8 +486,25 @@ impl Search {
             } else {
                 0
             };
-        self.field.set_utf16_caret(pos);
-        Ok(())
+        Ok(self.field.byte_at_utf16(pos))
+    }
+
+    /// La caché de iconos se acaba de escribir (la primera vez, o porque
+    /// cambiaron las aplicaciones): se vuelve a abrir y se repinta con los
+    /// iconos que falten.
+    pub fn icons_ready(&mut self, gfx: &Gfx) -> Result<()> {
+        if self.max.is_none() {
+            return Ok(());
+        }
+        let Some(cache) = icons::Cache::open(self.icon_px) else {
+            return Ok(());
+        };
+        self.icons = Some(cache);
+        self.pixels.clear();
+        if self.glyph.is_none() {
+            self.glyph = search_glyph(gfx, self.icon_px as f32 * 0.7).ok();
+        }
+        self.paint(gfx)
     }
 
     fn line_height(&mut self, gfx: &Gfx, style: Style) -> Result<f32> {
@@ -457,14 +554,25 @@ impl Search {
         unsafe { typed.GetMetrics(&mut m)? };
         let text_w = m.widthIncludingTrailingWhitespace;
         let line_h = if empty { m.height } else { self.title_h };
+        // Coordenada x, dentro del texto, de una posición UTF-16.
+        let x_at = |pos: usize| -> Result<f32> {
+            let (mut x, mut y) = (0.0, 0.0);
+            let mut hm = DWRITE_HIT_TEST_METRICS::default();
+            unsafe { typed.HitTestTextPosition(pos as u32, false, &mut x, &mut y, &mut hm)? };
+            Ok(x)
+        };
         let caret_in_text = if empty {
             0.0
         } else {
-            let (mut x, mut y) = (0.0, 0.0);
-            let mut hm = DWRITE_HIT_TEST_METRICS::default();
-            let pos = self.field.utf16_caret() as u32;
-            unsafe { typed.HitTestTextPosition(pos, false, &mut x, &mut y, &mut hm)? };
-            x
+            x_at(self.field.utf16_caret())?
+        };
+        // Tramo seleccionado, en coordenadas del texto.
+        let selection = match self.field.selection() {
+            Some(r) if !empty => Some((
+                x_at(self.field.utf16_at(r.start))?,
+                x_at(self.field.utf16_at(r.end))?,
+            )),
+            _ => None,
         };
         // Desplaza el texto lo justo para que el cursor quede a la vista.
         let avail = w - 2.0 * pad - gfx.px(CARET_W);
@@ -505,6 +613,17 @@ impl Search {
             let l = self.layout(gfx, Style::Body, &label)?;
             rows.push(l);
         }
+        // Con la búsqueda vacía, las filas son recientes: la elegida dice
+        // cómo quitarla. (layout, ancho)
+        let hint = if self.query().is_empty() && self.sel < self.hits.len().min(n_rows) {
+            let l = self.layout(gfx, Style::Caption, FORGET_HINT)?;
+            let mut hm = DWRITE_TEXT_METRICS::default();
+            unsafe { l.GetMetrics(&mut hm)? };
+            Some((l, hm.width.ceil()))
+        } else {
+            None
+        };
+        let caption_h = self.caption_h;
 
         let t = &self.c.t;
         let rt = &t.rt;
@@ -522,6 +641,17 @@ impl Search {
                 bottom: input_h,
             };
             rt.PushAxisAlignedClip(&field, D2D1_ANTIALIAS_MODE_ALIASED);
+            if let Some((x0, x1)) = selection {
+                rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: (pad + x0 - shift).round(),
+                        top: ty,
+                        right: (pad + x1 - shift).round(),
+                        bottom: ty + self.title_h,
+                    },
+                    &self.highlight,
+                );
+            }
             rt.DrawTextLayout(
                 windows_numerics::Vector2 {
                     x: pad - shift,
@@ -575,10 +705,26 @@ impl Search {
                 }
                 let is_web = k >= self.hits.len();
                 let brush = &t.brushes[if is_web { Style::Caption } else { Style::Body } as usize];
+                // La pista, a la derecha de la fila elegida; el nombre se
+                // corta antes de llegar a ella.
+                let mut name_right = w - pad;
+                if let (true, Some((hl, hw))) = (k == self.sel, &hint) {
+                    let hx = (w - pad - hw).round();
+                    rt.DrawTextLayout(
+                        windows_numerics::Vector2 {
+                            x: hx,
+                            y: y + ((row_h - caption_h) / 2.0).round(),
+                        },
+                        hl,
+                        &t.brushes[Style::Caption as usize],
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                    name_right = hx - gfx.px(ICON_GAP);
+                }
                 rt.PushAxisAlignedClip(
                     &D2D_RECT_F {
                         left: pad,
-                        right: w - pad,
+                        right: name_right,
                         ..row
                     },
                     D2D1_ANTIALIAS_MODE_ALIASED,
@@ -618,30 +764,72 @@ impl Search {
     }
 }
 
-/// Texto del campo con su cursor (índice de byte, siempre en el límite de
-/// un carácter).
+/// Texto del campo con su cursor y, si hay selección, su otro extremo
+/// (índices de byte, siempre en el límite de un carácter).
 #[derive(Default)]
 struct TextField {
     text: String,
     caret: usize,
+    /// Donde empezó la selección; el cursor es el extremo que se mueve.
+    anchor: Option<usize>,
 }
 
 impl TextField {
-    /// Escribe `c` en el cursor. `false` si se llegó al máximo.
-    fn insert(&mut self, c: char) -> bool {
-        if self.text.chars().count() >= MAX_QUERY {
+    /// Lo seleccionado, si hay algo.
+    fn selection(&self) -> Option<std::ops::Range<usize>> {
+        let a = self.anchor.filter(|&a| a != self.caret)?;
+        Some(a.min(self.caret)..a.max(self.caret))
+    }
+
+    fn selected(&self) -> Option<&str> {
+        self.selection().map(|r| &self.text[r])
+    }
+
+    /// Lleva el cursor a `pos`; con `extend`, amplía (o empieza) la
+    /// selección, y sin él la quita.
+    fn move_to(&mut self, pos: usize, extend: bool) {
+        if extend {
+            self.anchor.get_or_insert(self.caret);
+        } else {
+            self.anchor = None;
+        }
+        self.caret = pos;
+    }
+
+    fn select_all(&mut self) {
+        self.anchor = Some(0);
+        self.caret = self.text.len();
+    }
+
+    /// Borra lo seleccionado. `false` si no había selección.
+    fn delete_selection(&mut self) -> bool {
+        let sel = self.selection();
+        self.anchor = None;
+        let Some(r) = sel else {
             return false;
+        };
+        self.caret = r.start;
+        self.text.replace_range(r, "");
+        true
+    }
+
+    /// Escribe `c` en el cursor, en lugar de lo seleccionado. `false` si no
+    /// cambió nada (se llegó al máximo y no había selección).
+    fn insert(&mut self, c: char) -> bool {
+        let replaced = self.delete_selection();
+        if self.text.chars().count() >= MAX_QUERY {
+            return replaced;
         }
         self.text.insert(self.caret, c);
         self.caret += c.len_utf8();
         true
     }
 
-    /// Pega `s` en el cursor: cada grupo de espacios, tabuladores o saltos de
-    /// línea queda en un espacio, sin otros caracteres de control, hasta el
-    /// máximo.
+    /// Pega `s` en el cursor, en lugar de lo seleccionado: cada grupo de
+    /// espacios, tabuladores o saltos de línea queda en un espacio, sin otros
+    /// caracteres de control, hasta el máximo.
     fn insert_str(&mut self, s: &str) -> bool {
-        let mut any = false;
+        let mut any = self.delete_selection();
         let mut prev_space = false;
         for c in s.chars() {
             let space = c.is_whitespace();
@@ -687,8 +875,27 @@ impl TextField {
         self.caret + end_word + (rest.len() - rest.trim_start().len())
     }
 
-    /// Borra hacia atrás. `false` si no había nada.
+    /// Flecha izquierda o derecha (`right`), con Ctrl (`word`) y Shift
+    /// (`extend`). Sin Shift ni Ctrl y con selección, el cursor va al extremo
+    /// de la selección de ese lado, como en los cuadros de texto de Windows.
+    fn arrow(&mut self, right: bool, word: bool, extend: bool) {
+        if let (false, false, Some(r)) = (extend, word, self.selection()) {
+            self.move_to(if right { r.end } else { r.start }, false);
+            return;
+        }
+        let pos = if right {
+            self.right(word)
+        } else {
+            self.left(word)
+        };
+        self.move_to(pos, extend);
+    }
+
+    /// Borra hacia atrás (o lo seleccionado). `false` si no había nada.
     fn backspace(&mut self, word: bool) -> bool {
+        if self.delete_selection() {
+            return true;
+        }
         let from = self.left(word);
         self.text.replace_range(from..self.caret, "");
         let changed = from != self.caret;
@@ -696,28 +903,36 @@ impl TextField {
         changed
     }
 
-    /// Borra hacia delante (Supr). `false` si no había nada.
+    /// Borra hacia delante (Supr), o lo seleccionado. `false` si no había
+    /// nada.
     fn delete(&mut self, word: bool) -> bool {
+        if self.delete_selection() {
+            return true;
+        }
         let to = self.right(word);
         self.text.replace_range(self.caret..to, "");
         to != self.caret
     }
 
-    /// El cursor en unidades UTF-16, como lo cuenta DirectWrite.
-    fn utf16_caret(&self) -> usize {
-        self.text[..self.caret].encode_utf16().count()
+    /// Una posición de byte en unidades UTF-16, como las cuenta DirectWrite.
+    fn utf16_at(&self, pos: usize) -> usize {
+        self.text[..pos].encode_utf16().count()
     }
 
-    fn set_utf16_caret(&mut self, pos: usize) {
+    fn utf16_caret(&self) -> usize {
+        self.utf16_at(self.caret)
+    }
+
+    /// La posición de byte de `pos` unidades UTF-16.
+    fn byte_at_utf16(&self, pos: usize) -> usize {
         let mut units = 0;
-        self.caret = self.text.len();
         for (i, c) in self.text.char_indices() {
             if units >= pos {
-                self.caret = i;
-                break;
+                return i;
             }
             units += c.len_utf16();
         }
+        self.text.len()
     }
 }
 
@@ -745,6 +960,40 @@ fn paste() -> Option<String> {
         })();
         let _ = CloseClipboard();
         text
+    }
+}
+
+/// Pone `text` en el portapapeles. `owner` es la ventana del buscador: sin
+/// dueño, Windows rechaza el contenido. El texto queda en el portapapeles
+/// aunque la ventana se cierre (no se usa el renderizado diferido).
+fn copy(owner: HWND, text: &str) {
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        if OpenClipboard(Some(owner)).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(global) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
+            let p = GlobalLock(global) as *mut u16;
+            let mut handed = false;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), p, wide.len());
+                let _ = GlobalUnlock(global);
+                // Si sale bien, el portapapeles se queda la memoria.
+                handed =
+                    SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(global.0))).is_ok();
+            }
+            if !handed {
+                let _ = GlobalFree(Some(global));
+            }
+        }
+        let _ = CloseClipboard();
     }
 }
 
@@ -802,7 +1051,67 @@ mod tests {
         TextField {
             text: text.into(),
             caret,
+            anchor: None,
         }
+    }
+
+    #[test]
+    fn selecting_with_shift() {
+        let mut f = field("abre el navegador", 8);
+        // Shift+Ctrl+→ selecciona «navegador»; Shift+← suelta una letra.
+        f.arrow(true, true, true);
+        assert_eq!(f.selected(), Some("navegador"));
+        f.arrow(false, false, true);
+        assert_eq!(f.selected(), Some("navegado"));
+        // ← sin Shift va al principio de la selección y la quita.
+        f.arrow(false, false, false);
+        assert_eq!((f.caret, f.selected()), (8, None));
+        // Shift+Inicio desde el final selecciona todo hacia atrás.
+        f.move_to(f.text.len(), false);
+        f.move_to(0, true);
+        assert_eq!(f.selected(), Some("abre el navegador"));
+        // → sin Shift va al final de la selección.
+        f.arrow(true, false, false);
+        assert_eq!((f.caret, f.selected()), (17, None));
+        // Volver al mismo punto no deja selección.
+        f.arrow(false, false, true);
+        f.arrow(true, false, true);
+        assert_eq!(f.selected(), None);
+    }
+
+    #[test]
+    fn editing_a_selection() {
+        // Escribir sustituye lo seleccionado.
+        let mut f = field("abre el navegador", 0);
+        f.select_all();
+        assert!(f.insert('x'));
+        assert_eq!((f.text.as_str(), f.caret, f.selected()), ("x", 1, None));
+        // Retroceso y Supr borran lo seleccionado, sin más.
+        let mut f = field("abre el navegador", 5);
+        f.move_to(8, true);
+        assert!(f.backspace(true));
+        assert_eq!((f.text.as_str(), f.caret), ("abre navegador", 5));
+        f.move_to(0, true);
+        assert!(f.delete(false));
+        assert_eq!((f.text.as_str(), f.caret), ("navegador", 0));
+        // Pegar sustituye lo seleccionado.
+        f.select_all();
+        assert!(f.insert_str("hola\nmundo"));
+        assert_eq!(f.text, "hola mundo");
+        // Con el campo lleno, escribir sobre una selección sí cabe.
+        let mut f = TextField::default();
+        f.insert_str(&"a".repeat(MAX_QUERY));
+        assert!(!f.insert('b'));
+        f.move_to(0, true);
+        assert!(f.insert('b'));
+        assert_eq!(f.text, "b");
+        // Ctrl+X: borrar lo seleccionado; sin selección, nada.
+        let mut f = field("hola", 4);
+        assert!(!f.delete_selection());
+        f.move_to(2, true);
+        assert_eq!(f.selected(), Some("la"));
+        assert!(f.delete_selection());
+        assert_eq!(f.text, "ho");
     }
 
     #[test]
@@ -844,14 +1153,12 @@ mod tests {
     #[test]
     fn utf16_positions() {
         // 😀 ocupa 2 unidades UTF-16 y 4 bytes.
-        let mut f = field("a😀b", 5);
+        let f = field("a😀b", 5);
         assert_eq!(f.utf16_caret(), 3);
-        f.set_utf16_caret(1);
-        assert_eq!(f.caret, 1);
-        f.set_utf16_caret(3);
-        assert_eq!(f.caret, 5);
-        f.set_utf16_caret(99);
-        assert_eq!(f.caret, f.text.len());
+        assert_eq!(f.utf16_at(1), 1);
+        assert_eq!(f.byte_at_utf16(1), 1);
+        assert_eq!(f.byte_at_utf16(3), 5);
+        assert_eq!(f.byte_at_utf16(99), f.text.len());
     }
 
     #[test]

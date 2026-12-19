@@ -186,16 +186,17 @@ fn normalize(px: &mut [u32]) {
 
 /// Pone al día la caché de `px` píxeles con las aplicaciones de `apps`
 /// (nombre, destino, elemento del Shell). Va después de entregar la lista:
-/// nadie la espera, así que baja la prioridad del proceso.
-pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)], px: u32) {
+/// nadie la espera, así que baja la prioridad del proceso. `true` si
+/// escribió una caché nueva.
+pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)], px: u32) -> bool {
     use windows::Win32::System::Threading::{
         GetCurrentProcess, PROCESS_MODE_BACKGROUND_BEGIN, SetPriorityClass,
     };
     if !(MIN_PX..=MAX_PX).contains(&px) {
-        return;
+        return false;
     }
     let Some(path) = cache_path(px) else {
-        return;
+        return false;
     };
     let fresh = std::fs::metadata(&path)
         .and_then(|m| m.modified())
@@ -210,7 +211,7 @@ pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)],
         && c.index.len() == targets.len()
         && targets.iter().all(|t| c.index.contains_key(*t))
     {
-        return; // ya están todas
+        return false; // ya están todas
     }
     unsafe {
         let _ = SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN);
@@ -230,7 +231,7 @@ pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)],
         }
     }
     drop(old);
-    let _ = write(&path, px, &entries);
+    write(&path, px, &entries).is_ok()
 }
 
 fn write(path: &Path, px: u32, entries: &[(&str, Vec<u32>)]) -> std::io::Result<()> {

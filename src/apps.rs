@@ -124,8 +124,18 @@ pub fn print_list(icon_px: Option<u32>) {
     let _ = stdout.write_all(text.as_bytes());
     let _ = stdout.flush();
     drop(stdout);
-    if let Some(px) = icon_px {
-        crate::icons::refresh(&out, px);
+    // Si la caché es nueva, se avisa al residente: si el buscador sigue
+    // abierto (la primera vez, mientras se creaba), muestra ya los iconos.
+    if let Some(px) = icon_px
+        && crate::icons::refresh(&out, px)
+    {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+        unsafe {
+            if let Ok(host) = FindWindowW(crate::HOST_CLASS, None) {
+                let _ = PostMessageW(Some(host), crate::ICONS_MSG, WPARAM(0), LPARAM(0));
+            }
+        }
     }
 }
 
@@ -318,6 +328,16 @@ pub fn push_recent(path: &Path, recent: &mut Vec<AppItem>, item: &AppItem) {
     recent.retain(|r| r.target != item.target);
     recent.insert(0, item.clone());
     recent.truncate(MAX_RECENT);
+    save_recent(path, recent);
+}
+
+/// Quita de las recientes la aplicación `target` y guarda la lista.
+pub fn forget_recent(path: &Path, recent: &mut Vec<AppItem>, target: &str) {
+    recent.retain(|r| r.target != target);
+    save_recent(path, recent);
+}
+
+fn save_recent(path: &Path, recent: &[AppItem]) {
     let mut text = String::new();
     for r in recent.iter() {
         text.push_str(&r.name);
@@ -516,6 +536,17 @@ mod tests {
         // Pero no adelanta a una que casa mejor.
         search(&apps, &back, &fold("re"), 10, &mut out);
         assert_eq!(out, [3]);
+
+        // Quitar una: desaparece del archivo y de la búsqueda vacía.
+        let mut back = back;
+        forget_recent(&path, &mut back, "id.Recortes");
+        let names: Vec<_> = read_recent(&path).iter().map(|r| r.name.clone()).collect();
+        assert_eq!(names, ["Calendario"]);
+        recent_hits(&apps, &back, 10, &mut out);
+        assert_eq!(out, [1]);
+        // Una que no está no cambia nada.
+        forget_recent(&path, &mut back, "id.otra");
+        assert_eq!(read_recent(&path).len(), 1);
 
         // Nunca más de MAX_RECENT.
         for k in 0..MAX_RECENT + 5 {

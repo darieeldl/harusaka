@@ -883,6 +883,15 @@ impl App {
         }
     }
 
+    /// El proceso hijo terminó de escribir la caché de iconos: si el
+    /// buscador sigue abierto, los muestra ya.
+    pub fn icons_ready(&mut self) -> Result<()> {
+        match self.search.as_mut() {
+            Some(s) => s.icons_ready(&self.gfx),
+            None => Ok(()),
+        }
+    }
+
     /// La hora o el formato regional cambiaron: recalcular todo.
     pub fn invalidate(&mut self) -> Result<()> {
         for p in &mut self.slots {

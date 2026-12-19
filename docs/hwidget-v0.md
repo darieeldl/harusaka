@@ -243,17 +243,23 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
   caracteres) se ve con el campo vacío. Se dibuja con el estilo `title`.
   Teclas: ←/→ (con Ctrl, por palabras), Inicio, Fin, Retroceso y Supr (con
   Ctrl, la palabra entera) y Ctrl+V para pegar (los saltos de línea quedan
-  en un espacio). Un clic en el texto coloca el cursor.
+  en un espacio). Con Shift, las flechas, Inicio y Fin seleccionan; Ctrl+A
+  selecciona todo, Ctrl+C copia y Ctrl+X corta. Escribir, pegar o borrar
+  con texto seleccionado lo sustituye. Un clic en el texto coloca el
+  cursor; arrastrar o Shift+clic seleccionan.
 - `list`: los resultados de la fuente `items`, que debe ser de `apps`. `max`
   (1–20, por defecto 20) limita las filas; también las limita el alto del
   widget. ↑/↓ eligen, Enter o un clic abren la fila elegida. Cada
-  aplicación lleva su icono.
+  aplicación lleva su icono; la primera vez, mientras se crea la caché de
+  iconos, salen sin él y aparecen en cuanto está lista (unos segundos), sin
+  cerrar el buscador.
 - `size.h` es el alto máximo: la ventana crece y encoge con las filas que
   hay. Con el campo vacío y sin recientes, solo se ve el campo.
 - Con el campo vacío, `list` enseña las últimas aplicaciones abiertas desde
   el buscador (recientes), y al buscar, una reciente gana los empates. Se
   guardan solo en el equipo, en `%APPDATA%\Harusaka\recientes.txt` (hasta
-  20); las búsquedas web no se guardan.
+  20); las búsquedas web no se guardan. Supr, con el campo vacío, quita de
+  recientes la fila elegida, que lo indica a la derecha («Supr: quitar»).
 - `input`, `list` y el proveedor `apps` solo valen en widgets de acción.
 - Por ahora la `ui` de un widget de acción es siempre una `column` con un
   `input` y, opcionalmente, un `list` debajo, y su única fuente puede ser
