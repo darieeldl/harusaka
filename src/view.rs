@@ -322,7 +322,9 @@ impl Canvas {
         let info = UPDATELAYEREDWINDOWINFO {
             cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
             hdcDst: HDC::default(),
-            pptDst: &self.pos,
+            // Sin posición: la ventana se queda donde esté (el usuario puede
+            // moverla arrastrando; `pos` solo sirve para el fondo).
+            pptDst: std::ptr::null(),
             psize: &self.size,
             hdcSrc: self.mem_dc,
             pptSrc: &src,
@@ -425,6 +427,20 @@ impl View {
         let (w, h, r) = (self.c.size.cx as f32, self.c.size.cy as f32, self.radius);
         self.glass = backdrop
             .and_then(|b| b.under(self.c.pos, self.c.size, |x, y| panel_cover(x, y, w, h, r)));
+    }
+
+    pub fn pos(&self) -> POINT {
+        self.c.pos
+    }
+
+    pub fn size(&self) -> SIZE {
+        self.c.size
+    }
+
+    /// La ventana se movió: el panel toma el fondo de su nuevo sitio.
+    pub fn moved(&mut self, pos: POINT, backdrop: Option<&Backdrop>) {
+        self.c.pos = pos;
+        self.set_backdrop(backdrop);
     }
 
     /// Cambia el texto de un nodo. Devuelve `true` si era distinto.

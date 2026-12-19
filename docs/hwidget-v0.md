@@ -83,10 +83,35 @@ esté vacía) no la toca.
 - Cada widget se carga por separado: si uno falla (JSON roto, componente
   desconocido, límite superado, subcarpeta sin `widget.json`), se avisa con la
   ruta y el motivo, y los demás se cargan igual.
-- Cada widget tiene su propia ventana. Se apilan de arriba abajo en el borde
-  derecho del área de trabajo del monitor principal, a 24 px del borde y con
-  16 px de separación entre ellos; si no caben, se abre otra columna a la
-  izquierda.
+- Cada copia de un widget tiene su propia ventana. Las que nunca se han
+  movido se apilan de arriba abajo en el borde derecho del área de trabajo
+  del monitor principal, a 24 px del borde y con 16 px de separación entre
+  ellas; si no caben, se abre otra columna a la izquierda.
+- Un widget de escritorio se puede colocar varias veces (p. ej. dos relojes).
+  Las copias y su posición se guardan en `escritorio.json`, dentro de la
+  carpeta de widgets:
+
+  ```json
+  {"copias": [{"widget": "clock", "x": 1650, "y": 40}, {"widget": "clock"}]}
+  ```
+
+  `widget` es el nombre de la subcarpeta; `x` e `y`, la esquina superior
+  izquierda en píxeles de pantalla (sin ellas, la copia va en la pila). Un
+  widget sin ninguna copia es uno recién instalado y recibe una al final; las
+  copias de un widget que ya no está se descartan; las de uno que no se pudo
+  leer se conservan. Hasta 32 copias en total (§7). Si el archivo no existe,
+  una copia de cada widget; si está roto, se avisa y se empieza de nuevo. Con
+  la carpeta de un solo widget (desarrollo) no se escribe y las copias duran
+  hasta salir.
+- Con el ratón, sobre un widget de escritorio:
+  - **Arrastrar** lo mueve; al soltarlo se guarda su posición y el panel toma
+    el fondo de su nuevo sitio. Las copias apiladas suben a ocupar el hueco.
+    Una posición guardada fuera de los monitores (p. ej. uno desconectado)
+    vuelve a la pila.
+  - **Clic derecho** abre un menú con su nombre, «Añadir otra copia» (junto a
+    la original si se movió; si no, al final de la pila) y «Quitar esta
+    copia». Con la última copia, «Quitar widget…» pide confirmación y borra
+    su carpeta. Los widgets de acción no tienen copias.
 - «Recargar widgets» (menú de la bandeja) vuelve a leer la carpeta entera. Un
   widget que estaba cargado y ahora falla conserva su versión anterior; uno
   nuevo aparece y uno borrado desaparece.
@@ -293,6 +318,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Intervalo mínimo de cada proveedor  | ver §4 |
 | `value` de `bar` y `ring`           | 0–100 |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
+| Copias en el escritorio (ventanas)  | 32 en total; «Añadir otra copia» se desactiva al llegar |
 | Filas de `list` (`max`)             | 1–20 |
 | `action.web`                        | `https://`, hasta 512 caracteres, un único `{query}` |
 | `placeholder` de `input`            | 120 caracteres |
@@ -314,7 +340,7 @@ anteriores que soporte.
 
 ---
 
-## Anexo: estado de la implementación (Prototipo 6)
+## Anexo: estado de la implementación (Prototipo 6 y siguientes)
 
 El motor actual implementa lo que usan `examples/clock`, `examples/system` y
 `examples/search`: `column`, `row`, `text`, `bar`, `ring`, `input`, `list`;

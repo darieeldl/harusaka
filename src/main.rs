@@ -28,6 +28,7 @@
 mod app;
 mod apps;
 mod backdrop;
+mod desk;
 mod icons;
 mod library;
 mod package;
@@ -55,7 +56,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 
-use app::App;
+use app::{App, CopyAction};
 use search::Event;
 use tray::Tray;
 use view::Gfx;
@@ -63,6 +64,9 @@ use view::Gfx;
 const HOST_CLASS: PCWSTR = w!("HarusakaHost");
 /// Petición de recargar los widgets (la envía el proceso que instala uno).
 const RELOAD_MSG: u32 = WM_APP + 2;
+/// Orden del menú de un widget: `wp` es la orden y `lp` la copia. Se atiende
+/// fuera del procedimiento del widget, porque puede destruir su ventana.
+const COPY_MSG: u32 = WM_APP + 3;
 /// Mutex con nombre en la sesión: si ya existe, hay otra instancia.
 const INSTANCE_MUTEX: PCWSTR = w!("Local\\Harusaka.Instance");
 
@@ -260,9 +264,11 @@ fn reload() {
         Ok(e) => e,
         Err(e) => return warn(&format!("No se pudo leer la carpeta de widgets.\n\n{e}")),
     };
+    // Con la carpeta de un solo widget (desarrollo) no se escribe nada en ella.
+    let desk_path = (!dir.join("widget.json").is_file()).then(|| dir.join(desk::FILE));
     let res = APP.with(|a| {
         let mut a = a.try_borrow_mut().ok()?;
-        Some(a.as_mut()?.load(entries))
+        Some(a.as_mut()?.load(entries, desk_path))
     });
     let Some((errors, notices, retired)) = res else {
         return;
@@ -312,6 +318,71 @@ fn warn(msg: &str) {
     BUSY.set(busy);
 }
 
+/// Pregunta sí o no; el botón por defecto es «No».
+fn confirm(msg: &str) -> bool {
+    let owner = HOST.with(|h| h.borrow().as_ref().map(|h| h.tray.hwnd()));
+    let text = HSTRING::from(msg);
+    let busy = BUSY.replace(true);
+    let res = unsafe {
+        MessageBoxW(
+            owner,
+            &text,
+            w!("Harusaka"),
+            MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND,
+        )
+    };
+    BUSY.set(busy);
+    res == IDYES
+}
+
+/// Menú de una ventana de widget en `(x, y)`. La orden elegida se envía a
+/// la anfitriona (ver `COPY_MSG`).
+fn copy_menu(hwnd: HWND, x: i32, y: i32) {
+    if BUSY.replace(true) {
+        return;
+    }
+    let info = APP.with(|a| a.try_borrow().ok()?.as_ref()?.copy_menu(hwnd));
+    let host = HOST.with(|h| h.borrow().as_ref().map(|h| h.tray.hwnd()));
+    if let (Some(info), Some(host)) = (info, host) {
+        let cmd = app::show_copy_menu(host, x, y, &info);
+        if cmd != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(host),
+                    COPY_MSG,
+                    WPARAM(cmd as usize),
+                    LPARAM(info.copy as isize),
+                );
+            }
+        }
+    }
+    BUSY.set(false);
+}
+
+/// Ejecuta una orden del menú de un widget (ver `COPY_MSG`).
+fn copy_command(cmd: u32, copy: usize) {
+    let action = APP.with(|a| {
+        let mut a = a.try_borrow_mut().ok()?;
+        Some(a.as_mut()?.copy_command(cmd, copy))
+    });
+    match action {
+        Some(CopyAction::Reload) => reload(),
+        Some(CopyAction::Uninstall { name, folder }) => {
+            let msg = format!(
+                "¿Quitar el widget «{name}»?\n\nSe borrará su carpeta:\n{}",
+                folder.display()
+            );
+            if confirm(&msg) {
+                if let Err(e) = std::fs::remove_dir_all(&folder) {
+                    warn(&format!("No se pudo borrar {}:\n{e}", folder.display()));
+                }
+                reload();
+            }
+        }
+        Some(CopyAction::None) | None => {}
+    }
+}
+
 /// Pide releer el fondo de escritorio (y rehacer el mapa del panel glass si
 /// de verdad cambió) dentro de `app::BACKDROP_DELAY_MS`, fuera del aviso que
 /// lo pidió. Un aviso nuevo antes de tiempo solo rearma el mismo temporizador.
@@ -352,6 +423,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            // Todo el widget es «barra de título»: se mueve arrastrándolo.
+            WM_NCHITTEST => LRESULT(HTCAPTION as isize),
+            // Sin maximizar con doble clic.
+            WM_NCLBUTTONDBLCLK => LRESULT(0),
+            WM_EXITSIZEMOVE => {
+                with_app(|a| a.moved(hwnd));
+                LRESULT(0)
+            }
+            // Con el clic derecho, el menú de copias (en vez del de sistema).
+            WM_NCRBUTTONUP | WM_CONTEXTMENU => {
+                let (mut x, mut y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+                if msg == WM_CONTEXTMENU && x == -1 && y == -1 {
+                    // Desde el teclado: en la esquina del widget.
+                    let mut r = RECT::default();
+                    let _ = GetWindowRect(hwnd, &mut r);
+                    (x, y) = (r.left, r.top);
+                }
+                copy_menu(hwnd, x, y);
+                LRESULT(0)
+            }
+            WM_NCRBUTTONDOWN => LRESULT(0),
             // Cerrar un widget desde fuera (p. ej. `taskkill` sin /f) cierra
             // el programa entero, no solo esa ventana.
             WM_CLOSE => {
@@ -463,6 +555,12 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             WM_TIMER if wp.0 == app::BACKDROP_TIMER_ID => {
                 let _ = KillTimer(Some(hwnd), app::BACKDROP_TIMER_ID);
                 with_app(App::backdrop_changed);
+                LRESULT(0)
+            }
+            COPY_MSG => {
+                if !BUSY.get() {
+                    copy_command(wp.0 as u32, lp.0 as usize);
+                }
                 LRESULT(0)
             }
             // Un widget recién instalado (ver `package`).
