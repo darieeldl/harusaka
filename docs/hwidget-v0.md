@@ -401,7 +401,11 @@ desenfoque; las superposiciones transparentes (que dejan pasar el ratón, o
 «siempre encima» a pantalla completa sin ser la ventana activa) no cuentan.
 Copia al mostrarse el escritorio (y otra vez a los 3 y 5,5 s, por si el fondo
 aún cargaba) y, mientras el escritorio está a la vista, una vez por minuto.
-Hasta la primera copia, el panel es liso. En el blur se ven también los
+La última copia, ya reducida y desenfocada (unos 130 KB), se guarda en
+`%LOCALAPPDATA%\Harusaka\captura-glass.bin` (la primera de cada sesión y,
+después, como mucho una vez cada 10 minutos), y al arrancar se usa hasta que
+se pueda copiar de nuevo, si es del mismo monitor y la misma escala. Sin
+ella, hasta la primera copia el panel es liso. En el blur se ven también los
 iconos del escritorio, desenfocados, como en el Acrylic de Windows.
 
 ### Lectura del JSON
