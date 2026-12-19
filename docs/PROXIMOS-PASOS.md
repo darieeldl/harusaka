@@ -22,6 +22,7 @@
   - Seleccionar texto: Shift con flechas, Inicio y Fin (Ctrl, por palabras), Ctrl+A, arrastrar o Shift+clic; Ctrl+C copia y Ctrl+X corta. Escribir, pegar o borrar sustituye lo seleccionado.
   - Quitar una app de recientes: Supr con el campo vacío; la fila elegida lo indica («Supr: quitar»). Decisión: Supr y no un menú, porque el buscador se usa con el teclado y con el campo vacío Supr no hacía nada.
   - Iconos en la primera apertura: el proceso hijo, al terminar de escribir la caché, avisa a la ventana anfitriona (`ICONS_MSG`, como el aviso del instalador) y, si el buscador sigue abierto, la vuelve a abrir y se repinta. Sin sondeo.
+- Glass animado con la última captura guardada (probado a mano): el mapa de la última captura se guarda en `%LOCALAPPDATA%\Harusaka\captura-glass.bin` (la primera de la sesión y luego como mucho cada 10 min) y al arrancar se usa, si es del mismo monitor y escala, hasta la primera captura nueva. Antes el panel salía liso hasta ver el escritorio. Cuesta lo que el glass ya costaba con una captura (ver `CLAUDE.md`).
 
 ## En curso
 - Nada. Siguiente: elegir entre los puntos de abajo.
@@ -29,10 +30,10 @@
 ## Siguiente, en orden
 1. **Prueba de memoria de unas 3 h** (pendiente; se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
 2. **Ajustes por copia** (p. ej. dos relojes con zonas horarias distintas; las copias ya existen, ver «Hecho»): amplía el formato (ajustes que declara el widget y que usan sus fuentes) y el proveedor `time`. Se diseña aparte, junto con Studio.
-3. **Detalles del glass animado:** guardar la última captura en disco para tenerla al arrancar con las ventanas ya abiertas (hoy el panel es liso hasta la primera); monitores secundarios (como con el fondo estático, solo el principal).
 
 ## Medidas que necesitan otro equipo o cambiar la pantalla
 - Monitor en el que aparece el buscador (el del ratón), con dos monitores.
+- Glass (fondo estático y animado) en monitores secundarios: hoy solo el principal; un widget en otro monitor usa el panel liso. Se hace cuando haya un equipo con dos monitores para probarlo (el usuario no tiene segundo monitor).
 - Escalado al 125 % y al 150 %.
 
 ## Fuera del código

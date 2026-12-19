@@ -78,6 +78,10 @@ enum Source {
     /// Una captura de lo que se ve detrás de los widgets, con un fondo animado
     /// (Wallpaper Engine, Lively…), del que Windows no sabe nada.
     Live(std::time::Instant),
+    /// La última captura de una sesión anterior, leída del disco al arrancar
+    /// (ver [`save_capture`]): mejor que el panel liso hasta la primera
+    /// captura, que la sustituye en cuanto se pueda.
+    Saved,
 }
 
 /// Recorte del mapa bajo un widget: rectángulo entero del mapa (con un píxel
@@ -147,12 +151,19 @@ pub fn update(
         };
         let mut changed = false;
         if stale && let Some(b) = ours.and_then(|o| capture(scale, o)) {
+            save_capture(&b);
             *current = Some(b);
             changed = true;
         } else if matches!(current.as_ref().map(|b| &b.source), Some(Source::Image(_))) {
-            // La imagen de Windows no es lo que se ve: mejor el panel liso
-            // hasta que haya una captura.
-            *current = None;
+            // La imagen de Windows no es lo que se ve: mejor la última
+            // captura guardada, o el panel liso, hasta que haya una nueva.
+            *current = load_capture(scale);
+            changed = true;
+        } else if current.is_none()
+            && let Some(b) = load_capture(scale)
+        {
+            // Al arrancar: la de la sesión anterior.
+            *current = Some(b);
             changed = true;
         }
         return Update {
@@ -687,6 +698,121 @@ fn capture(scale: f32, ours: &[HWND]) -> Option<Backdrop> {
     }
 }
 
+// --- Última captura en disco ----------------------------------------------
+//
+// Al arrancar con un fondo animado, lo normal es que haya ventanas encima de
+// los widgets y no se pueda capturar: el panel saldría liso hasta que se vea
+// el escritorio. Por eso se guarda el mapa de la última captura (ya reducido
+// y desenfocado: unos 130 KB a 1920 × 1080 y 100 %) en
+// `%LOCALAPPDATA%\Harusaka\captura-glass.bin`, y se usa al arrancar si es del
+// mismo monitor y tamaño.
+//
+// Formato: `HGL1`, el monitor (cuatro i32), ancho y alto del mapa (u32) y los
+// píxeles BGRA (ancho × alto × 4 bytes), todo en little endian.
+
+const SAVED_MAGIC: &[u8; 4] = b"HGL1";
+const SAVED_HEAD: usize = 4 + 4 * 4 + 2 * 4;
+/// Como mucho una escritura cada tanto (la primera captura de la sesión
+/// siempre se guarda): con el escritorio a la vista se captura cada minuto.
+const SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+thread_local! {
+    static LAST_SAVE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn saved_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    Some(
+        std::path::PathBuf::from(base)
+            .join("Harusaka")
+            .join("captura-glass.bin"),
+    )
+}
+
+/// Guarda `b` en disco, si toca (ver [`SAVE_EVERY`]). Un error solo hace
+/// que al próximo arranque el panel salga liso, como antes.
+fn save_capture(b: &Backdrop) {
+    let due = LAST_SAVE.get().is_none_or(|t| t.elapsed() >= SAVE_EVERY);
+    let Some(path) = saved_path().filter(|_| due) else {
+        return;
+    };
+    LAST_SAVE.set(Some(std::time::Instant::now()));
+    let write = || -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Aparte y con cambio de nombre: nunca un archivo a medias.
+        let tmp = path.with_extension("bin.tmp");
+        std::fs::write(&tmp, b.to_bytes())?;
+        std::fs::rename(&tmp, &path)
+    };
+    let _ = write();
+}
+
+/// La captura guardada, si es del monitor principal actual y del tamaño de
+/// mapa que toca a esta escala.
+fn load_capture(scale: f32) -> Option<Backdrop> {
+    let path = saved_path()?;
+    let max = SAVED_HEAD as u64 + u64::from(MAX_SIDE) * u64::from(MAX_SIDE) * 4;
+    if std::fs::metadata(&path).ok()?.len() > max {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let (monitor, _) = primary()?;
+    let (mw, mh) = (monitor.right - monitor.left, monitor.bottom - monitor.top);
+    let side = |px: i32| ((px as f32 / (DIVISOR * scale)).ceil() as u32).clamp(1, MAX_SIDE);
+    Backdrop::from_bytes(&bytes, monitor, side(mw), side(mh))
+}
+
+impl Backdrop {
+    fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(SAVED_HEAD + self.px.len());
+        out.extend_from_slice(SAVED_MAGIC);
+        let m = self.monitor;
+        for v in [m.left, m.top, m.right, m.bottom] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&self.w.to_le_bytes());
+        out.extend_from_slice(&self.h.to_le_bytes());
+        out.extend_from_slice(&self.px);
+        out
+    }
+
+    /// Lee lo que escribió [`Backdrop::to_bytes`], solo si es del monitor
+    /// `monitor` y de `w × h`; si no (otro monitor, otra escala, archivo
+    /// cortado o ajeno), `None`. Los píxeles se dejan opacos.
+    fn from_bytes(bytes: &[u8], monitor: RECT, w: u32, h: u32) -> Option<Self> {
+        let (head, px) = bytes.split_at_checked(SAVED_HEAD)?;
+        let int = |k: usize| i32::from_le_bytes(head[k..k + 4].try_into().unwrap());
+        let saved_monitor = RECT {
+            left: int(4),
+            top: int(8),
+            right: int(12),
+            bottom: int(16),
+        };
+        let (sw, sh) = (int(20) as u32, int(24) as u32);
+        if &head[..4] != SAVED_MAGIC
+            || saved_monitor != monitor
+            || (sw, sh) != (w, h)
+            || px.len() != w as usize * h as usize * 4
+        {
+            return None;
+        }
+        let mut px = px.to_vec();
+        for p in px.as_chunks_mut::<4>().0 {
+            p[3] = 255;
+        }
+        Some(Self {
+            source: Source::Saved,
+            monitor,
+            w,
+            h,
+            px,
+        })
+    }
+}
+
 /// ¿Alguna ventana ajena, por encima de `widget`, tapa su rectángulo
 /// ampliado en `margin` (recortado al área de trabajo)?
 fn covered(widget: HWND, ours: &[HWND], margin: i32, work: RECT, monitor: RECT, fg: HWND) -> bool {
@@ -819,6 +945,47 @@ mod tests {
 
     const MON: (u32, u32) = (1920, 1200);
     const MAP: (u32, u32) = (240, 150);
+
+    #[test]
+    fn saved_capture_round_trip() {
+        let monitor = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let (w, h) = (4u32, 3u32);
+        let px: Vec<u8> = (0..w * h * 4).map(|i| (i * 7) as u8).collect();
+        let b = Backdrop {
+            source: Source::Live(std::time::Instant::now()),
+            monitor,
+            w,
+            h,
+            px: px.clone(),
+        };
+        let bytes = b.to_bytes();
+        let back = Backdrop::from_bytes(&bytes, monitor, w, h).unwrap();
+        assert_eq!(back.source, Source::Saved);
+        assert_eq!((back.w, back.h, back.monitor), (w, h, monitor));
+        // Mismos colores; el alfa, opaco.
+        for (a, b) in back.px.chunks(4).zip(px.chunks(4)) {
+            assert_eq!(&a[..3], &b[..3]);
+            assert_eq!(a[3], 255);
+        }
+        // Otro monitor, otra escala (otro tamaño de mapa), cortado o ajeno.
+        let other = RECT {
+            right: 2560,
+            bottom: 1440,
+            ..monitor
+        };
+        assert!(Backdrop::from_bytes(&bytes, other, w, h).is_none());
+        assert!(Backdrop::from_bytes(&bytes, monitor, w + 1, h).is_none());
+        assert!(Backdrop::from_bytes(&bytes[..bytes.len() - 1], monitor, w, h).is_none());
+        assert!(Backdrop::from_bytes(&bytes[..10], monitor, w, h).is_none());
+        let mut alien = bytes.clone();
+        alien[0] = b'X';
+        assert!(Backdrop::from_bytes(&alien, monitor, w, h).is_none());
+    }
 
     #[test]
     fn stretch_uses_whole_image() {

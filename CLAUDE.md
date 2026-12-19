@@ -129,4 +129,8 @@ Detalles del buscador (seleccionar y copiar texto, quitar de recientes, iconos e
 - Binario: 610.816 B (+4,6 KB). Sin dependencias nuevas.
 - Lecciones: `cargo test` y `cargo clippy` no rehacen el ejecutable release: antes de probar o medir, `cargo build --release`. Las pulsaciones simuladas solo se envían si la ventana activa es el buscador: con un juego a pantalla completa delante, el buscador no recibe el foco.
 
+Glass animado con la última captura guardada en disco, build release, 96 ppp, Windows 11, Wallpaper Engine, ventanas encima de los widgets (el caso del arranque), 19-12-2026. Tanda alterna main (`7a51e0b`) / rama, 1 reloj + 1 monitor, conjunto de trabajo privado a los 60 s:
+- main 4.360 y 4.412 KB; rama 5.288 y 4.888 KB (+0,5–0,9 MB). No es una regresión: main, tapado, no puede capturar y no tiene mapa (panel liso); la rama carga la captura guardada (127 KB) y la capa de fondo de cada ventana (125 KB el reloj, 208 KB el monitor), el coste del glass ya medido en el P4, que main paga igual en cuanto captura. CPU: main 1,32 y 1,39 M ciclos/s; rama 2,60 y 1,57 M, dentro de la oscilación habitual.
+- Archivo: 129.628 B a 1920 × 1080. Binario: 613.888 B (+3 KB). Sin dependencias nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
