@@ -1,0 +1,25 @@
+{
+  "format": 0,
+  "id": "dev.harusaka.world-clock",
+  "name": "Reloj mundial",
+  "version": "1.0.0",
+  "size": { "w": 260, "h": 140 },
+  "surface": "glass",
+  "settings": {
+    "zone": { "type": "zone", "label": "Zona horaria", "default": "local" }
+  },
+  "data": {
+    "now": { "provider": "time", "every": "1s", "zone": "zone" }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "text", "value": "{{settings.zone.name}}", "style": "caption" },
+      { "type": "row", "children": [
+        { "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display" },
+        { "type": "text", "value": "{{now.ss}}", "style": "caption" }
+      ]},
+      { "type": "text", "value": "{{now.date_long}}", "style": "caption" }
+    ]
+  }
+}

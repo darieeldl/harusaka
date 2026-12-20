@@ -58,6 +58,21 @@ impl Tray {
         self.hwnd
     }
 
+    /// Cambió la escala: rehace el icono a su tamaño nuevo (nítido).
+    pub fn set_dpi(&mut self, dpi: u32) {
+        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
+        let Ok(icon) = make_icon(size) else {
+            return;
+        };
+        let mut d = self.data();
+        d.uFlags = NIF_ICON;
+        d.hIcon = icon;
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
+            let _ = DestroyIcon(std::mem::replace(&mut self.icon, icon));
+        }
+    }
+
     /// Añade el icono. También se usa cuando el Explorador se reinicia.
     pub fn add(&self) -> bool {
         let mut d = self.data();

@@ -10,6 +10,7 @@
 //!   (ver [`Command`]), con la ventana de Studio en `wParam`.
 //! - Residente → Studio, `dwData` = [`COPY_STATE`]: el estado en JSON, como
 //!   respuesta a `{"cmd": "state"}`.
+//! - Residente → Studio, `dwData` = [`COPY_FOCUS`]: enseñar una copia elegida.
 //! - Residente → Studio, [`CHANGED_MSG`]: algo cambió (se movió un widget, se
 //!   recargó…); Studio vuelve a pedir el estado.
 
@@ -30,6 +31,11 @@ const STUDIO_EXE: &str = "harusaka-studio.exe";
 pub const COPY_COMMAND: usize = 0x4853_5431;
 /// Estado para Studio («HST2»).
 pub const COPY_STATE: usize = 0x4853_5432;
+/// Copia que Studio debe enseñar elegida («HST3»), en JSON:
+/// `{"widget": "clock", "copy": 1}`. Lo mismo va como argumento tras
+/// [`FOCUS_FLAG`] si Studio no estaba abierto.
+pub const COPY_FOCUS: usize = 0x4853_5433;
+pub const FOCUS_FLAG: &str = "--focus";
 /// Aviso a Studio de que el estado cambió (mensaje de su ventana).
 pub const CHANGED_MSG: u32 = WM_APP + 1;
 /// Tamaño máximo de una orden.
@@ -124,6 +130,10 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
 
 /// Abre Studio (o lo trae delante si ya está abierto: lo hace Studio).
 pub fn spawn() -> Result<(), String> {
+    spawn_with(&[])
+}
+
+fn spawn_with(args: &[&str]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let studio = exe.with_file_name(STUDIO_EXE);
     if !studio.is_file() {
@@ -134,9 +144,25 @@ pub fn spawn() -> Result<(), String> {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
     std::process::Command::new(studio)
+        .args(args)
         .spawn()
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+/// Abre Studio con la copia `copy` del widget `widget` elegida en «Mis
+/// widgets» (p. ej. para elegir su zona horaria). Si ya está abierto, se lo
+/// pide (`COPY_FOCUS`) y Studio se trae delante.
+pub fn focus(widget: &str, copy: usize) -> Result<(), String> {
+    let msg = serde_json::json!({ "widget": widget, "copy": copy }).to_string();
+    if let Ok(studio) = unsafe { FindWindowW(STUDIO_CLASS, None) } {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        send(studio, COPY_FOCUS, &msg);
+        return Ok(());
+    }
+    spawn_with(&[FOCUS_FLAG, &msg])
 }
 
 /// Avisa a Studio, si está abierto, de que el estado cambió.
@@ -153,13 +179,18 @@ pub fn notify() {
 pub fn send_state(to: HWND, state: &str) {
     // Solo a la ventana de Studio, no a cualquiera que la nombre en `wParam`.
     let is_studio = unsafe { FindWindowW(STUDIO_CLASS, None) }.is_ok_and(|s| s == to);
-    if !is_studio {
-        return;
+    if is_studio {
+        send(to, COPY_STATE, state);
     }
+}
+
+/// Envía `data` a la ventana de Studio `to` con `WM_COPYDATA`. Con tiempo
+/// máximo: si Studio no responde, el residente no se queda esperando.
+fn send(to: HWND, kind: usize, data: &str) {
     let cds = COPYDATASTRUCT {
-        dwData: COPY_STATE,
-        cbData: state.len() as u32,
-        lpData: state.as_ptr() as *mut _,
+        dwData: kind,
+        cbData: data.len() as u32,
+        lpData: data.as_ptr() as *mut _,
     };
     unsafe {
         SendMessageTimeoutW(

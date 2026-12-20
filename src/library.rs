@@ -104,22 +104,51 @@ pub fn read_widget(path: &Path) -> Result<Widget, String> {
 
 /// Coloca ventanas de los tamaños dados, de arriba abajo, pegadas al borde
 /// derecho del área de trabajo (a `margin` del borde) y separadas `gap`. Si
-/// una no cabe por abajo, empieza otra columna a la izquierda.
-pub fn stack(sizes: &[SIZE], work: RECT, margin: i32, gap: i32) -> Vec<POINT> {
+/// una no cabe por abajo, empieza otra columna a la izquierda. Esquiva las
+/// ventanas ya colocadas (`taken`): si el hueco choca con una, baja por
+/// debajo de ella.
+pub fn stack(sizes: &[SIZE], work: RECT, margin: i32, gap: i32, taken: &[RECT]) -> Vec<POINT> {
     let top = work.top + margin;
     let (mut right, mut y, mut col_w) = (work.right - margin, top, 0);
+    let mut taken = taken.to_vec();
+    let hits = |a: &RECT, b: &RECT| {
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    };
     sizes
         .iter()
         .map(|s| {
-            if y > top && y + s.cy > work.bottom - margin {
-                right -= col_w + gap;
-                y = top;
-                col_w = 0;
+            loop {
+                if y > top && y + s.cy > work.bottom - margin {
+                    right -= col_w.max(s.cx) + gap;
+                    y = top;
+                    col_w = 0;
+                }
+                let r = RECT {
+                    left: right - s.cx,
+                    top: y,
+                    right,
+                    bottom: y + s.cy,
+                };
+                // Sin sitio libre en toda la pantalla: como antes, arriba a
+                // la derecha, aunque pise a otra.
+                if r.left < work.left {
+                    return POINT {
+                        x: work.right - margin - s.cx,
+                        y: top,
+                    };
+                }
+                if let Some(o) = taken.iter().find(|o| hits(o, &r)) {
+                    y = (o.bottom + gap).max(y + 1);
+                    continue;
+                }
+                y += s.cy + gap;
+                col_w = col_w.max(s.cx);
+                taken.push(r);
+                return POINT {
+                    x: r.left,
+                    y: r.top,
+                };
             }
-            let p = POINT { x: right - s.cx, y };
-            y += s.cy + gap;
-            col_w = col_w.max(s.cx);
-            p
         })
         .collect()
 }
@@ -260,20 +289,46 @@ mod tests {
             bottom: 1040,
         };
         let s = |cx, cy| SIZE { cx, cy };
-        let p = stack(&[s(260, 120), s(260, 200), s(200, 120)], work, 24, 16);
+        let p = stack(&[s(260, 120), s(260, 200), s(200, 120)], work, 24, 16, &[]);
         let xy: Vec<_> = p.iter().map(|p| (p.x, p.y)).collect();
         assert_eq!(xy, [(1636, 24), (1636, 160), (1696, 376)]);
 
         // Diez relojes no caben en una columna: la segunda empieza arriba, a
         // la izquierda de la primera.
-        let p = stack(&[s(260, 120); 10], work, 24, 16);
+        let p = stack(&[s(260, 120); 10], work, 24, 16, &[]);
         assert_eq!((p[6].x, p[6].y), (1636, 840));
         assert_eq!((p[7].x, p[7].y), (1636 - 260 - 16, 24));
         assert_eq!((p[9].x, p[9].y), (1360, 296));
 
         // Un widget más alto que la pantalla no deja una columna vacía.
-        let p = stack(&[s(260, 2000), s(260, 120)], work, 24, 16);
+        let p = stack(&[s(260, 2000), s(260, 120)], work, 24, 16, &[]);
         assert_eq!((p[0].x, p[0].y), (1636, 24));
         assert_eq!((p[1].x, p[1].y), (1360, 24));
+
+        // Un widget ya colocado arriba a la derecha: el apilado empieza
+        // debajo de él, sin pisarlo.
+        let placed = RECT {
+            left: 1500,
+            top: 10,
+            right: 1800,
+            bottom: 300,
+        };
+        let p = stack(&[s(260, 120), s(260, 120)], work, 24, 16, &[placed]);
+        assert_eq!((p[0].x, p[0].y), (1636, 316));
+        assert_eq!((p[1].x, p[1].y), (1636, 452));
+
+        // La columna entera ocupada: pasa a la siguiente.
+        let wall = RECT {
+            left: 1630,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        let p = stack(&[s(260, 120)], work, 24, 16, &[wall]);
+        assert_eq!((p[0].x, p[0].y), (1360, 24));
+
+        // Sin sitio en toda la pantalla: arriba a la derecha, como antes.
+        let p = stack(&[s(260, 120)], work, 24, 16, &[work]);
+        assert_eq!((p[0].x, p[0].y), (1636, 24));
     }
 }

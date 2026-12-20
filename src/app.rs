@@ -160,8 +160,18 @@ struct Instance {
 struct SlotKey {
     provider: Provider,
     every_ms: u32,
-    /// Con `http-json`, la clave de la fuente (`net::key`); si no, 0.
-    http: u64,
+    /// Con `http-json`, la clave de la fuente (`net::key`); con `time`, la de
+    /// su zona horaria (`zone_key`; 0 con la hora local); si no, 0.
+    key: u64,
+}
+
+/// Clave del hueco de `time` con la zona `id`: copias con la misma zona (y
+/// el mismo intervalo) comparten proveedor.
+fn zone_key(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish() | 1 // nunca 0, que es la hora local
 }
 
 /// Widget de acción (buscador): sin ventana hasta que se pulsa su atajo.
@@ -188,6 +198,8 @@ pub struct App {
     desk_path: Option<PathBuf>,
     /// Atajos elegidos por el usuario, por carpeta (ver `desk`).
     hotkeys: Map<String, Value>,
+    /// Escala de las posiciones de `desk` en memoria (la de la última carga).
+    desk_scale: f32,
     /// Hay un fondo animado (el aviso de ventana activa lo vigila).
     live: bool,
     /// Comprobaciones del modo juego que quedan tras cambiar de ventana.
@@ -221,7 +233,20 @@ pub struct Retired(
 );
 
 impl App {
+    /// Escala actual (1.0 = 96 ppp).
+    pub fn scale(&self) -> f32 {
+        self.gfx.scale()
+    }
+
+    /// Cambió la escala de la pantalla: sustituye fuentes y trazos por los
+    /// de la escala nueva. El llamante recarga enseguida los widgets, que
+    /// rehace las ventanas con ellos (sin repintar entre medias).
+    pub fn set_gfx(&mut self, gfx: Gfx) {
+        self.gfx = gfx;
+    }
+
     pub fn new(host: HWND, gfx: Gfx) -> Self {
+        let desk_scale = gfx.scale();
         Self {
             host,
             gfx,
@@ -231,6 +256,7 @@ impl App {
             desk: Vec::new(),
             desk_path: None,
             hotkeys: Map::new(),
+            desk_scale,
             live: false,
             game_checks: 0,
             search: None,
@@ -313,8 +339,50 @@ impl App {
                 locked: locked(),
                 copies: std::mem::take(&mut self.desk),
                 hotkeys: std::mem::take(&mut self.hotkeys),
+                scale: Some(self.desk_scale),
             }),
         };
+        // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
+        // memoria. El archivo se queda con la escala en que se colocaron (se
+        // reescribe al cambiar algo), para que volver a ella las deje igual. A
+        // un archivo de antes, sin `escala`, se le pone abajo.
+        let mut saved = saved;
+        let now_scale = self.gfx.scale();
+        let no_scale = saved.as_mut().is_some_and(|s| {
+            let before = s.scale;
+            s.rescale(now_scale, |name, (x, y), k| {
+                // Tamaño que tenía (con la escala guardada) y el monitor en que
+                // estaba: el monitor entero, no la zona de trabajo, porque un
+                // widget puede estar debajo de la barra de tareas.
+                let (w, h) =
+                    widgets
+                        .iter()
+                        .find(|(p, _)| folder(p) == name)
+                        .map_or((0, 0), |(_, w)| {
+                            let old = now_scale / k;
+                            ((w.w * old).round() as i32, (w.h * old).round() as i32)
+                        });
+                let center = POINT {
+                    x: x + w / 2,
+                    y: y + h / 2,
+                };
+                let mut mi = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                let mon = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) };
+                if !unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
+                    return ((x as f32 * k).round() as i32, (y as f32 * k).round() as i32);
+                }
+                let r = mi.rcMonitor;
+                (
+                    desk::rescale_axis(x, w, k, r.left, r.right),
+                    desk::rescale_axis(y, h, k, r.top, r.bottom),
+                )
+            });
+            before.is_none()
+        });
+        self.desk_scale = now_scale;
         self.hotkeys = saved
             .as_ref()
             .map(|s| s.hotkeys.clone())
@@ -358,7 +426,7 @@ impl App {
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         self.desk_path = desk_path;
-        if saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
+        if no_scale || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
         }
 
@@ -391,7 +459,19 @@ impl App {
             .filter(|p| p.4.is_none())
             .map(|p| p.3)
             .collect();
-        let mut stacked = self.stack(&free).into_iter();
+        let taken: Vec<RECT> = placed
+            .iter()
+            .filter_map(|p| {
+                let pos = p.4?;
+                Some(RECT {
+                    left: pos.x,
+                    top: pos.y,
+                    right: pos.x + p.3.cx,
+                    bottom: pos.y + p.3.cy,
+                })
+            })
+            .collect();
+        let mut stacked = self.stack(&free, &taken).into_iter();
         for (copy, path, widget, size, pos) in placed {
             let pos = pos.or_else(|| stacked.next()).unwrap_or_default();
             match self.create_window(widget, size, pos) {
@@ -481,12 +561,16 @@ impl App {
                 .iter()
                 .zip(&specs)
                 .map(|(s, spec)| {
-                    let http = match (s.provider, spec) {
+                    let key = match (s.provider, spec) {
                         (Provider::HttpJson, None) => return None,
+                        (Provider::Time, _) => s
+                            .zone
+                            .and_then(|z| item.vals.get(z)?.zone())
+                            .map_or(0, |z| zone_key(&z.id)),
                         (_, spec) => spec.as_ref().map_or(0, net::key),
                     };
                     s.used
-                        .then(|| slot_for(&mut keys, s.provider, s.every_ms, http))
+                        .then(|| slot_for(&mut keys, s.provider, s.every_ms, key))
                 })
                 .collect();
             http_of.push(specs);
@@ -496,7 +580,20 @@ impl App {
             .iter()
             .enumerate()
             .map(|(slot, k)| match k.provider {
-                Provider::Time => Running::Time(TimeProvider::new(k.every_ms)),
+                Provider::Time => {
+                    // La zona de la primera copia de este hueco (todas las
+                    // del hueco tienen la misma).
+                    let zone = (k.key != 0)
+                        .then(|| {
+                            items.iter().find_map(|it| {
+                                let i = it.slot_of.iter().position(|s| *s == Some(slot))?;
+                                let z = it.widget.sources[i].zone?;
+                                it.vals.get(z)?.zone().map(|z| z.id.clone())
+                            })
+                        })
+                        .flatten();
+                    Running::Time(TimeProvider::new(k.every_ms, zone.as_deref()))
+                }
                 Provider::System => Running::System(SystemProvider::new(k.every_ms)),
                 Provider::HttpJson => {
                     // La primera copia de este hueco pone la URL, la carpeta y
@@ -524,6 +621,12 @@ impl App {
                 Provider::Apps => unreachable!("apps en un widget de escritorio"),
             })
             .collect();
+        let http: Vec<u64> = keys
+            .iter()
+            .filter(|k| k.provider == Provider::HttpJson)
+            .map(|k| k.key)
+            .collect();
+        net::prune_cache(&http);
         self.sched = Scheduler::default();
         self.masks = vec![0; keys.len()];
         self.due = Vec::with_capacity(keys.len());
@@ -724,7 +827,7 @@ impl App {
     }
 
     /// Posiciones de la pila de la derecha para ventanas de los tamaños dados.
-    fn stack(&self, sizes: &[SIZE]) -> Vec<POINT> {
+    fn stack(&self, sizes: &[SIZE], taken: &[RECT]) -> Vec<POINT> {
         let mut work = RECT::default();
         unsafe {
             // Si falla, (0, 0, 0, 0): los widgets quedarían fuera de la vista,
@@ -737,7 +840,7 @@ impl App {
             );
         }
         let px = |dip: f32| (dip * self.gfx.scale()).round() as i32;
-        library::stack(sizes, work, px(MARGIN), px(GAP))
+        library::stack(sizes, work, px(MARGIN), px(GAP), taken)
     }
 
     /// Recoloca las copias apiladas (las nunca movidas) que no estén en su
@@ -754,7 +857,12 @@ impl App {
             .iter()
             .map(|&k| self.items[k].win.view.size())
             .collect();
-        for (k, pos) in free.into_iter().zip(self.stack(&sizes)) {
+        // Las copias colocadas a mano, para no pisarlas.
+        let taken: Vec<RECT> = (0..self.items.len())
+            .filter(|k| !free.contains(k))
+            .map(|k| item_rect(&self.items[k]))
+            .collect();
+        for (k, pos) in free.into_iter().zip(self.stack(&sizes, &taken)) {
             let item = &mut self.items[k];
             if item.win.view.pos() == pos {
                 continue;
@@ -964,7 +1072,7 @@ impl App {
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
         if let Some(p) = &self.desk_path {
-            let _ = desk::write(p, &self.desk, locked(), &self.hotkeys);
+            let _ = desk::write(p, &self.desk, locked(), &self.hotkeys, self.desk_scale);
         }
         crate::studio::notify();
     }
@@ -1063,6 +1171,11 @@ impl App {
                         setting: s.name.clone(),
                         title: s.label.clone(),
                         current: s.text(v, 0),
+                    },
+                    // La zona se elige en Studio, con su buscador.
+                    Some((Some(_), Some(Val::Zone(_)))) => CopyAction::Studio {
+                        widget: c.widget,
+                        copy,
                     },
                     _ => CopyAction::None,
                 };
@@ -1519,8 +1632,15 @@ fn place_items(w: &Widget, vals: &[Val]) -> Vec<(usize, String)> {
         .iter()
         .zip(vals)
         .enumerate()
-        .filter(|(_, (_, v))| matches!(v, Val::Place(_)))
-        .map(|(i, (s, v))| (i, format!("{}: {}…", s.label, s.text(v, 0))))
+        .filter_map(|(i, (s, v))| {
+            let now = match v {
+                Val::Place(_) => s.text(v, 0),
+                Val::Zone(None) => settings::LOCAL_NAME.to_lowercase(),
+                Val::Zone(Some(z)) => z.name.clone(),
+                Val::Choice(_) => return None,
+            };
+            Some((i, format!("{}: {now}…", s.label)))
+        })
         .collect()
 }
 
@@ -1555,6 +1675,11 @@ pub enum CopyAction {
         setting: String,
         title: String,
         current: String,
+    },
+    /// Abrir Studio con la copia `copy` del widget `widget` elegida.
+    Studio {
+        widget: String,
+        copy: usize,
     },
 }
 
@@ -1682,6 +1807,17 @@ fn folder(path: &Path) -> String {
 
 /// Una ventana en `pos` se ve: su centro cae en algún monitor (p. ej. no si
 /// se guardó en uno que ya no está conectado).
+/// Rectángulo en pantalla de la ventana de una copia.
+fn item_rect(item: &Instance) -> RECT {
+    let (p, s) = (item.win.view.pos(), item.win.view.size());
+    RECT {
+        left: p.x,
+        top: p.y,
+        right: p.x + s.cx,
+        bottom: p.y + s.cy,
+    }
+}
+
 fn on_screen(pos: POINT, size: SIZE) -> bool {
     let center = POINT {
         x: pos.x + size.cx / 2,
@@ -1720,12 +1856,13 @@ fn register_hotkey(host: HWND, id: i32, hk: Hotkey) -> std::result::Result<(), S
 /// intervalo (de él depende la alineación); `system`, siempre, y
 /// `http-json`, entre fuentes iguales (misma clave `http`), al intervalo más
 /// corto que se pida.
-fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, http: u64) -> usize {
+fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, key: u64) -> usize {
     let found = keys.iter().position(|k| {
         k.provider == provider
             && match provider {
                 Provider::System => true,
-                Provider::HttpJson => k.http == http,
+                Provider::HttpJson => k.key == key,
+                Provider::Time => k.every_ms == every_ms && k.key == key,
                 _ => k.every_ms == every_ms,
             }
     });
@@ -1738,7 +1875,7 @@ fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, http: u6
             keys.push(SlotKey {
                 provider,
                 every_ms,
-                http,
+                key,
             });
             keys.len() - 1
         }

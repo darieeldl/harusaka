@@ -93,6 +93,9 @@ pub struct Source {
     pub used: bool,
     /// Qué pedir y qué campos sacar, solo con `http-json`.
     pub http: Option<HttpSpec>,
+    /// Con `time`, el ajuste (de tipo `zone`) que da la zona horaria de
+    /// cada copia; sin él, la hora local.
+    pub zone: Option<usize>,
 }
 
 impl Source {
@@ -367,12 +370,29 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 ),
                 _ => None,
             };
+            // `"zone": "<ajuste>"`: la hora de la zona de ese ajuste (de tipo
+            // `zone`) en cada copia. Solo con `time`.
+            let zone = match def.get("zone") {
+                None => None,
+                Some(z) => {
+                    let z = z.as_str().unwrap_or_default();
+                    let k = settings
+                        .iter()
+                        .position(|s| s.name == z && s.kind == settings::Kind::Zone)
+                        .filter(|_| provider == Provider::Time)
+                        .ok_or_else(|| {
+                            format!("data.{name}.zone: con \"time\", el nombre de un ajuste de tipo \"zone\"")
+                        })?;
+                    Some(k)
+                }
+            };
             sources.push(Source {
                 name: name.clone(),
                 provider,
                 every_ms,
                 used: false,
                 http,
+                zone,
             });
         }
         let http = sources.iter().filter(|s| s.http.is_some()).count();
@@ -1410,6 +1430,24 @@ mod tests {
         // `title` y `body` ya son estilos válidos.
         for s in ["title", "body"] {
             assert!(load(&BASE.replace("\"caption\"", &format!("\"{s}\""))).is_ok());
+        }
+    }
+
+    const WORLD_CLOCK: &str = include_str!("../examples/world-clock/widget.json");
+
+    #[test]
+    fn loads_world_clock_example() {
+        let w = load(WORLD_CLOCK).unwrap();
+        assert_eq!(w.sources[0].zone, Some(0));
+        // `zone` solo con `time` y con el nombre de un ajuste de tipo `zone`.
+        let bad = [
+            WORLD_CLOCK.replace("\"zone\": \"zone\"", "\"zone\": \"otra\""),
+            WORLD_CLOCK.replace("\"zone\": \"zone\"", "\"zone\": 3"),
+            WORLD_CLOCK.replace("\"provider\": \"time\"", "\"provider\": \"system\""),
+        ];
+        for src in bad {
+            let e = load(&src).unwrap_err();
+            assert!(e.contains("zone"), "{e}");
         }
     }
 

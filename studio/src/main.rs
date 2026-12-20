@@ -19,6 +19,8 @@ use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod zones;
+
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -51,6 +53,10 @@ const CLASS: PCWSTR = w!("HarusakaStudio");
 const HOST_CLASS: PCWSTR = w!("HarusakaHost");
 const COPY_COMMAND: usize = 0x4853_5431;
 const COPY_STATE: usize = 0x4853_5432;
+/// Del residente: enseñar una copia elegida, `{"widget": "clock", "copy": 1}`.
+/// Lo mismo llega como argumento tras `--focus` si Studio no estaba abierto.
+const COPY_FOCUS: usize = 0x4853_5433;
+const FOCUS_FLAG: &str = "--focus";
 const CHANGED_MSG: u32 = WM_APP + 1;
 const MAX_COMMAND: usize = 4096;
 /// Órdenes de la página pendientes de enviar (ver `OUTBOX`).
@@ -85,6 +91,27 @@ thread_local! {
     /// Órdenes de la página: se envían fuera del aviso de WebView2, porque
     /// la respuesta del residente vuelve a entrar en la ventana.
     static OUTBOX: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Copia que enseñar cuando la página esté lista (de `--focus`).
+    static PENDING_FOCUS: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// `{"widget": "<carpeta>", "copy": <n>}` revisado y reescrito, para pasarlo
+/// a la página como JSON (nunca el texto recibido tal cual).
+fn focus_json(raw: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(raw).ok()?;
+    let widget = v.get("widget")?.as_str()?;
+    let copy = v.get("copy")?.as_u64()?;
+    (widget.len() <= 128).then(|| serde_json::json!({ "widget": widget, "copy": copy }).to_string())
+}
+
+/// Trae la ventana de Studio delante (también si estaba minimizada).
+fn bring_front(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
 }
 
 struct Parent(HWND);
@@ -110,6 +137,13 @@ fn main() {
             return;
         }
     }
+    // `--focus <json>`: abrir con esa copia elegida (desde el menú de un widget).
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some(FOCUS_FLAG)
+        && let Some(f) = args.next().and_then(|a| focus_json(a.as_bytes()))
+    {
+        PENDING_FOCUS.with(|p| *p.borrow_mut() = Some(f));
+    }
     if let Err(e) = run() {
         let msg = HSTRING::from(format!(
             "No se pudo abrir Harusaka Studio.\n\n{e}\n\nStudio necesita WebView2, que viene con Windows 11."
@@ -120,12 +154,47 @@ fn main() {
     }
 }
 
+/// Opciones del navegador de WebView2. Sin ellas, como Edge, descarga
+/// componentes que Studio no usa (listas de bloqueo de anuncios,
+/// reconocimiento de voz, diccionarios de guiones…) y guarda cachés de la
+/// GPU: ~37 MB en disco. Las tres primeras son las que `wry` pone por
+/// defecto, que se pierden al pasar opciones propias.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --disable-component-update --disable-gpu-shader-disk-cache --disk-cache-size=1048576";
+
+/// Carpetas del perfil de WebView2 que dejaron versiones anteriores de
+/// Studio (antes de `BROWSER_ARGS`): componentes descargados y cachés. Se
+/// borran antes de abrir el WebView, que es cuando nadie las usa.
+const LEFTOVERS: &[&str] = &[
+    "Subresource Filter",
+    "component_crx_cache",
+    "Speech Recognition",
+    "hyphen-data",
+    "Trust Protection Lists",
+    "GPUPersistentCache",
+    "ShaderCache",
+    "Default/Cache",
+    "Default/GPUCache",
+    "Default/DawnWebGPUCache",
+    "Default/DawnGraphiteCache",
+];
+
+fn remove_leftovers(data: &std::path::Path) {
+    let profile = data.join("EBWebView");
+    for dir in LEFTOVERS {
+        let _ = std::fs::remove_dir_all(profile.join(dir));
+    }
+}
+
 fn run() -> Result<(), String> {
     let hwnd = unsafe { create_window() }.map_err(|e| e.to_string())?;
     HWND_MAIN.with(|h| *h.borrow_mut() = hwnd);
 
     let data =
         std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Harusaka").join("Studio"));
+    if let Some(d) = &data {
+        remove_leftovers(d);
+    }
     let mut context = WebContext::new(data);
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_custom_protocol("harusaka".into(), serve)
@@ -143,6 +212,7 @@ fn run() -> Result<(), String> {
         .with_background_color((32, 32, 36, 255))
         .with_devtools(cfg!(debug_assertions))
         .with_browser_accelerator_keys(false)
+        .with_additional_browser_args(BROWSER_ARGS)
         .with_bounds(client_rect(hwnd))
         .build_as_child(&Parent(hwnd))
         .map_err(|e| e.to_string())?;
@@ -257,6 +327,16 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                         std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
                     if let Ok(state) = std::str::from_utf8(data) {
                         show_state(state);
+                    }
+                } else if cds.dwData == COPY_FOCUS
+                    && (cds.cbData as usize) <= MAX_COMMAND
+                    && !cds.lpData.is_null()
+                {
+                    let data =
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+                    if let Some(f) = focus_json(data) {
+                        bring_front(hwnd);
+                        eval(&format!("hk.focus({f})"));
                     }
                 }
                 LRESULT(1)
@@ -383,7 +463,14 @@ fn handle_page(msg: &str) {
         return;
     };
     match v.get("cmd").and_then(Value::as_str) {
-        Some("ready" | "state") => request_state(),
+        Some("ready") => {
+            request_state();
+            if let Some(f) = PENDING_FOCUS.with(|p| p.borrow_mut().take()) {
+                eval(&format!("hk.focus({f})"));
+            }
+        }
+        Some("state") => request_state(),
+        Some("zones") => eval(&format!("hk.zones({})", zones::list())),
         Some("open") => {
             if let Some(url) = v.get("url").and_then(Value::as_str)
                 && is_web_link(url)

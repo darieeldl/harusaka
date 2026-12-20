@@ -8,7 +8,10 @@
 //! ```
 //!
 //! `widget` es el nombre de la carpeta del widget; `x` e `y`, la esquina
-//! superior izquierda en píxeles de pantalla. Una copia sin posición (nunca
+//! superior izquierda en píxeles de pantalla, con la escala `escala` (1 =
+//! 100 %). Si al cargar la escala es otra, las posiciones se multiplican por
+//! la proporción: los widgets crecen y la distribución se mantiene. Sin
+//! `escala` (archivos de antes), la actual. Una copia sin posición (nunca
 //! movida) se apila sola a la derecha, como antes de existir este archivo.
 //! `bloqueado` (opcional) impide mover los widgets arrastrándolos.
 //! `ajustes` (opcional) son los ajustes de esa copia (ver `settings`), p. ej.
@@ -32,6 +35,44 @@ pub struct Saved {
     pub copies: Vec<Placement>,
     /// Atajos elegidos por el usuario (`"atajos"`), por carpeta del widget.
     pub hotkeys: Map<String, Value>,
+    /// Escala con la que se guardaron las posiciones (`"escala"`).
+    pub scale: Option<f32>,
+}
+
+impl Saved {
+    /// Pasa las posiciones a la escala `to`, si se guardaron con otra: `at`
+    /// recibe el widget, la posición y la proporción (`to / guardada`) y da
+    /// la posición nueva (ver `rescale_axis`).
+    pub fn rescale(&mut self, to: f32, mut at: impl FnMut(&str, (i32, i32), f32) -> (i32, i32)) {
+        let Some(from) = self.scale.filter(|&f| (f - to).abs() > 0.001) else {
+            return;
+        };
+        let k = to / from;
+        for c in &mut self.copies {
+            c.pos = c.pos.map(|p| at(&c.widget, p, k));
+        }
+        self.scale = Some(to);
+    }
+}
+
+/// Una coordenada (`pos`, de un widget que medía `size` y pasa a medir
+/// `size * k`) en la escala nueva, dentro de la pantalla `lo..hi`. Se ancla al
+/// borde más cercano: la distancia a ese borde se multiplica por `k`. Así un
+/// widget pegado a la derecha sigue pegado a la derecha, y no se sale de la
+/// pantalla al crecer. Se convierte siempre desde la escala guardada, nunca
+/// desde una ya convertida: así volver a la escala de antes deja cada widget
+/// exactamente donde estaba.
+pub fn rescale_axis(pos: i32, size: i32, k: f32, lo: i32, hi: i32) -> i32 {
+    let scaled = |d: i32| (d as f32 * k).round() as i32;
+    let new_size = scaled(size);
+    let center = pos + size / 2;
+    let pos = if center - lo <= hi - center {
+        lo + scaled(pos - lo)
+    } else {
+        hi - new_size - scaled(hi - (pos + size))
+    };
+    // Dentro de la pantalla, si cabe.
+    pos.min(hi - new_size).max(lo)
 }
 
 /// Nombre del archivo, dentro de la carpeta de widgets.
@@ -110,10 +151,16 @@ fn parse(src: &str) -> Result<Saved, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let scale = v
+        .get("escala")
+        .and_then(Value::as_f64)
+        .filter(|s| (0.5..=5.0).contains(s))
+        .map(|s| s as f32);
     Ok(Saved {
         locked,
         copies,
         hotkeys,
+        scale,
     })
 }
 
@@ -124,6 +171,7 @@ pub fn write(
     copies: &[Placement],
     locked: bool,
     hotkeys: &Map<String, Value>,
+    scale: f32,
 ) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
@@ -141,7 +189,7 @@ pub fn write(
         .collect();
     // `bloqueado` y `atajos` solo se escriben si hacen falta: sin ellos, el
     // archivo es igual que antes.
-    let mut doc = json!({ "copias": list });
+    let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if locked {
         doc["bloqueado"] = json!(true);
     }
@@ -362,12 +410,62 @@ mod tests {
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
         for (locked, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
-            write(&path, &copies, locked, &hotkeys).unwrap();
+            write(&path, &copies, locked, &hotkeys, 1.25).unwrap();
             let saved = read(&path).unwrap().unwrap();
+            assert_eq!(saved.scale, Some(1.25));
             assert_eq!(saved.copies, copies);
             assert_eq!(saved.locked, locked);
             assert_eq!(saved.hotkeys, hotkeys);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rescales_positions() {
+        let mut s =
+            parse(r#"{"copias": [{"widget": "clock", "x": 503, "y": 10}, {"widget": "clock"}]}"#)
+                .unwrap();
+        let prop = |_: &str, (x, y): (i32, i32), k: f32| {
+            ((x as f32 * k).round() as i32, (y as f32 * k).round() as i32)
+        };
+        // Sin `escala` (archivo de antes): se queda como está.
+        assert_eq!(s.scale, None);
+        s.rescale(1.25, prop);
+        assert_eq!(s.copies[0].pos, Some((503, 10)));
+        // Guardado al 100 %, ahora al 125 %: la proporción la da `at`.
+        s.scale = Some(1.0);
+        s.rescale(1.25, prop);
+        assert_eq!(
+            (s.copies[0].pos, s.copies[1].pos, s.scale),
+            (Some((629, 13)), None, Some(1.25))
+        );
+        // Y de vuelta.
+        s.rescale(1.0, prop);
+        assert_eq!(s.copies[0].pos, Some((503, 10)));
+        // Una escala fuera de rango se ignora.
+        assert_eq!(
+            parse(r#"{"copias": [], "escala": 40}"#).unwrap().scale,
+            None
+        );
+    }
+
+    #[test]
+    fn rescale_axis_keeps_the_nearest_edge() {
+        // Pantalla de 1920, de 100 % a 150 %: el reloj (260 → 390) a la
+        // izquierda se aleja del borde izquierdo en proporción.
+        assert_eq!(rescale_axis(100, 260, 1.5, 0, 1920), 150);
+        // Pegado a la derecha (10 px de margen): sigue pegado, sin salirse.
+        let x = rescale_axis(1920 - 260 - 10, 260, 1.5, 0, 1920);
+        assert_eq!(x + 390, 1920 - 15);
+        // Otro monitor, a la derecha del principal.
+        assert_eq!(rescale_axis(1920 + 40, 260, 1.25, 1920, 3840), 1920 + 50);
+        // Ninguna posición se sale de la pantalla, ni a 200 %.
+        for pos in (0..=1660).step_by(10) {
+            for k in [1.25, 1.5, 2.0] {
+                let x = rescale_axis(pos, 260, k, 0, 1920);
+                let w = (260.0 * k) as i32;
+                assert!(x >= 0 && x + w <= 1920, "{pos} a {k}: {x}");
+            }
+        }
     }
 }

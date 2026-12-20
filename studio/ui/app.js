@@ -64,7 +64,23 @@ window.hk = {
   error(msg) {
     $("status").textContent = msg;
   },
+  // Desde el menú de un widget: enseñar esa copia en «Mis widgets».
+  focus(f) {
+    selected = { copy: f.copy, widget: f.widget };
+    ask = null;
+    if (location.hash !== "#mis") location.hash = "#mis";
+    else render();
+  },
+  // Las zonas horarias de Windows, para el buscador de zonas.
+  zones(list) {
+    zones = list;
+    const a = document.activeElement;
+    if (a?.classList.contains("city") && $("panel").contains(a)) a.dispatchEvent(new Event("zones"));
+    else if (page() === "mis") renderPanel();
+  },
 };
+
+let zones = null;  // [{ id, display }] de Windows, al pedirlas la primera vez
 
 // --- Páginas ----------------------------------------------------------------
 
@@ -341,6 +357,7 @@ function renderPanel() {
     const value = c.values[s.name];
     if (s.type === "place") panel.append(placeField(c, s, value));
     else if (s.type === "choice") panel.append(choiceField(c, s, value));
+    else if (s.type === "zone") panel.append(zoneField(c, s, value));
   }
 
   let note = "No se conecta a internet.";
@@ -468,6 +485,97 @@ function placeField(c, s, value) {
   return el("div", { class: "field" },
     el("label", { class: "field-label", for: id, text: s.label }),
     asking ? el("div", { class: "field-help", text: "¿Qué lugar quieres para esta copia? Escríbelo y elígelo en la lista." }) : null,
+    input,
+    results);
+}
+
+// Zona horaria: buscar entre las de Windows por ciudad o desfase. Se guarda
+// con el nombre de la ciudad que coincide con la búsqueda («Lima» de
+// «(UTC-05:00) Bogotá, Lima, Quito…»), que es lo que enseña el reloj.
+const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+
+function zoneCities(display) {
+  const i = display.indexOf(") ");
+  return (i >= 0 ? display.slice(i + 2) : display).split(",").map((t) => t.trim()).filter(Boolean);
+}
+
+function zoneField(c, s, value) {
+  if (!zones) send({ cmd: "zones" });
+  const id = `set-${s.name}`;
+  const current = value && value !== "local" ? value.name : "";
+  const input = el("input", {
+    class: "input city",
+    id,
+    value: current,
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: "Hora local · escribe una ciudad para cambiarla",
+  });
+  const results = el("div", { class: "results", hidden: true });
+  let found = [], active = 0;
+
+  const choose = (f) => {
+    results.hidden = true;
+    input.value = f ? f.name : "";
+    input.blur();
+    send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: f ? { id: f.id, name: f.name } : "local" });
+  };
+  const show = () => {
+    results.replaceChildren();
+    results.hidden = false;
+    if (!zones) { results.append(el("div", { class: "msg", text: "Cargando zonas…" })); return; }
+    if (!found.length) { results.append(el("div", { class: "msg", text: "Ninguna zona coincide. Prueba con una ciudad grande cercana." })); return; }
+    found.forEach((f, i) => results.append(el("button", {
+      class: i === active ? "active" : "",
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => choose(f.local ? null : f),
+    }, f.name, el("span", { class: "detail", text: " — " + f.detail }))));
+  };
+  // Al enfocar (texto aún seleccionado), toda la lista; al escribir, filtrada.
+  const search = (all) => {
+    const q = all === true ? "" : fold(input.value.trim());
+    found = [{ local: true, name: "Hora local", detail: "la del equipo" }];
+    for (const z of zones || []) {
+      if (found.length > 8) break;
+      const cities = zoneCities(z.display);
+      const city = q ? cities.find((t) => fold(t).includes(q)) : null;
+      if (q && !city && !fold(z.display).includes(q)) continue;
+      found.push({ id: z.id, name: city || cities[0] || z.id, detail: z.display });
+    }
+    if (q) found = found.filter((f, i) => i > 0 || fold("hora local").includes(q));
+    active = 0;
+    show();
+  };
+  input.addEventListener("input", search);
+  input.addEventListener("focus", () => { input.select(); search(true); });
+  // Llegó la lista de zonas: si aún no se ha escrito (todo seleccionado), toda.
+  input.addEventListener("zones", () => search(input.selectionEnd - input.selectionStart === input.value.length));
+  input.addEventListener("keydown", (e) => {
+    if (results.hidden || !found.length) {
+      if (e.key === "Escape") input.blur();
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+      show();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const f = found[active];
+      choose(f.local ? null : f);
+    } else if (e.key === "Escape") {
+      results.hidden = true;
+    }
+  });
+  input.addEventListener("blur", () => {
+    setTimeout(() => {
+      results.hidden = true;
+      if (document.activeElement !== input) input.value = current;
+    }, 150);
+  });
+
+  return el("div", { class: "field" },
+    el("label", { class: "field-label", for: id, text: s.label }),
     input,
     results);
 }

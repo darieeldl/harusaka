@@ -14,6 +14,12 @@
 //! - `choice`: una opción de una lista fija. Cada opción tiene `label` y los
 //!   mismos campos de texto (p. ej. `temp: "celsius"`). Campos `label` y los
 //!   de las opciones. Lo que se guarda es la clave de la opción.
+//! - `zone`: una zona horaria de Windows, o la hora local del equipo.
+//!   `"default": "local"`. Campos `name` (lo que se enseña, p. ej. «Lima»;
+//!   «Hora local» con la del equipo) e `id` (la clave de Windows, p. ej.
+//!   `SA Pacific Standard Time`). Se guarda `"local"` o
+//!   `{ "id": "SA Pacific Standard Time", "name": "Lima" }`; la usa una
+//!   fuente `time` con `"zone": "<ajuste>"`.
 
 use serde_json::{Map, Value, json};
 
@@ -43,6 +49,17 @@ pub enum Kind {
         options: Vec<Choice>,
         default: usize,
     },
+    /// Por defecto, siempre la hora local.
+    Zone,
+}
+
+/// Una zona horaria de Windows elegida para una copia.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zone {
+    /// Clave en `HKLM\…\Time Zones` (p. ej. `SA Pacific Standard Time`).
+    pub id: String,
+    /// Lo que se enseña (p. ej. «Lima»).
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,9 +84,24 @@ pub enum Val {
     Place(Place),
     /// Índice de la opción.
     Choice(usize),
+    /// `None`: la hora local.
+    Zone(Option<Zone>),
+}
+
+impl Val {
+    /// La zona elegida, si es un ajuste `zone` con una (no la hora local).
+    pub fn zone(&self) -> Option<&Zone> {
+        match self {
+            Val::Zone(z) => z.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 const PLACE_FIELDS: &[&str] = &["name", "lat", "lon"];
+const ZONE_FIELDS: &[&str] = &["name", "id"];
+/// Lo que enseña `name` con la hora del equipo.
+pub const LOCAL_NAME: &str = "Hora local";
 
 impl Setting {
     /// Índice del campo `name` (`name`, `lat`, `lon`; o `label` y los de las
@@ -77,6 +109,7 @@ impl Setting {
     pub fn field_index(&self, name: &str) -> Option<usize> {
         match &self.kind {
             Kind::Place { .. } => PLACE_FIELDS.iter().position(|f| *f == name),
+            Kind::Zone => ZONE_FIELDS.iter().position(|f| *f == name),
             Kind::Choice { fields, .. } => {
                 if name == "label" {
                     Some(0)
@@ -91,6 +124,7 @@ impl Setting {
         match &self.kind {
             Kind::Place { default } => Val::Place(default.clone()),
             Kind::Choice { default, .. } => Val::Choice(*default),
+            Kind::Zone => Val::Zone(None),
         }
     }
 
@@ -109,6 +143,14 @@ impl Setting {
                     f => o.values[f - 1].clone(),
                 }
             }
+            (Kind::Zone, Val::Zone(Some(z))) => match field {
+                0 => z.name.clone(),
+                _ => z.id.clone(),
+            },
+            (Kind::Zone, Val::Zone(None)) => match field {
+                0 => LOCAL_NAME.to_owned(),
+                _ => String::new(),
+            },
             _ => String::new(),
         }
     }
@@ -121,6 +163,7 @@ impl Setting {
                 let id = saved.as_str()?;
                 options.iter().position(|o| o.id == id).map(Val::Choice)
             }
+            Kind::Zone => parse_zone(saved).map(Val::Zone),
         }
     }
 
@@ -131,6 +174,7 @@ impl Setting {
             Kind::Place { .. } => {
                 json!({ "name": self.name, "label": self.label, "type": "place" })
             }
+            Kind::Zone => json!({ "name": self.name, "label": self.label, "type": "zone" }),
             Kind::Choice { options, .. } => json!({
                 "name": self.name,
                 "label": self.label,
@@ -147,7 +191,9 @@ impl Setting {
         match (&self.kind, v) {
             (_, Val::Place(p)) => json!({ "name": p.name, "lat": p.lat, "lon": p.lon }),
             (Kind::Choice { options, .. }, Val::Choice(i)) => json!(options[*i].id),
-            (Kind::Place { .. }, Val::Choice(_)) => Value::Null,
+            (_, Val::Zone(None)) => json!("local"),
+            (_, Val::Zone(Some(z))) => json!({ "id": z.id, "name": z.name }),
+            _ => Value::Null,
         }
     }
 }
@@ -176,6 +222,50 @@ fn parse_place(v: &Value) -> Option<Place> {
         .as_f64()
         .filter(|x| (-180.0..=180.0).contains(x))?;
     Some(Place { name, lat, lon })
+}
+
+/// `"local"` → `Some(None)`; `{ "id": …, "name": … }` con una zona que
+/// existe en este Windows → `Some(Some(zona))`; si no, `None`.
+fn parse_zone(v: &Value) -> Option<Option<Zone>> {
+    if v.as_str() == Some("local") {
+        return Some(None);
+    }
+    let id = v.get("id")?.as_str()?;
+    let name = short_text(v.get("name")?)?;
+    zone_exists(id).then(|| {
+        Some(Zone {
+            id: id.to_owned(),
+            name,
+        })
+    })
+}
+
+/// Clave de las zonas horarias de Windows.
+pub const ZONES_KEY: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones";
+
+/// `id` es una zona horaria de este Windows. Antes de abrir el registro, que
+/// tenga la forma de una clave de zona (letras, cifras, espacios, `-+.()`).
+pub fn zone_exists(id: &str) -> bool {
+    use windows::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW,
+    };
+    let shaped = !id.trim().is_empty()
+        && id.len() <= MAX_TEXT
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" -+.()".contains(&b));
+    if !shaped {
+        return false;
+    }
+    let path = windows::core::HSTRING::from(format!(r"{ZONES_KEY}\{id}"));
+    let mut key = Default::default();
+    unsafe {
+        let ok = RegOpenKeyExW(HKEY_LOCAL_MACHINE, &path, None, KEY_READ, &mut key).is_ok();
+        if ok {
+            let _ = RegCloseKey(key);
+        }
+        ok
+    }
 }
 
 /// Nombre de ajuste, de campo o de opción: letras ASCII, cifras y `_`.
@@ -215,12 +305,18 @@ fn parse_one(name: &str, def: &Value) -> Result<Setting, String> {
             Kind::Place { default }
         }
         Some("choice") => parse_choice(def)?,
+        Some("zone") => {
+            if def.get("default").and_then(Value::as_str) != Some("local") {
+                return Err("\"default\" debe ser \"local\" (la hora del equipo)".into());
+            }
+            Kind::Zone
+        }
         Some(t) => {
             return Err(format!(
-                "tipo \"{t}\" desconocido (usa \"place\" o \"choice\")"
+                "tipo \"{t}\" desconocido (usa \"place\", \"choice\" o \"zone\")"
             ));
         }
-        None => return Err("falta \"type\" (\"place\" o \"choice\")".into()),
+        None => return Err("falta \"type\" (\"place\", \"choice\" o \"zone\")".into()),
     };
     Ok(Setting {
         name: name.to_owned(),
@@ -409,6 +505,47 @@ mod tests {
             .contains("nombre")
         );
         assert!(parse(Some(&json!([]))).is_err());
+    }
+
+    #[test]
+    fn zones() {
+        let s = parse(Some(&json!({
+            "zone": { "type": "zone", "label": "Zona horaria", "default": "local" }
+        })))
+        .unwrap();
+        let z = &s[0];
+        assert_eq!(z.field_index("name"), Some(0));
+        assert_eq!(z.field_index("id"), Some(1));
+        // Sin nada guardado, la hora local.
+        let v = values(&s, &Map::new());
+        assert_eq!(v[0], Val::Zone(None));
+        assert_eq!(z.text(&v[0], 0), "Hora local");
+        // Una zona que existe en Windows.
+        let saved: Map<String, Value> = serde_json::from_str(
+            r#"{ "zone": { "id": "SA Pacific Standard Time", "name": "Lima" } }"#,
+        )
+        .unwrap();
+        let v = values(&s, &saved);
+        assert_eq!(z.text(&v[0], 0), "Lima");
+        assert_eq!(v[0].zone().unwrap().id, "SA Pacific Standard Time");
+        assert_eq!(values(&s, &to_map(&s, &v)), v);
+        assert_eq!(to_map(&s, &[Val::Zone(None)])["zone"], json!("local"));
+        // Zonas que no existen o con forma rara: la hora local.
+        for bad in [
+            r#"{ "zone": { "id": "Marte Standard Time", "name": "Marte" } }"#,
+            r#"{ "zone": { "id": "..\\..\\Run", "name": "X" } }"#,
+            r#"{ "zone": { "id": "SA Pacific Standard Time", "name": "" } }"#,
+            r#"{ "zone": "Lima" }"#,
+        ] {
+            let saved: Map<String, Value> = serde_json::from_str(bad).unwrap();
+            assert_eq!(values(&s, &saved)[0], Val::Zone(None), "{bad}");
+        }
+        assert!(
+            parse(Some(
+                &json!({ "z": { "type": "zone", "label": "Z", "default": "UTC" } })
+            ))
+            .is_err()
+        );
     }
 
     #[test]
