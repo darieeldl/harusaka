@@ -1,8 +1,11 @@
 {
-  "format": 0,
+  "format": 1,
   "id": "dev.harusaka.clock",
   "name": "Clock",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "description": "La hora con segundos y la fecha.",
+  "author": "Harusaka",
+  "license": "Apache-2.0",
   "size": { "w": 260, "h": 120 },
   "surface": "glass",
   "data": {

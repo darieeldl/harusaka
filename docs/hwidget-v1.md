@@ -1,6 +1,8 @@
-# Formato `.hwidget` — versión 0 (borrador)
+# Formato `.hwidget` — versión 1
 
-> Estado: **borrador**. Puede cambiar sin aviso hasta que se publique `"format": 1`.
+> Estado: **estable** desde el 20-12-2026 (Harusaka 0.3.0). Las versiones
+> futuras de Harusaka seguirán leyendo los widgets del formato 1: lo nuevo
+> solo se añade, sin cambiar ni quitar lo que hay (ver §8).
 > Este documento describe el formato, no el motor; el formato, el SDK y los
 > ejemplos se distribuyen con licencia Apache-2.0 (ver `examples/LICENSE`).
 
@@ -134,13 +136,15 @@ esté vacía) no la toca.
 
 ```json
 {
-  "format": 0,
-  "id": "dev.harusaka.clock",
-  "name": "Clock",
+  "format": 1,
+  "id": "dev.ana.reloj",
+  "name": "Reloj",
   "version": "1.0.0",
+  "description": "La hora con segundos.",
+  "author": "Ana",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/ana/reloj",
   "size": { "w": 260, "h": 120 },
-  "surface": "glass",
-  "permissions": { "network": [] },
   "data": {
     "now": { "provider": "time", "every": "1s" }
   },
@@ -150,20 +154,35 @@ esté vacía) no la toca.
 
 | Clave         | Tipo    | Obligatoria | Descripción |
 |---------------|---------|-------------|-------------|
-| `format`      | número  | sí          | Versión del formato. Este documento define `0`. Un motor rechaza los formatos que no conoce. |
-| `id`          | texto   | sí          | Identificador único en notación de dominio invertido (`dev.autor.nombre`): dos o más partes separadas por puntos, con minúsculas ASCII, cifras, `-` y `_`, hasta 100 caracteres. Al instalar es el nombre de la carpeta, por eso solo minúsculas. |
-| `name`        | texto   | sí          | Nombre visible. |
-| `version`     | texto   | sí          | Versión del widget (SemVer), de 1 a 64 caracteres. |
+| `format`      | número  | sí          | Versión del formato: `1`. Un motor rechaza los formatos que no conoce, diciendo que hay que actualizar Harusaka. (El `0` fue el borrador anterior: se sigue leyendo con estas mismas reglas). |
+| `id`          | texto   | sí          | Identificador único en notación de dominio invertido (`dev.autor.nombre`): dos o más partes separadas por puntos, con minúsculas ASCII, cifras, `-` y `_`, hasta 100 caracteres. Al instalar es el nombre de la carpeta, por eso solo minúsculas. No cambia entre versiones del widget: así una versión nueva sustituye a la anterior. |
+| `name`        | texto   | sí          | Nombre visible, de 1 a 64 caracteres. |
+| `version`     | texto   | sí          | Versión del widget: tres números separados por puntos (`1.0.0`, `2.10.3`), sin ceros a la izquierda ni sufijos (`-beta`). Una versión nueva del widget lleva un número mayor. |
+| `description` | texto   | no          | Qué hace, en una o dos frases, hasta 280 caracteres. Se ve en la galería y al instalar. |
+| `author`      | texto   | no          | Quién lo hizo, hasta 64 caracteres. Se ve en la galería y al instalar. |
+| `license`     | texto   | no          | Licencia del widget, hasta 64 caracteres; mejor su identificador SPDX (`MIT`, `Apache-2.0`, `CC-BY-4.0`). |
+| `homepage`    | texto   | no          | Página del widget: `https://`, hasta 512 caracteres. La galería la ofrece como enlace. |
 | `size`        | objeto  | sí          | `{ "w": …, "h": … }` en píxeles lógicos (96 ppp); el motor escala según los ppp del monitor. |
-| `surface`     | texto   | no          | Fondo del widget. `glass` (por defecto): panel oscuro translúcido con esquinas redondeadas y borde sutil. Previstos: `solid`, `none`. |
+| `surface`     | texto   | no          | Fondo del widget. Solo `glass` (por defecto): panel oscuro translúcido con esquinas redondeadas y borde sutil, con el fondo de escritorio desenfocado detrás. |
 | `permissions` | objeto  | no          | Ver §6. Sin esta clave, el widget no tiene acceso a red. |
 | `data`        | objeto  | no          | Fuentes de datos con nombre (§4). |
 | `settings`    | objeto  | no          | Lo que cada copia puede ajustar, como la ciudad o las unidades (§4.2). |
 | `ui`          | nodo    | sí          | Raíz del árbol de componentes (§3). |
 | `action`      | objeto  | no          | Lo convierte en **widget de acción** (§3.1): no va en el escritorio, sino que aparece encima con un atajo. |
 
-Las claves desconocidas se ignoran, para que un widget pueda declarar cosas de
-una versión menor posterior sin romper motores anteriores.
+Los textos que se enseñan (`name`, `description`, `author`, `license`) no
+pueden estar vacíos ni llevar saltos de línea u otros caracteres de control.
+
+**Nombres.** Las fuentes de `data`, los campos de `http-json` (§4.1) y los
+ajustes de `settings` (§4.2) se nombran con letras ASCII, cifras y `_`, de 1 a
+32 caracteres (`now`, `wx`, `temp_max`), porque se usan dentro de las
+plantillas.
+
+Las claves desconocidas se ignoran: un widget puede declarar claves que solo
+entiende una versión posterior de Harusaka sin dejar de funcionar en las
+anteriores (ver §8). Lo que no se ignora es un componente, un estilo, un
+proveedor o un tipo de ajuste desconocidos: el widget no se carga y el aviso
+dice que puede ser para una versión más nueva de Harusaka.
 
 ## 3. Componentes
 
@@ -171,22 +190,22 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 
 | Tipo        | Clase       | Descripción |
 |-------------|-------------|-------------|
-| `column`    | contenedor  | Apila los hijos en vertical. |
-| `row`       | contenedor  | Coloca los hijos en horizontal, alineados por la línea base del texto. |
-| `grid`      | contenedor  | Rejilla de `columns` columnas. |
-| `list`      | contenedor  | Repite una plantilla por cada elemento de una lista de datos (con un máximo de elementos). |
-| `spacer`    | hoja        | Espacio flexible o fijo. |
-| `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`). |
-| `image`     | hoja        | Imagen de `assets/` o de una URL permitida. |
-| `input`     | hoja        | Campo de texto; solo en widgets de acción (buscador, notas rápidas). |
+| `column`    | contenedor  | Apila los hijos (`children`) en vertical. |
+| `row`       | contenedor  | Coloca los hijos (`children`) en horizontal, alineados por la línea base del texto. |
+| `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`, opcional: `body` si falta; ver §5). |
 | `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
 | `ring`      | hoja        | Anillo de progreso (`value` de 0 a 100) con un texto opcional al centro (`label`). |
-| `sparkline` | hoja        | Línea pequeña a partir de una serie numérica. |
-| `heatmap`   | hoja        | Cuadrícula de intensidades (p. ej. actividad por día). |
+| `input`     | hoja        | Campo de texto; solo en widgets de acción (§3.1). |
+| `list`      | hoja        | Los resultados de una fuente `apps`; solo en widgets de acción (§3.1). |
 
-Plantillas: cualquier texto puede contener `{{fuente.campo}}`, que se sustituye
-por el valor actual. El motor resuelve las referencias al cargar: una fuente o
-un campo inexistentes son un error de carga, no un texto vacío en ejecución.
+Otros componentes (imágenes, rejillas, gráficas…) llegarán en versiones
+posteriores, sin cambiar estos (ver §9).
+
+**Plantillas.** Cualquier texto puede contener `{{fuente.campo}}`, que se
+sustituye por el valor actual, o `{{settings.ajuste.campo}}` (§4.2). El motor
+resuelve las referencias al cargar: una fuente o un campo inexistentes son un
+error de carga, no un texto vacío en ejecución. `{{` siempre abre una
+referencia: en el formato 1 no se puede escribir `{{` como texto.
 
 ### `bar` y `ring`
 
@@ -267,7 +286,7 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
   20); las búsquedas web no se guardan. Supr, con el campo vacío, quita de
   recientes la fila elegida, que lo indica a la derecha («Supr: quitar»).
 - `input`, `list` y el proveedor `apps` solo valen en widgets de acción.
-- Por ahora la `ui` de un widget de acción es siempre una `column` con un
+- En el formato 1, la `ui` de un widget de acción es siempre una `column` con un
   `input` y, opcionalmente, un `list` debajo, y su única fuente puede ser
   `apps`. El fondo es un tinte oscuro casi opaco: delante de otras ventanas,
   el fondo de escritorio desenfocado no correspondería con lo que hay detrás.
@@ -275,19 +294,20 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
 ## 4. Proveedores de datos
 
 Cada entrada de `data` declara una fuente: `{ "provider": …, "every": … }`.
-`every` es un intervalo con unidad: `"30s"`, `"5m"`, `"1h"`.
+`every` es un intervalo con unidad: `"30s"`, `"5m"`, `"1h"`. Es opcional: sin él, la
+fuente usa el intervalo mínimo de su proveedor (en la tabla).
 
 Una fuente **solo se arranca si algún componente la usa**. Las actualizaciones
 se alinean al reloj (con `"1s"`, en cada cambio de segundo; con `"1m"`, en cada
 cambio de minuto) y un único planificador del motor despierta al proceso solo
 cuando vence alguna.
 
-| Proveedor   | Campos (v0)                                                                 | Intervalo mínimo |
+| Proveedor   | Campos                                                                      | Intervalo mínimo |
 |-------------|-----------------------------------------------------------------------------|------------------|
 | `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows) | 1 s |
-| `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Previstos: batería, red. | 1 s |
+| `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). | 1 s |
 | `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
-| `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. Previstas: recientes. | por evento (al abrir) |
+| `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. | por evento (al abrir) |
 
 \* Campo porcentual (0–100): puede alimentar `bar` y `ring`. Como texto, todos
 los campos de `system` son enteros sin decimales.
@@ -307,7 +327,7 @@ con la misma zona (y el mismo `every`) comparten proveedor.
 "data": { "now": { "provider": "time", "every": "1s", "zone": "zone" } }
 ```
 
-No hay scripts en v0: las transformaciones que haga falta (formatos de número,
+No hay scripts en el formato 1: las transformaciones que haga falta (formatos de número,
 unidades) se ofrecerán como campos del proveedor o filtros declarativos, nunca
 como código del widget.
 
@@ -387,11 +407,11 @@ widget pueden mostrar ciudades distintas.
   - `place`: un lugar. Campos `name` (hasta 64 caracteres), `lat` (−90 a 90)
     y `lon` (−180 a 180), escritos con 4 decimales. Se elige en el menú
     del widget («Ciudad: Madrid…»), buscándola por su nombre en el buscador
-    de ciudades de Open-Meteo, y más adelante en Studio.
+    de ciudades de Open-Meteo, o en Studio.
   - `choice`: una opción de una lista fija (hasta 16). Cada opción tiene
     `label` y los mismos campos de texto (hasta 8, de hasta 64 caracteres);
     sus campos son `label` y esos. Se elige en el menú del widget (clic
-    derecho) y, más adelante, en Studio.
+    derecho) o en Studio.
   - `zone`: una zona horaria, para la fuente `time` (§4). `default` solo
     puede ser `"local"` (la hora del equipo). Campos `name` (lo que se
     enseña: «Lima», o «Hora local» con la del equipo) e `id` (la clave de
@@ -405,7 +425,7 @@ widget pueden mostrar ciudades distintas.
 - Los valores de cada copia se guardan en `escritorio.json` (en la carpeta de
   widgets). Un valor guardado que no encaja con la declaración (otra opción,
   coordenadas fuera de rango…) se cambia por el de por defecto.
-- Todavía no en los widgets de acción.
+- Los widgets de acción no admiten `settings` en el formato 1.
 
 ## 5. Estilos y tema
 
@@ -420,6 +440,8 @@ sí y con Windows, y el usuario puede cambiar el tema de una vez.
 | `body`    | Texto normal            | Segoe UI Variable Text, normal, 14 |
 | `caption` | Texto secundario        | Segoe UI Variable Text, normal, 14, atenuado |
 
+Sin `style`, un `text` usa `body`.
+
 ## 6. Permisos
 
 Todo está bloqueado salvo lo que el widget declara y el usuario acepta al
@@ -429,7 +451,7 @@ instalarlo:
 "permissions": { "network": ["api.example.com", "*.example.org"] }
 ```
 
-- `network`: dominios a los que pueden ir `http-json` e `image`. Solo HTTPS.
+- `network`: dominios a los que puede ir `http-json`. Solo HTTPS.
   Una URL fuera de la lista falla aunque esté escrita en el widget.
   - `api.example.com` vale solo para ese dominio exacto.
   - `*.example.org` vale para cualquier subdominio (`a.example.org`,
@@ -446,9 +468,13 @@ instalarlo:
 El motor protege su presupuesto de memoria y CPU frente a cualquier widget.
 Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 
-| Límite                              | Valor v0 |
+| Límite                              | Valor |
 |-------------------------------------|----------|
 | Tamaño de `widget.json`             | 256 KB |
+| `name`, `author`, `license`         | 64 caracteres |
+| `description`                       | 280 caracteres |
+| `homepage`                          | `https://`, 512 caracteres |
+| Nombres de fuentes, campos y ajustes | letras ASCII, cifras y `_`; 32 caracteres |
 | Nodos en el árbol `ui`              | 256 |
 | Profundidad del árbol `ui`          | 16 niveles (el JSON en sí, 128: límite de `serde_json`) |
 | `size.w`, `size.h`                  | 40–1600 px lógicos |
@@ -465,7 +491,6 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Paquete `.hwidget` en disco          | 4 MB |
 | Entradas del zip                    | 256 |
 | `preview.png`                       | 1 MB |
-| Imagen decodificada                 | se reduce al tamaño final al cargar; máximo 1024×1024 (propuesto) |
 | Respuesta de `http-json`            | 256 KB, tal como llega (sin compresión) |
 | Fuentes `http-json` por widget      | 4 |
 | `url` de `http-json`                | `https://`, 2048 caracteres |
@@ -474,26 +499,49 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Dominios en `permissions.network`   | 16 |
 | `settings`                          | 8 ajustes; 16 opciones por `choice`, con hasta 8 campos; textos de 64 caracteres |
 
-## 8. Versionado
+## 8. Versionado y compatibilidad
 
-`"format"` marca la versión del formato. Dentro de una versión los cambios son
-compatibles hacia atrás (nuevas claves opcionales, nuevos componentes). Un
-cambio incompatible sube `format`, y el motor sigue leyendo las versiones
-anteriores que soporte.
+`"format"` marca la versión del formato. La promesa del formato 1:
+
+- **Un widget del formato 1 sigue funcionando** en todas las versiones
+  futuras de Harusaka, que leerán el formato 1 aunque salgan otros.
+- **Dentro del formato 1 solo se añade**:
+  - claves opcionales nuevas (con un valor por defecto que se comporta como
+    hoy);
+  - componentes, estilos, proveedores, campos y tipos de ajuste nuevos;
+  - límites más amplios.
+
+  Nunca se quita nada, ni cambia lo que ya significa algo, ni se estrecha un
+  límite.
+- Un widget que usa algo añadido después (p. ej. un componente nuevo) no se
+  carga en un Harusaka anterior, y el aviso dice que hay que actualizar
+  Harusaka. Una clave opcional nueva, en cambio, se ignora: el widget se ve
+  como sin ella.
+- Un cambio que rompa algo solo puede llegar con `"format": 2`, y Harusaka
+  seguirá leyendo el formato 1.
+- El `0` fue el borrador anterior al 1 (hasta Harusaka 0.2.0). Se lee con las
+  reglas del formato 1.
+
+## 9. Previsto
+
+No es parte del formato 1. Puede llegar en una versión posterior, como
+añadido (§8), y cambiar antes de llegar:
+
+- Componentes: `image` (de `assets/` o de una URL permitida), `spacer`,
+  `grid`, `sparkline` (línea a partir de una serie de números) y `heatmap`
+  (cuadrícula de intensidades).
+- Superficies: `solid` (panel opaco) y `none` (sin panel).
+- Proveedor `system`: batería y red.
+- Ajustes en los widgets de acción, y otros widgets de acción (notas
+  rápidas).
+- Textos traducidos según el idioma de Windows.
 
 ---
 
-## Anexo: estado de la implementación (Prototipo 6 y siguientes)
+## Anexo: cómo lo hace el motor
 
-El motor actual implementa lo que usan `examples/clock`, `examples/system`,
-`examples/weather` y `examples/search`: `column`, `row`, `text`, `bar`,
-`ring`, `input`, `list`; los cuatro estilos; `surface: "glass"`; `size`;
-`action`; `permissions.network`; `settings` (`place`, `choice` y `zone`);
-proveedores `time` (`hh`, `mm`, `ss`,
-`date_long`), `system` (`cpu`, `mem`, `mem_mb`, `disk_free`) y `http-json`
-con `every`, y `apps`; la carpeta de widgets y la instalación de paquetes
-`.hwidget` (§1). Cualquier otro componente, estilo o proveedor produce un
-error de carga claro («aún no implementado»).
+Este anexo no es parte del formato: explica cómo cumple el motor actual lo
+que el formato pide, y puede cambiar sin que cambie ningún widget.
 
 Sobre `http-json`: HTTPS carga en el proceso la pila TLS de Windows, que no
 se descarga después, y una petición puede tardar. Por eso la hace un proceso

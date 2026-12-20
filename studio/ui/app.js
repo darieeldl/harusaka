@@ -138,6 +138,8 @@ function renderGallery() {
     if (filter === "net" && !w.network.length) return;
     shown++;
     const sub = [];
+    // El crédito del autor, siempre visible (con la licencia, si la declara).
+    if (w.author) sub.push(`De ${w.author}` + (w.license ? ` · ${w.license}` : ""));
     if (w.hotkey) sub.push("Atajo: " + w.hotkey);
     else sub.push(w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`);
     if (w.network.length) sub.push("Se conecta a " + w.network.join(", "));
@@ -157,9 +159,17 @@ function renderGallery() {
       el("div", { class: "card-body" },
         el("div", { class: "card-info" },
           el("h3", { text: w.name }),
+          w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
           ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
         add),
-      remove ? el("div", { class: "card-foot" }, remove) : null));
+      remove || w.homepage ? el("div", { class: "card-foot" },
+        w.homepage ? el("button", {
+          class: "link",
+          text: "Página del widget",
+          title: w.homepage,
+          onclick: () => send({ cmd: "open", url: w.homepage }),
+        }) : null,
+        remove) : null));
   });
   $("gallery-empty").hidden = shown > 0;
 }

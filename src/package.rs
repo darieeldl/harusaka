@@ -318,8 +318,19 @@ fn install_with_dialogs(pkg: &Path) -> Result<Option<String>, String> {
         Some((name, version)) => format!("\n\nSustituye a «{name}» {version}, ya instalado."),
         None => String::new(),
     };
+    // El crédito del autor, siempre visible; la descripción, si la hay.
+    let by = w
+        .author
+        .as_ref()
+        .map(|a| format!(", de {a}"))
+        .unwrap_or_default();
+    let about = w
+        .description
+        .as_ref()
+        .map(|d| format!("{d}\n\n"))
+        .unwrap_or_default();
     let ask = format!(
-        "¿Instalar «{}» {}?\n\n{}\n\n{}{replaces}",
+        "¿Instalar «{}» {}{by}?\n\n{about}{}\n\n{}{replaces}",
         w.name,
         w.version,
         w.id,
@@ -340,7 +351,7 @@ fn install_with_dialogs(pkg: &Path) -> Result<Option<String>, String> {
     Ok(done)
 }
 
-/// Lo que puede hacer el widget, para la confirmación. En el formato 0 el
+/// Lo que puede hacer el widget, para la confirmación. En el formato 1 el
 /// único permiso es la red (`permissions.network`).
 fn permissions_text(network: &[String]) -> String {
     const NO_CODE: &str = "Los widgets no ejecutan código";
@@ -580,14 +591,14 @@ mod tests {
         std::fs::create_dir_all(widgets.join("clock")).unwrap();
         std::fs::write(widgets.join("clock/widget.json"), CLOCK).unwrap();
         let pkg = t.0.join("reloj.hwidget");
-        let newer = CLOCK.replace("\"1.0.0\"", "\"1.1.0\"");
+        let newer = CLOCK.replace("\"1.0.1\"", "\"1.1.0\"");
         make(
             &pkg,
             &[("widget.json", newer.as_bytes()), ("preview.png", PNG)],
         );
 
         let staged = prepare(&pkg, &widgets).unwrap();
-        assert_eq!(staged.previous, Some(("Clock".into(), "1.0.0".into())));
+        assert_eq!(staged.previous, Some(("Clock".into(), "1.0.1".into())));
         let dir = staged.commit().unwrap();
         assert_eq!(dir, widgets.join("clock"));
         let w = library::read_widget(&dir.join("widget.json")).unwrap();

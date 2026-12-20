@@ -56,8 +56,9 @@ Un widget es un archivo `.hwidget`: un zip con un `widget.json` que describe
 qué datos usa y cómo se dibujan, más sus imágenes. No ejecuta código, y solo
 puede conectarse a los dominios que declara.
 
-- El formato: [docs/hwidget-v0.md](docs/hwidget-v0.md) (borrador: puede
-  cambiar).
+- El formato, versión 1: [docs/hwidget-v1.md](docs/hwidget-v1.md). Es
+  estable: las versiones futuras de Harusaka seguirán leyendo los widgets del
+  formato 1.
 - Ejemplos para empezar: [examples/](examples/).
 
 ## Compilar

@@ -269,7 +269,7 @@ pub fn zone_exists(id: &str) -> bool {
 }
 
 /// Nombre de ajuste, de campo o de opción: letras ASCII, cifras y `_`.
-fn valid_key(k: &str) -> bool {
+pub fn valid_key(k: &str) -> bool {
     !k.is_empty() && k.len() <= 32 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
@@ -313,7 +313,7 @@ fn parse_one(name: &str, def: &Value) -> Result<Setting, String> {
         }
         Some(t) => {
             return Err(format!(
-                "tipo \"{t}\" desconocido (usa \"place\", \"choice\" o \"zone\")"
+                "tipo \"{t}\" desconocido (usa \"place\", \"choice\" o \"zone\"; si el widget es para una versión más nueva de Harusaka, actualiza Harusaka)"
             ));
         }
         None => return Err("falta \"type\" (\"place\", \"choice\" o \"zone\")".into()),
