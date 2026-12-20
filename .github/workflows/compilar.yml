@@ -1,0 +1,62 @@
+# Compila Harusaka y Studio, pasa las comprobaciones de CLAUDE.md y crea el
+# instalador. SignPath exige que lo que firma salga de una compilación de CI
+# de un repositorio público (ver docs/FIRMA.md).
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust estable (MSVC)
+        run: |
+          rustup toolchain install stable-msvc --profile minimal --component rustfmt,clippy
+          rustup default stable-msvc
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Formato
+        run: cargo fmt --all --check
+
+      - name: Clippy sin avisos
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+
+      - name: Pruebas
+        run: cargo test --workspace --release
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Instalador
+        shell: pwsh
+        run: ./installer/build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: |
+            dist/*.exe
+            target/release/harusaka.exe
+            target/release/harusaka-studio.exe
+          if-no-files-found: error
