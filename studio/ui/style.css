@@ -140,6 +140,7 @@ select.input { appearance: auto; }
 #hotkeys { display: contents; }
 .row-actions { display: flex; align-items: center; gap: 16px; flex: none; }
 .row-sub.warn { color: var(--danger); }
+.row-sub.new { color: var(--accent); font-weight: 600; }
 .btn.keys { min-width: 150px; font-family: "Cascadia Mono", Consolas, monospace; font-size: 13px; }
 .btn.keys.recording { border-color: var(--accent); color: var(--accent); }
 .switch { position: relative; display: inline-flex; width: 44px; height: 22px; cursor: pointer; }

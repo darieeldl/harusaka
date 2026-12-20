@@ -340,6 +340,7 @@ impl App {
                 copies: std::mem::take(&mut self.desk),
                 hotkeys: std::mem::take(&mut self.hotkeys),
                 scale: Some(self.desk_scale),
+                no_updates: !crate::update::auto(),
             }),
         };
         // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
@@ -425,6 +426,7 @@ impl App {
         let names: Vec<&str> = folders.iter().map(String::as_str).collect();
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
+        crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
         self.desk_path = desk_path;
         if no_scale || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
@@ -1061,6 +1063,7 @@ impl App {
             "locked": locked(),
             "game": GAME.load(Ordering::Relaxed),
             "autostart": crate::autostart::enabled(),
+            "update": crate::update::state(),
             "screen": rect(mi.rcMonitor),
             "work": rect(mi.rcWork),
             "widgets": widgets,
@@ -1073,9 +1076,26 @@ impl App {
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
         if let Some(p) = &self.desk_path {
-            let _ = desk::write(p, &self.desk, locked(), &self.hotkeys, self.desk_scale);
+            let _ = desk::write(
+                p,
+                &self.desk,
+                locked(),
+                &self.hotkeys,
+                self.desk_scale,
+                !crate::update::auto(),
+            );
         }
         crate::studio::notify();
+    }
+
+    /// Enciende o apaga la búsqueda diaria de versiones nuevas.
+    pub fn set_auto_update(&mut self, on: bool) {
+        crate::update::set_auto(on);
+        self.save_desk();
+    }
+
+    pub fn host(&self) -> HWND {
+        self.host
     }
 
     /// Bloquea o desbloquea la posición de todos los widgets.

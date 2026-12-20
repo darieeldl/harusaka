@@ -79,7 +79,9 @@ Hoja de ruta: [docs/PROXIMOS-PASOS.md](docs/PROXIMOS-PASOS.md).
 Sin telemetría. Harusaka solo se conecta a internet para los datos de los
 widgets que lo piden (por ejemplo, el clima de
 [Open-Meteo](https://open-meteo.com/)), y solo a los dominios que declara cada
-widget.
+widget. Además, una vez al día pregunta a GitHub cuál es la última versión de
+Harusaka, para avisarte si hay una nueva. No envía nada tuyo, y se puede apagar
+en Harusaka Studio > Ajustes.
 
 ## Licencia
 

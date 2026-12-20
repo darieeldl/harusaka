@@ -83,6 +83,10 @@ pub enum Command {
     Uninstall {
         widget: String,
     },
+    /// Buscar ahora si hay una versión nueva (ver `update`).
+    CheckUpdate,
+    /// Buscar versiones nuevas solo, una vez al día.
+    AutoUpdate(bool),
 }
 
 pub fn parse_command(data: &[u8]) -> Option<Command> {
@@ -117,6 +121,8 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
         },
         "lock" => Command::Lock(v.get("on")?.as_bool()?),
         "autostart" => Command::Autostart(v.get("on")?.as_bool()?),
+        "check-update" => Command::CheckUpdate,
+        "auto-update" => Command::AutoUpdate(v.get("on")?.as_bool()?),
         "hotkey" => Command::Hotkey {
             widget: text("widget")?,
             keys: match v.get("keys")? {
@@ -225,6 +231,12 @@ mod tests {
             Some(Command::Autostart(false))
         );
         assert_eq!(p(r#"{"cmd": "autostart", "on": "sí"}"#), None);
+        assert_eq!(p(r#"{"cmd": "check-update"}"#), Some(Command::CheckUpdate));
+        assert_eq!(
+            p(r#"{"cmd": "auto-update", "on": false}"#),
+            Some(Command::AutoUpdate(false))
+        );
+        assert_eq!(p(r#"{"cmd": "auto-update"}"#), None);
         assert_eq!(
             p(r#"{"cmd": "add", "widget": "clock"}"#),
             Some(Command::Add {

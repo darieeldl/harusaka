@@ -608,7 +608,39 @@ function renderSettings() {
   const parts = [`Versión ${state.version}`, "en marcha"];
   if (memory != null) parts.push(`${mb(memory)} de memoria`);
   $("about-mem").textContent = parts.join(" · ");
+  renderUpdate();
   renderHotkeys();
+}
+
+// --- Versiones nuevas ----------------------------------------------------------
+
+const RELEASES_URL = "https://github.com/darieeldl/harusaka/releases/latest";
+
+// «hoy a las 14:52», «ayer a las 9:05» o «3 de diciembre».
+function when(seconds) {
+  const d = new Date(seconds * 1000);
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(new Date()) - day(d)) / 86400000);
+  const time = d.toLocaleTimeString("es", { hour: "numeric", minute: "2-digit" });
+  if (days === 0) return `hoy a las ${time}`;
+  if (days === 1) return `ayer a las ${time}`;
+  return d.toLocaleDateString("es", { day: "numeric", month: "long" });
+}
+
+function renderUpdate() {
+  const u = state.update || {};
+  $("auto-update").checked = !!u.auto;
+  const status = $("update-status");
+  const btn = $("update-btn");
+  status.classList.toggle("new", !!u.newer && !u.checking);
+  btn.classList.toggle("primary", !!u.newer && !u.checking);
+  btn.disabled = !!u.checking;
+  btn.textContent = u.newer && !u.checking ? `Descargar ${u.newer}` : "Buscar ahora";
+  if (u.checking) status.textContent = "Buscando versiones nuevas…";
+  else if (u.newer) status.textContent = `Hay una versión nueva: ${u.newer}.`;
+  else if (u.failed) status.textContent = "No se pudo comprobar. ¿Hay conexión a internet?";
+  else if (u.checked) status.textContent = `Tienes la última versión (comprobado ${when(u.checked)}).`;
+  else status.textContent = "";
 }
 
 // --- Atajos de teclado -------------------------------------------------------
@@ -770,6 +802,12 @@ window.addEventListener("DOMContentLoaded", () => {
   $("open-dir").addEventListener("click", () => send({ cmd: "folder" }));
   $("open-repo").addEventListener("click", () => send({ cmd: "open", url: "https://github.com/darieeldl/harusaka" }));
   $("autostart").addEventListener("change", (e) => send({ cmd: "autostart", on: e.target.checked }));
+  $("auto-update").addEventListener("change", (e) => send({ cmd: "auto-update", on: e.target.checked }));
+  $("update-btn").addEventListener("click", () => {
+    const u = state?.update;
+    if (u?.newer) send({ cmd: "open", url: RELEASES_URL });
+    else send({ cmd: "check-update" });
+  });
   for (const id of ["lock", "lock2"]) {
     $(id).addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
   }

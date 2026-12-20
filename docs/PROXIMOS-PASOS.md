@@ -38,11 +38,8 @@
   - **Studio más ligero en disco** (hecho, medido el 20-12-2026): WebView2 sin actualizar componentes ni caché de sombreadores, caché de disco de 1 MB, y al abrir se borran restos que Studio no usa (filtros de anuncios, voz, separación silábica…). Tanda alterna (Studio abierto 12 s, el binario anterior y el nuevo): memoria igual, 86,2 y 86,8 MB antes, 85,3 y 82,6 MB ahora (conjunto de trabajo privado de los 7 procesos). En disco, el perfil se queda en 6,6 MB; con el anterior crecía (8,5 → 9,8 MB en dos aperturas, y 37 MB tras unos días, sobre todo por componentes que WebView2 descarga solo).
   - Medido el 20-12-2026 (tanda alterna main `2d79b20` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): main 4.860 y 4.904 KB, 2,00 y 1,85 M ciclos/s; rama 4.820 y 4.788 KB, 1,83 y 2,01 M ciclos/s. Los mismos 40 módulos: **sin coste**. Binarios: `harusaka.exe` 798.208 B (+14 KB), `harusaka-studio.exe` 522.240 B (+34 KB). Sin dependencias nuevas (característica `Win32_System_Time` en el motor y `Win32_System_Registry` en Studio).
   - **Apilado** (hecho, probado): las copias que nunca se movieron se apilaban a la derecha sin mirar las demás y, a 150 %, el Reloj mundial pisaba el monitor de sistema. Ahora el apilado esquiva las colocadas a mano: baja por debajo de ellas o pasa a la columna siguiente (y si no queda sitio en toda la pantalla, arriba a la derecha, como antes).
-
-
-## En curso
-- **Primera versión pública, 0.1.0** (rama `primera-version`, 20-12-2026): README en español con captura (4 widgets de ejemplo sobre fondo liso, sacada con una carpeta de prueba, sin el fondo ni los widgets del usuario), y borrador de versión en GitHub con el instalador. Publicarla lo decide el usuario. Después: solicitar la firma a SignPath Foundation (ver «Fuera del código»).
-- **Instalable** (PR #18, hecho, 20-12-2026): que Harusaka se pueda usar a diario y compartir.
+- **Primera versión pública, 0.1.0** (PR #19 y #20, publicada el 20-12-2026): README en español con captura (4 widgets de ejemplo sobre fondo liso, sacada con una carpeta de prueba, sin el fondo ni los widgets del usuario), versión `v0.1.0` en GitHub con el instalador, compilación en GitHub Actions (`.github/workflows/compilar.yml`: fmt, clippy, pruebas e instalador en cada PR, en main y en las etiquetas `v*`) y política de firma (`docs/FIRMA.md`). La solicitud a SignPath Foundation, cuando el usuario decida (ver «Fuera del código»).
+- **Instalable** (PR #18, 20-12-2026): que Harusaka se pueda usar a diario y compartir.
   - **Iniciar con Windows** (hecho, probado): interruptor en Studio > Ajustes. Lo escribe el residente en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (sin administrador; Windows lo enseña en Configuración > Aplicaciones > Inicio), apuntando a este `harusaka.exe`. Una entrada que apunta a otra copia cuenta como apagado.
   - **Instalador** (hecho, probado): `installer/build.ps1` compila y crea `dist\Harusaka-<versión>-instalador.exe` (2,8 MB) con Inno Setup 6 (`installer/harusaka.iss`). Decisiones técnicas:
     - **Inno Setup** y no un instalador propio: herramienta probada para lo delicado (actualizar encima, desinstalar, asociaciones, entrada en Aplicaciones). Solo se usa al compilar: no entra en Harusaka.
@@ -52,12 +49,37 @@
     - **Icono**: `assets/harusaka.ico`, el mismo dibujo que el de la bandeja, generado con `cargo test --release write_icon -- --ignored` (también las imágenes del instalador). Va dentro de los dos ejecutables (`embed-resource`, dependencia solo de compilación; +43 KB cada uno). Provisional: el usuario decide el icono definitivo.
     - Probado (20-12-2026): instalar (1 s), actualizar encima con Harusaka abierto (lo cierra), desinstalar (conserva los widgets), la asociación de `.hwidget` (se respeta otra elegida después) y sin la tarea de inicio. Instalado ocupa 6,3 MB, casi todo el desinstalador de Inno Setup (Harusaka 849 KB, Studio 566 KB).
   - Medido el 20-12-2026 (tanda alterna main `2d435ac` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): main 4.384 y 4.432 KB, 1,57 y 1,55 M ciclos/s; rama 4.268 y 4.368 KB, 1,50 y 1,44 M ciclos/s. Los mismos 40 módulos: **sin coste**.
-  - Siguiente: firmar los ejecutables y el instalador (ver «Fuera del código»).
+
+
+## En curso
+- **Avisar de versiones nuevas** (rama `avisar-versiones`, 20-12-2026; código en `src/update.rs`). Decisiones técnicas:
+  - **Proceso hijo** `--check-update`, como `--fetch`: pide `https://api.github.com/repos/darieeldl/harusaka/releases/latest` con WinHTTP (las mismas comprobaciones que `net::get`), guarda `tag_name` en `%LOCALAPPDATA%\Harusaka\ultima-version.txt` y avisa al residente. El residente solo arma un temporizador.
+  - **Cuándo**: unos 3 min después de arrancar, si la última comprobación tiene más de un día (fuera del arranque de Windows y de las mediciones a los 60 s), y después cada 24 h. No envía nada del usuario. Las versiones con sufijo (`-beta`) no cuentan.
+  - **Aviso**:
+    - si hay una versión más nueva, el menú de la bandeja ofrece «Descargar Harusaka x.y.z…»;
+    - la primera vez que se ve cada versión, sale un aviso de Windows (globo de la bandeja), sin sonido y respetando «No molestar»; con un clic abre la página de la versión;
+    - no se descarga ni se instala nada solo: eso necesitaría la firma para ser seguro, y lo decide el usuario.
+  - **Studio > Ajustes**:
+    - la versión, el estado («Tienes la última versión (comprobado hoy a las…)», «Hay una versión nueva», «No se pudo comprobar»);
+    - un botón «Buscar ahora», que pasa a «Descargar x.y.z» cuando la hay. El botón lo pidió el usuario a criterio de Claude; se añadió porque cuesta poco y deja comprobarlo sin esperar al día siguiente;
+    - un interruptor «Avisar de versiones nuevas» (`"versiones": false` en `escritorio.json`), porque es una conexión que el usuario no pidió.
+  - Probado: el hijo contra GitHub (1,2 s, guarda 0.1.0) y la pantalla de Ajustes en sus cuatro estados. Pendiente: probar el aviso de Windows con una copia que se hace pasar por la 0.0.9, y la medición; las dos necesitan cerrar un momento el Harusaka del usuario.
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
 
 ## Siguiente, en orden
-1. **Prueba de memoria de unas 3 h** (se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
-2. **Más widgets** (paso grande A), propuesto en este orden (20-12-2026). **En pausa hasta que el usuario decida el aspecto**:
+Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, en este orden:
+1. **Avisar de versiones nuevas** (en curso): Harusaka mira en GitHub una vez al día si hay una versión nueva y lo avisa. Lo hace un proceso hijo de corta vida, como el del clima, así que no queda nada residente.
+2. **Cerrar la versión 1 del formato `.hwidget`** (`"format": 1`): fijarlo antes de que otros creen widgets, para que una versión nueva de Harusaka no los rompa. Revisar el borrador entero (nombres, tipos, límites) y decidir qué queda fuera de la v1.
+3. **Facilitar la creación de widgets**:
+   - recargar solo el widget cuyo `widget.json` cambia al guardarlo (vigilando la carpeta con un aviso del sistema, sin sondear);
+   - errores con la línea y la columna;
+   - una guía corta, «Tu primer widget».
+4. **Galería para compartir widgets** (la de la fase 3): necesita antes el 2 y el 3.
+5. **Varios monitores**: glass y escalado fuera del monitor principal. Necesita un equipo con dos monitores (ver «Medidas que necesitan otro equipo»).
+
+Además:
+- **Prueba de memoria de unas 3 h** (se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
+- **Más widgets** (paso grande A), propuesto en este orden (20-12-2026). **En pausa hasta que el usuario decida el aspecto**:
    1. **Notas rápidas**: widget de acción como el buscador (atajo, campo de texto, guardado en disco). Decisiones del usuario pendientes: el atajo (propuesto Alt+N), una nota o varias, y si además puede quedarse en el escritorio como un pósit.
    2. **Calendario**: el mes en cuadrícula con el día de hoy; necesita un componente `grid` y usa el proveedor `time`. Los eventos (Outlook, Google) necesitan cuentas e internet: más adelante.
    3. **Música que suena**: canción, artista y botones. Windows lo da con WinRT (`GlobalSystemMediaTransportControlsSessionManager`), que puede pesar en el residente: medirlo antes de comprometerse.
@@ -69,7 +91,8 @@
 
 ## Fuera del código
 - Firma de código, por Smart App Control (bloquea los programas sin firma, sin excepciones por programa). Opciones vistas el 20-12-2026: SignPath Foundation (gratis para código abierto, hay que solicitarlo y pueden rechazar proyectos pequeños; firma como «SignPath Foundation»), Certum para código abierto (unos 69 € el primer año y 29 €/año, precio sin confirmar), Azure Artifact Signing (unos 10 $/mes; para particulares, solo EE. UU. y Canadá). Propuesto: solicitar SignPath al publicar la primera versión en GitHub. Lo decide el usuario (gasto).
-- Comprobar la marca «Harusaka» en INDECOPI.
+- Comprobar la marca «Harusaka» en INDECOPI. Lo decide el usuario.
+- Idioma: Harusaka y Studio solo están en español. Traducirlos al inglés ampliaría quién puede usarlo y crear widgets. Es una decisión de producto del usuario.
 
 ## Fase 3 (más adelante)
 - Galería estilo Workshop:

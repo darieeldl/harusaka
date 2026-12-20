@@ -30,5 +30,7 @@ dos pasos.
 Harusaka no envía telemetría ni datos de uso. Solo se conecta a internet para
 los datos de los widgets que lo piden (por ejemplo, el clima de
 [Open-Meteo](https://open-meteo.com/)), y solo a los dominios que declara cada
-widget en su `widget.json`. Harusaka Studio usa WebView2 de Windows y solo
+widget en su `widget.json`. Una vez al día pregunta a `api.github.com` cuál es
+la última versión publicada de Harusaka, para avisar de las nuevas (se puede
+apagar en Studio > Ajustes). Harusaka Studio usa WebView2 de Windows y solo
 muestra páginas propias, incluidas en el programa.
