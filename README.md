@@ -35,7 +35,8 @@ Necesita Windows 11 (64 bits).
 > **Aviso:** todavía no está firmado. Windows mostrará un aviso azul
 > (SmartScreen): pulsa «Más información» y «Ejecutar de todas formas». Si tienes activado
 > *Control inteligente de aplicaciones* (Smart App Control), Windows no
-> dejará abrirlo hasta que esté firmado; estamos en ello.
+> dejará abrirlo hasta que esté firmado; estamos en ello. Ver
+> [docs/FIRMA.md](docs/FIRMA.md).
 
 ## Usar
 
