@@ -1060,6 +1060,7 @@ impl App {
             "dir": self.desk_path.as_deref().and_then(Path::parent),
             "locked": locked(),
             "game": GAME.load(Ordering::Relaxed),
+            "autostart": crate::autostart::enabled(),
             "screen": rect(mi.rcMonitor),
             "work": rect(mi.rcWork),
             "widgets": widgets,

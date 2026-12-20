@@ -71,6 +71,8 @@ pub enum Command {
         y: i32,
     },
     Lock(bool),
+    /// Iniciar con Windows (ver `autostart`).
+    Autostart(bool),
     /// Cambiar el atajo de un widget de acción (`keys` como en
     /// `action.hotkey`, p. ej. "Ctrl+Alt+K"), o volver al suyo con `None`.
     Hotkey {
@@ -114,6 +116,7 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
             y: coord("y")?,
         },
         "lock" => Command::Lock(v.get("on")?.as_bool()?),
+        "autostart" => Command::Autostart(v.get("on")?.as_bool()?),
         "hotkey" => Command::Hotkey {
             widget: text("widget")?,
             keys: match v.get("keys")? {
@@ -217,6 +220,11 @@ mod tests {
             p(r#"{"cmd": "lock", "on": true}"#),
             Some(Command::Lock(true))
         );
+        assert_eq!(
+            p(r#"{"cmd": "autostart", "on": false}"#),
+            Some(Command::Autostart(false))
+        );
+        assert_eq!(p(r#"{"cmd": "autostart", "on": "sí"}"#), None);
         assert_eq!(
             p(r#"{"cmd": "add", "widget": "clock"}"#),
             Some(Command::Add {

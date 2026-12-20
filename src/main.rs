@@ -27,6 +27,7 @@
 
 mod app;
 mod apps;
+mod autostart;
 mod backdrop;
 mod desk;
 mod icons;
@@ -357,9 +358,15 @@ fn studio_commands() {
                     a.set_locked(on);
                     CopyAction::None
                 }
+                Command::Autostart(on) => {
+                    if let Err(e) = autostart::set(on) {
+                        problems.push(format!("No se pudo cambiar el inicio con Windows.\n\n{e}"));
+                    }
+                    CopyAction::None
+                }
                 Command::Hotkey { widget, keys } => {
                     if let Err(e) = a.set_hotkey(&widget, keys.as_deref()) {
-                        problems.push(e);
+                        problems.push(format!("No se pudo cambiar el atajo.\n\n{e}"));
                     }
                     CopyAction::None
                 }
@@ -383,12 +390,12 @@ fn studio_commands() {
     }
     if reload_after {
         reload();
+    } else {
+        // P. ej. el inicio con Windows, que no recarga: Studio lo vuelve a leer.
+        studio::notify();
     }
     if !problems.is_empty() {
-        warn(&format!(
-            "No se pudo cambiar el atajo.\n\n{}",
-            problems.join("\n\n")
-        ));
+        warn(&problems.join("\n\n"));
     }
 }
 
