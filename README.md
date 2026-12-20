@@ -1,0 +1,86 @@
+# Harusaka
+
+Widgets de escritorio para Windows 11, bonitos y casi gratis en recursos.
+
+![Reloj, reloj de Tokio, monitor del sistema y clima en el escritorio](docs/img/widgets.png)
+
+Harusaka pone widgets sobre tu escritorio: relojes, el monitor del sistema, el
+clima o un buscador de apps que se abre con un atajo. Funciona con el fondo que
+tengas, también con fondos animados (Wallpaper Engine, Lively…), y los paneles
+se ven a través, con el fondo desenfocado.
+
+## Ligero de verdad
+
+Un solo proceso, sin navegador dentro y sin nada que se quede consumiendo de
+fondo. Medido en un equipo con Windows 11 y un reloj y un monitor del sistema
+en pantalla:
+
+| | |
+|---|---|
+| Memoria (conjunto de trabajo privado) | unos 4,5 MB |
+| CPU en reposo | menos de 0,1 % de un núcleo |
+| Harusaka instalado | 1,4 MB (Harusaka y Studio) |
+
+Cada widget más cuesta unos cientos de KB. Las mediciones completas, con el
+método, están en [CLAUDE.md](CLAUDE.md#mediciones-base).
+
+## Instalar
+
+1. Descarga `Harusaka-<versión>-instalador.exe` de
+   [Versiones](https://github.com/darieeldl/harusaka/releases).
+2. Ábrelo. No pide administrador: se instala solo para tu usuario.
+
+Necesita Windows 11 (64 bits).
+
+> **Aviso:** todavía no está firmado. Windows mostrará un aviso azul
+> (SmartScreen): pulsa «Más información» y «Ejecutar de todas formas». Si tienes activado
+> *Control inteligente de aplicaciones* (Smart App Control), Windows no
+> dejará abrirlo hasta que esté firmado; estamos en ello.
+
+## Usar
+
+- **Mover un widget:** arrástralo. Clic derecho para sus opciones (ajustes,
+  otra copia, quitarlo, bloquear la posición).
+- **Buscador:** `Alt+Espacio` abre apps o busca en la web. El atajo se cambia
+  en Harusaka Studio.
+- **Harusaka Studio** (en el menú Inicio o en el icono de la bandeja): la
+  galería para añadir widgets, tus widgets en una miniatura del escritorio y
+  los ajustes, como iniciar con Windows.
+- **Instalar un widget:** doble clic en un archivo `.hwidget`, o «Instalar
+  widget…» en el icono de la bandeja.
+
+## Crear widgets
+
+Un widget es un archivo `.hwidget`: un zip con un `widget.json` que describe
+qué datos usa y cómo se dibujan, más sus imágenes. No ejecuta código, y solo
+puede conectarse a los dominios que declara.
+
+- El formato: [docs/hwidget-v0.md](docs/hwidget-v0.md) (borrador: puede
+  cambiar).
+- Ejemplos para empezar: [examples/](examples/).
+
+## Compilar
+
+Con Rust estable (`stable-msvc`):
+
+```
+cargo build --release --workspace
+```
+
+El instalador se crea con
+[Inno Setup 6](https://jrsoftware.org/isinfo.php):
+`powershell -ExecutionPolicy Bypass -File installer\build.ps1`.
+
+Hoja de ruta: [docs/PROXIMOS-PASOS.md](docs/PROXIMOS-PASOS.md).
+
+## Privacidad
+
+Sin telemetría. Harusaka solo se conecta a internet para los datos de los
+widgets que lo piden (por ejemplo, el clima de
+[Open-Meteo](https://open-meteo.com/)), y solo a los dominios que declara cada
+widget.
+
+## Licencia
+
+- Harusaka y Harusaka Studio: [GPL-3.0](LICENSE).
+- El formato `.hwidget` y los ejemplos: [Apache-2.0](examples/LICENSE).

@@ -41,7 +41,8 @@
 
 
 ## En curso
-- **Instalable** (rama `instalable`, 20-12-2026): que Harusaka se pueda usar a diario y compartir.
+- **Primera versión pública, 0.1.0** (rama `primera-version`, 20-12-2026): README en español con captura (4 widgets de ejemplo sobre fondo liso, sacada con una carpeta de prueba, sin el fondo ni los widgets del usuario), y borrador de versión en GitHub con el instalador. Publicarla lo decide el usuario. Después: solicitar la firma a SignPath Foundation (ver «Fuera del código»).
+- **Instalable** (PR #18, hecho, 20-12-2026): que Harusaka se pueda usar a diario y compartir.
   - **Iniciar con Windows** (hecho, probado): interruptor en Studio > Ajustes. Lo escribe el residente en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (sin administrador; Windows lo enseña en Configuración > Aplicaciones > Inicio), apuntando a este `harusaka.exe`. Una entrada que apunta a otra copia cuenta como apagado.
   - **Instalador** (hecho, probado): `installer/build.ps1` compila y crea `dist\Harusaka-<versión>-instalador.exe` (2,8 MB) con Inno Setup 6 (`installer/harusaka.iss`). Decisiones técnicas:
     - **Inno Setup** y no un instalador propio: herramienta probada para lo delicado (actualizar encima, desinstalar, asociaciones, entrada en Aplicaciones). Solo se usa al compilar: no entra en Harusaka.
