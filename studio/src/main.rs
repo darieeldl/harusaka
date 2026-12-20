@@ -8,8 +8,10 @@
 //! le envía las órdenes con `WM_COPYDATA` (ver `src/studio.rs` del motor),
 //! que las valida y las ejecuta: `escritorio.json` tiene un único escritor.
 //! Lo único que hace Studio por su cuenta es lo que no toca el escritorio:
-//! abrir el instalador de paquetes, la carpeta de widgets o un enlace, y
-//! buscar ciudades (la página, en el buscador de Open-Meteo).
+//! abrir el instalador de paquetes, la carpeta de widgets o un enlace,
+//! buscar ciudades (la página, en el buscador de Open-Meteo) y descargar el
+//! catálogo de «Explorar» (ver `explore`), cuyos paquetes instala el
+//! instalador de siempre.
 
 #![windows_subsystem = "windows"]
 
@@ -18,7 +20,9 @@ use std::cell::RefCell;
 use std::num::NonZeroIsize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
+mod explore;
 mod zones;
 
 use raw_window_handle::{
@@ -44,6 +48,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
+use wry::RequestAsyncResponder;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::http::{Request, Response};
 use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
@@ -61,6 +66,8 @@ const CHANGED_MSG: u32 = WM_APP + 1;
 const MAX_COMMAND: usize = 4096;
 /// Órdenes de la página pendientes de enviar (ver `OUTBOX`).
 const OUTBOX_MSG: u32 = WM_APP + 2;
+/// JavaScript que piden los hilos de «Explorar» (ver `SCRIPTS`).
+const SCRIPT_MSG: u32 = WM_APP + 3;
 /// Estado más grande que se acepta del residente.
 const MAX_STATE: usize = 1 << 20;
 /// Vista previa más grande que se sirve.
@@ -79,6 +86,12 @@ struct Known {
     widgets: Vec<(String, PathBuf)>,
     dir: Option<PathBuf>,
 }
+
+/// La ventana de Studio, para los hilos (un `HWND` no se comparte entre hilos).
+static MAIN: AtomicIsize = AtomicIsize::new(0);
+/// JavaScript pendiente de ejecutar en la página, pedido desde otros hilos:
+/// solo el hilo de la ventana llama al WebView.
+static SCRIPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 static KNOWN: Mutex<Known> = Mutex::new(Known {
     widgets: Vec::new(),
@@ -189,6 +202,7 @@ fn remove_leftovers(data: &std::path::Path) {
 fn run() -> Result<(), String> {
     let hwnd = unsafe { create_window() }.map_err(|e| e.to_string())?;
     HWND_MAIN.with(|h| *h.borrow_mut() = hwnd);
+    MAIN.store(hwnd.0 as isize, Ordering::Relaxed);
 
     let data =
         std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Harusaka").join("Studio"));
@@ -197,7 +211,7 @@ fn run() -> Result<(), String> {
     }
     let mut context = WebContext::new(data);
     let webview = WebViewBuilder::new_with_web_context(&mut context)
-        .with_custom_protocol("harusaka".into(), serve)
+        .with_asynchronous_custom_protocol("harusaka".into(), serve)
         .with_url("harusaka://localhost/")
         .with_ipc_handler(|req: Request<String>| {
             OUTBOX.with(|o| o.borrow_mut().push(req.into_body()));
@@ -345,6 +359,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 request_state();
                 LRESULT(0)
             }
+            SCRIPT_MSG => {
+                let scripts =
+                    std::mem::take(&mut *SCRIPTS.lock().unwrap_or_else(|e| e.into_inner()));
+                for js in scripts {
+                    eval(&js);
+                }
+                LRESULT(0)
+            }
             OUTBOX_MSG => {
                 let out = OUTBOX.with(|o| std::mem::take(&mut *o.borrow_mut()));
                 for m in out {
@@ -372,6 +394,15 @@ fn eval(js: &str) {
             let _ = w.evaluate_script(js);
         }
     });
+}
+
+/// Ejecuta JavaScript en la página desde cualquier hilo.
+fn eval_later(js: String) {
+    SCRIPTS.lock().unwrap_or_else(|e| e.into_inner()).push(js);
+    let hwnd = HWND(MAIN.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), SCRIPT_MSG, WPARAM(0), LPARAM(0));
+    }
 }
 
 /// La ventana anfitriona de Harusaka, si está en marcha.
@@ -485,6 +516,42 @@ fn handle_page(msg: &str) {
             }
         }
         Some("install") => launch_harusaka(&["--install"]),
+        // «Explorar»: el índice del catálogo, en un hilo aparte.
+        Some("catalog") => {
+            std::thread::spawn(|| {
+                let js = match explore::load() {
+                    Ok(list) => format!("hk.catalog({list})"),
+                    Err(e) => format!("hk.catalogError({})", Value::from(e)),
+                };
+                eval_later(js);
+            });
+        }
+        // Instalar un widget del catálogo, por su `id`.
+        Some("get") => {
+            let Some(id) = v
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|i| i.len() <= 100)
+            else {
+                return;
+            };
+            let id = id.to_owned();
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            let harusaka = exe.with_file_name("harusaka.exe");
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+            }
+            std::thread::spawn(move || {
+                let err = explore::install(&id, &harusaka).err();
+                eval_later(format!(
+                    "hk.got({}, {})",
+                    Value::from(id),
+                    err.map_or(Value::Null, Value::from)
+                ));
+            });
+        }
         Some("start") => launch_harusaka(&[]),
         // El resto son órdenes para el residente, que las valida.
         Some(_) if msg.len() <= MAX_COMMAND => match host() {
@@ -533,10 +600,26 @@ fn launch_harusaka(args: &[&str]) {
     }
 }
 
-/// Sirve la página y las vistas previas de los widgets (`harusaka://`).
-fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+/// Sirve la página y las vistas previas (`harusaka://`). Las del catálogo
+/// pueden tener que descargarse: se responden desde un hilo aparte.
+fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResponder) {
     let path = req.uri().path();
-    let found: Option<(&str, Cow<'static, [u8]>)> = match path {
+    if let Some(id) = path
+        .strip_prefix("/explore/")
+        .and_then(|p| p.strip_suffix(".png"))
+    {
+        let id = id.to_owned();
+        std::thread::spawn(move || {
+            let png = explore::preview(&id).map(|png| ("image/png", Cow::Owned(png)));
+            responder.respond(response(png));
+        });
+        return;
+    }
+    responder.respond(response(serve_now(path)));
+}
+
+fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
+    match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", Cow::Borrowed(INDEX.as_bytes()))),
         "/style.css" => Some(("text/css; charset=utf-8", Cow::Borrowed(STYLE.as_bytes()))),
         "/app.js" => Some((
@@ -548,7 +631,10 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>) -> Response<Cow<'static, [u
             .and_then(percent_decode)
             .and_then(|f| preview(&f))
             .map(|png| ("image/png", Cow::Owned(png))),
-    };
+    }
+}
+
+fn response(found: Option<(&'static str, Cow<'static, [u8]>)>) -> Response<Cow<'static, [u8]>> {
     let builder = Response::builder().header(
         "Content-Security-Policy",
         "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; \
