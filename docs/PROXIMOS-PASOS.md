@@ -82,23 +82,26 @@
   - Probado: 94 pruebas, entre ellas una nueva con las reglas del formato 1; la Galería de Studio con y sin los datos nuevos; el diálogo de instalación con el paquete del clima (respondiendo «No»: no queda nada a medias).
   - No medido: solo cambia la carga del `widget.json` y guarda cuatro textos cortos más por widget, nada en el bucle de ejecución.
 
-## En curso
-- **Facilitar la creación de widgets** (rama `crear-widgets`, 20-12-2026). Decisiones técnicas:
+- **Facilitar la creación de widgets** (PR #24 y #25, 20-12-2026). Decisiones técnicas:
   - **Recarga al guardar.** El residente vigila la carpeta de widgets con `FindFirstChangeNotification` (un aviso de Windows que se espera en el mismo `MsgWaitForMultipleObjectsEx` que el del fondo: sin hilos ni sondeo). Tras un aviso espera 300 ms sin más avisos (un editor guarda en varios pasos) y compara la huella de los `widget.json` (ruta, fecha y tamaño; solo metadatos, sin abrir nada). Solo si cambió, recarga. Guardar `escritorio.json` al mover un widget despierta al proceso, pero no recarga.
   - **Se recargan todos, no solo el que cambió.** Recargar es lo mismo que «Recargar widgets» de la bandeja: conserva posiciones y ajustes, y los datos de red salen de la caché (no se repiten peticiones). Separar la carga por widget obligaba a partir `App::load` en dos caminos; con 32 widgets como máximo y una recarga que solo hace quien está creando uno, no compensa. Se puede hacer más adelante sin cambiar nada visible.
   - Con un menú o un aviso abierto, se espera a que se cierre. Si el archivo tiene un error, el widget sigue con la versión anterior y se avisa, como al recargar a mano.
   - **Errores con línea y columna** (`src/jsonpos.rs`). Los de sintaxis traen la posición de `serde_json` y se explican en castellano (con pistas para comentarios y comillas simples, los fallos típicos de quien viene de JavaScript). Los de contenido empiezan por la ruta de lo que falla (`ui.children[1]:`, `data.now.every:`, `"version"`): esa ruta se busca en el texto con un recorrido mínimo, solo sobre JSON que `serde_json` ya aceptó y sin indexar a ciegas. Si no cuadra, el error sale sin posición: nunca se adivina. Así no hubo que tocar los ~40 sitios que dan errores.
   - Un campo mal escrito (`{{now.minutos}}`) dice qué campos tiene la fuente.
   - **Guía «Tu primer widget»** (`docs/primer-widget.md`): un reloj, cómo cambiarlo, los errores típicos, las reglas que conviene saber y cómo empaquetarlo. Una prueba carga sus ejemplos tal como están escritos, para que no se desfase.
-  - Probado: 101 pruebas; entre ellas, el aviso de Windows sobre una carpeta temporal y la huella (no cambia con `escritorio.json`, `preview.png` ni carpetas vacías). Falta probarlo en vivo y medirlo contra main: hace falta cerrar el Harusaka instalado del usuario.
+  - Probado: 101 pruebas; entre ellas, el aviso de Windows sobre una carpeta temporal y la huella (no cambia con `escritorio.json`, `preview.png` ni carpetas vacías). En vivo, con 1 reloj + 1 monitor + buscador: guardar el reloj con otro ancho lo cambia en menos de 2 s; reescribir `escritorio.json` no recarga (las mismas ventanas); un archivo roto avisa con «línea 8, columna 3» y los widgets siguen como estaban; arreglarlo lo vuelve a cargar solo.
+  - Medido el 20-12-2026 (tanda alterna main `f5b6b6c` / main con el paso 3, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): antes 4.560 y 4.764 KB, 1,54 y 2,60 M ciclos/s; ahora 4.788 y 4.900 KB, 2,24 y 2,70 M ciclos/s. Los mismos 40 módulos: **sin coste** (la CPU, dentro de la oscilación habitual de 1,5–2,9 M). Binario: 883.200 B (+20 KB). Sin dependencias nuevas.
+  - Lección: la integración continua saca los archivos con CRLF; una prueba que lea un `.md` con `include_str!` tiene que normalizar los saltos de línea.
   - Idea para después: un JSON Schema del formato, para que VS Code complete y marque errores mientras se escribe (`"$schema"` es una clave desconocida, que se ignora).
+
+## En curso
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
 
 ## Siguiente, en orden
 Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, en este orden:
 1. **Avisar de versiones nuevas** (hecho, versión 0.2.0): Harusaka mira en GitHub una vez al día si hay una versión nueva y lo avisa. Lo hace un proceso hijo de corta vida, como el del clima, así que no queda nada residente.
 2. **Cerrar la versión 1 del formato `.hwidget`** (hecho, versión 0.3.0) (`"format": 1`): fijarlo antes de que otros creen widgets, para que una versión nueva de Harusaka no los rompa. Revisar el borrador entero (nombres, tipos, límites) y decidir qué queda fuera de la v1.
-3. **Facilitar la creación de widgets** (en curso, ver arriba):
+3. **Facilitar la creación de widgets** (hecho, 20-12-2026):
    - recargar solo el widget cuyo `widget.json` cambia al guardarlo (vigilando la carpeta con un aviso del sistema, sin sondear);
    - errores con la línea y la columna;
    - una guía corta, «Tu primer widget».
