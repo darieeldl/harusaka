@@ -1,0 +1,510 @@
+//! Harusaka Studio: galería y ajustes de Harusaka.
+//!
+//! Un programa aparte, no residente: se abre desde la bandeja de Harusaka y
+//! al cerrarlo no queda nada. La interfaz es una página web (carpeta `ui/`,
+//! dentro del ejecutable) en WebView2, el motor web que trae Windows 11.
+//!
+//! Studio no escribe los archivos de Harusaka. Pide el estado al residente y
+//! le envía las órdenes con `WM_COPYDATA` (ver `src/studio.rs` del motor),
+//! que las valida y las ejecuta: `escritorio.json` tiene un único escritor.
+//! Lo único que hace Studio por su cuenta es lo que no toca el escritorio:
+//! abrir el instalador de paquetes, la carpeta de widgets o un enlace, y
+//! buscar ciudades (la página, en el buscador de Open-Meteo).
+
+#![windows_subsystem = "windows"]
+
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::num::NonZeroIsize;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use raw_window_handle::{
+    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
+};
+use serde_json::Value;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, w};
+use wry::dpi::{PhysicalPosition, PhysicalSize};
+use wry::http::{Request, Response};
+use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+
+// Lo mismo que en `src/studio.rs` del motor.
+const CLASS: PCWSTR = w!("HarusakaStudio");
+const HOST_CLASS: PCWSTR = w!("HarusakaHost");
+const COPY_COMMAND: usize = 0x4853_5431;
+const COPY_STATE: usize = 0x4853_5432;
+const CHANGED_MSG: u32 = WM_APP + 1;
+const MAX_COMMAND: usize = 4096;
+/// Órdenes de la página pendientes de enviar (ver `OUTBOX`).
+const OUTBOX_MSG: u32 = WM_APP + 2;
+/// Estado más grande que se acepta del residente.
+const MAX_STATE: usize = 1 << 20;
+/// Vista previa más grande que se sirve.
+const MAX_PREVIEW: u64 = 4 << 20;
+/// Origen de la página (WebView2 sirve `harusaka://` así).
+const ORIGIN: &str = "http://harusaka.localhost/";
+
+const INDEX: &str = include_str!("../ui/index.html");
+const STYLE: &str = include_str!("../ui/style.css");
+const SCRIPT: &str = include_str!("../ui/app.js");
+
+/// Lo que se sabe del último estado, para lo que se pide fuera de la página:
+/// las carpetas de los widgets (vistas previas) y la carpeta de widgets.
+#[derive(Default)]
+struct Known {
+    widgets: Vec<(String, PathBuf)>,
+    dir: Option<PathBuf>,
+}
+
+static KNOWN: Mutex<Known> = Mutex::new(Known {
+    widgets: Vec::new(),
+    dir: None,
+});
+
+thread_local! {
+    static WEBVIEW: RefCell<Option<WebView>> = const { RefCell::new(None) };
+    static HWND_MAIN: RefCell<HWND> = const { RefCell::new(HWND(std::ptr::null_mut())) };
+    /// Órdenes de la página: se envían fuera del aviso de WebView2, porque
+    /// la respuesta del residente vuelve a entrar en la ventana.
+    static OUTBOX: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Parent(HWND);
+
+impl HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let h = NonZeroIsize::new(self.0.0 as isize).ok_or(HandleError::Unavailable)?;
+        let raw = RawWindowHandle::Win32(Win32WindowHandle::new(h));
+        // SAFETY: la ventana vive más que el WebView (se destruye después).
+        Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+fn main() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // Un solo Studio: si ya está abierto, se trae delante.
+        if let Ok(open) = FindWindowW(CLASS, None) {
+            if IsIconic(open).as_bool() {
+                let _ = ShowWindow(open, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(open);
+            return;
+        }
+    }
+    if let Err(e) = run() {
+        let msg = HSTRING::from(format!(
+            "No se pudo abrir Harusaka Studio.\n\n{e}\n\nStudio necesita WebView2, que viene con Windows 11."
+        ));
+        unsafe {
+            MessageBoxW(None, &msg, w!("Harusaka Studio"), MB_ICONERROR);
+        }
+    }
+}
+
+fn run() -> Result<(), String> {
+    let hwnd = unsafe { create_window() }.map_err(|e| e.to_string())?;
+    HWND_MAIN.with(|h| *h.borrow_mut() = hwnd);
+
+    let data =
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Harusaka").join("Studio"));
+    let mut context = WebContext::new(data);
+    let webview = WebViewBuilder::new_with_web_context(&mut context)
+        .with_custom_protocol("harusaka".into(), serve)
+        .with_url("harusaka://localhost/")
+        .with_ipc_handler(|req: Request<String>| {
+            OUTBOX.with(|o| o.borrow_mut().push(req.into_body()));
+            let hwnd = HWND_MAIN.with(|h| *h.borrow());
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), OUTBOX_MSG, WPARAM(0), LPARAM(0));
+            }
+        })
+        // Solo la página propia: los enlaces externos se abren con `open`.
+        .with_navigation_handler(|url| url.starts_with(ORIGIN) || url.starts_with("harusaka://"))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_background_color((32, 32, 36, 255))
+        .with_devtools(cfg!(debug_assertions))
+        .with_browser_accelerator_keys(false)
+        .with_bounds(client_rect(hwnd))
+        .build_as_child(&Parent(hwnd))
+        .map_err(|e| e.to_string())?;
+    WEBVIEW.with(|w| *w.borrow_mut() = Some(webview));
+
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    Ok(())
+}
+
+unsafe fn create_window() -> windows::core::Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(proc),
+            hInstance: instance.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            // El icono de Harusaka, si el ejecutable lo trae.
+            hIcon: LoadIconW(Some(instance.into()), PCWSTR(1 as _)).unwrap_or_default(),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&class);
+        // 1200 × 780 a 96 ppp, centrada en el monitor del ratón y sin pasar
+        // de su área de trabajo.
+        let mut pt = Default::default();
+        let _ = GetCursorPos(&mut pt);
+        let mut mi = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mut mi);
+        let wa = mi.rcWork;
+        let dpi = windows::Win32::UI::HiDpi::GetDpiForSystem() as i32;
+        let w = (1200 * dpi / 96).min(wa.right - wa.left);
+        let h = (780 * dpi / 96).min(wa.bottom - wa.top);
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            w!("Harusaka Studio"),
+            WS_OVERLAPPEDWINDOW,
+            wa.left + (wa.right - wa.left - w) / 2,
+            wa.top + (wa.bottom - wa.top - h) / 2,
+            w,
+            h,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?;
+        // Barra de título oscura, del color del menú lateral (#1a1a1e).
+        let dark: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark as *const _ as _,
+            4,
+        );
+        let caption: u32 = 0x001E_1A1A;
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption as *const _ as _, 4);
+        Ok(hwnd)
+    }
+}
+
+fn client_rect(hwnd: HWND) -> Rect {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut r);
+    }
+    Rect {
+        position: PhysicalPosition::new(0, 0).into(),
+        size: PhysicalSize::new((r.right - r.left) as u32, (r.bottom - r.top) as u32).into(),
+    }
+}
+
+extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_SIZE => {
+                WEBVIEW.with(|w| {
+                    if let Ok(w) = w.try_borrow()
+                        && let Some(w) = w.as_ref()
+                    {
+                        let _ = w.set_bounds(client_rect(hwnd));
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_GETMINMAXINFO => {
+                let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+                let info = &mut *(lp.0 as *mut MINMAXINFO);
+                info.ptMinTrackSize.x = 860 * dpi / 96;
+                info.ptMinTrackSize.y = 560 * dpi / 96;
+                LRESULT(0)
+            }
+            // El estado, como respuesta a `{"cmd": "state"}`.
+            WM_COPYDATA => {
+                let cds = &*(lp.0 as *const COPYDATASTRUCT);
+                if cds.dwData == COPY_STATE
+                    && (cds.cbData as usize) <= MAX_STATE
+                    && !cds.lpData.is_null()
+                {
+                    let data =
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+                    if let Ok(state) = std::str::from_utf8(data) {
+                        show_state(state);
+                    }
+                }
+                LRESULT(1)
+            }
+            CHANGED_MSG => {
+                request_state();
+                LRESULT(0)
+            }
+            OUTBOX_MSG => {
+                let out = OUTBOX.with(|o| std::mem::take(&mut *o.borrow_mut()));
+                for m in out {
+                    handle_page(&m);
+                }
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                // El WebView antes que la ventana que lo contiene.
+                WEBVIEW.with(|w| w.borrow_mut().take());
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
+
+/// Ejecuta JavaScript en la página.
+fn eval(js: &str) {
+    WEBVIEW.with(|w| {
+        if let Ok(w) = w.try_borrow()
+            && let Some(w) = w.as_ref()
+        {
+            let _ = w.evaluate_script(js);
+        }
+    });
+}
+
+/// La ventana anfitriona de Harusaka, si está en marcha.
+fn host() -> Option<HWND> {
+    unsafe { FindWindowW(HOST_CLASS, None) }.ok()
+}
+
+/// Envía una orden al residente.
+fn send(host: HWND, cmd: &str) {
+    let me = HWND_MAIN.with(|h| *h.borrow());
+    let cds = COPYDATASTRUCT {
+        dwData: COPY_COMMAND,
+        cbData: cmd.len() as u32,
+        lpData: cmd.as_ptr() as *mut _,
+    };
+    unsafe {
+        SendMessageTimeoutW(
+            host,
+            WM_COPYDATA,
+            WPARAM(me.0 as usize),
+            LPARAM(&cds as *const _ as isize),
+            SMTO_ABORTIFHUNG,
+            5000,
+            None,
+        );
+    }
+}
+
+fn request_state() {
+    match host() {
+        // La respuesta llega en `WM_COPYDATA` antes de que vuelva `send`.
+        Some(h) => send(h, r#"{"cmd":"state"}"#),
+        None => eval("hk.offline()"),
+    }
+}
+
+fn show_state(state: &str) {
+    let Ok(v) = serde_json::from_str::<Value>(state) else {
+        return;
+    };
+    {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        known.dir = v.get("dir").and_then(Value::as_str).map(PathBuf::from);
+        known.widgets = v
+            .get("widgets")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|w| {
+                        let folder = w.get("folder")?.as_str()?.to_owned();
+                        let path = PathBuf::from(w.get("path")?.as_str()?);
+                        Some((folder, path))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    let mem = host()
+        .and_then(private_memory)
+        .map_or("null".to_owned(), |b| b.to_string());
+    eval(&format!("hk.state({state}, {mem})"));
+}
+
+/// Memoria de Harusaka: el conjunto de trabajo privado, la cifra de
+/// referencia del proyecto (ver `CLAUDE.md`).
+fn private_memory(host: HWND) -> Option<u64> {
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(host, Some(&mut pid));
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut pmc = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        let ok = GetProcessMemoryInfo(
+            process,
+            &mut pmc as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
+            pmc.cb,
+        );
+        let _ = CloseHandle(process);
+        ok.ok()?;
+        Some(pmc.PrivateWorkingSetSize as u64)
+    }
+}
+
+/// Un mensaje de la página (`window.ipc.postMessage`).
+fn handle_page(msg: &str) {
+    let Ok(v) = serde_json::from_str::<Value>(msg) else {
+        return;
+    };
+    match v.get("cmd").and_then(Value::as_str) {
+        Some("ready" | "state") => request_state(),
+        Some("open") => {
+            if let Some(url) = v.get("url").and_then(Value::as_str)
+                && is_web_link(url)
+            {
+                shell_open(url);
+            }
+        }
+        Some("folder") => {
+            let dir = KNOWN.lock().ok().and_then(|k| k.dir.clone());
+            if let Some(dir) = dir.filter(|d| d.is_dir()) {
+                shell_open(&dir.to_string_lossy());
+            }
+        }
+        Some("install") => launch_harusaka(&["--install"]),
+        Some("start") => launch_harusaka(&[]),
+        // El resto son órdenes para el residente, que las valida.
+        Some(_) if msg.len() <= MAX_COMMAND => match host() {
+            Some(h) => send(h, msg),
+            None => eval("hk.offline()"),
+        },
+        _ => {}
+    }
+}
+
+fn is_web_link(url: &str) -> bool {
+    url.starts_with("https://") && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn shell_open(target: &str) {
+    unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(target),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
+/// `harusaka.exe`, junto a Studio.
+fn launch_harusaka(args: &[&str]) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let harusaka = exe.with_file_name("harusaka.exe");
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    if std::process::Command::new(&harusaka)
+        .args(args)
+        .spawn()
+        .is_err()
+    {
+        eval(&format!(
+            "hk.error({})",
+            Value::from(format!("No se encontró {}", harusaka.display()))
+        ));
+    }
+}
+
+/// Sirve la página y las vistas previas de los widgets (`harusaka://`).
+fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
+    let path = req.uri().path();
+    let found: Option<(&str, Cow<'static, [u8]>)> = match path {
+        "/" | "/index.html" => Some(("text/html; charset=utf-8", Cow::Borrowed(INDEX.as_bytes()))),
+        "/style.css" => Some(("text/css; charset=utf-8", Cow::Borrowed(STYLE.as_bytes()))),
+        "/app.js" => Some((
+            "text/javascript; charset=utf-8",
+            Cow::Borrowed(SCRIPT.as_bytes()),
+        )),
+        p => p
+            .strip_prefix("/preview/")
+            .and_then(percent_decode)
+            .and_then(|f| preview(&f))
+            .map(|png| ("image/png", Cow::Owned(png))),
+    };
+    let builder = Response::builder().header(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; \
+         connect-src https://geocoding-api.open-meteo.com",
+    );
+    let res = match found {
+        Some((kind, body)) => builder.header("Content-Type", kind).body(body),
+        None => builder.status(404).body(Cow::Borrowed(&[][..])),
+    };
+    res.unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
+}
+
+/// `%XX` → bytes, en UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `preview.png` del widget de la carpeta `folder`: solo de los widgets del
+/// último estado, nunca una ruta que pida la página.
+fn preview(folder: &str) -> Option<Vec<u8>> {
+    let dir = KNOWN
+        .lock()
+        .ok()?
+        .widgets
+        .iter()
+        .find(|(f, _)| f == folder)
+        .map(|(_, p)| p.clone())?;
+    let file: &Path = &dir.join("preview.png");
+    if std::fs::metadata(file).ok()?.len() > MAX_PREVIEW {
+        return None;
+    }
+    std::fs::read(file).ok()
+}

@@ -3,8 +3,13 @@ name = "harusaka"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["studio"]
+
 [dependencies]
-serde_json = "1"
+# preserve_order: las opciones de un ajuste salen en el orden en que las escribe
+# el autor (sin él, en orden alfabético). indexmap ya lo trae el crate zip.
+serde_json = { version = "1", features = ["preserve_order"] }
 # Leer paquetes .hwidget (zip de terceros): biblioteca probada, solo deflate
 # con miniz_oxide (Rust puro). +137 KB de binario; solo se usa en el proceso
 # hijo que instala, así que no ocupa RAM en el residente.

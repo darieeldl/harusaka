@@ -219,7 +219,7 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
 
 ```json
 "action": {
-  "hotkey": "Alt+Shift+Space",
+  "hotkey": "Alt+Space",
   "web": "https://www.google.com/search?q={query}"
 },
 "data": { "apps": { "provider": "apps" } },
@@ -236,7 +236,12 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
   tecla (`Space`, `A`–`Z`, `0`–`9`, `F1`–`F24`) unidos con `+`. Hace falta
   `Ctrl`, `Alt` o `Win`: una tecla sola, o solo con `Shift`, se quitaría a
   todas las aplicaciones. Si otra aplicación ya usa el atajo, se avisa al
-  cargar y el widget queda sin atajo.
+  cargar y el widget queda sin atajo. Es el atajo por defecto: el usuario
+  puede elegir otro en Harusaka Studio (Ajustes), que se guarda en
+  `escritorio.json` (`atajos`) sin tocar el widget. Mientras la ventana
+  activa ocupa su monitor entero (un juego, un vídeo o una presentación a
+  pantalla completa), Harusaka suelta los atajos: las teclas llegan a esa
+  aplicación y el widget no se abre.
 - `web` (opcional): URL `https://` con un único `{query}`, que se sustituye
   por la búsqueda codificada. Si está, la última fila de `list` es «Buscar
   «…» en la web». El widget no hace peticiones: se abre el navegador.

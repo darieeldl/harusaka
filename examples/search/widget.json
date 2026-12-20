@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "size": { "w": 560, "h": 372 },
   "action": {
-    "hotkey": "Alt+Shift+Space",
+    "hotkey": "Alt+Space",
     "web": "https://www.google.com/search?q={query}"
   },
   "data": {

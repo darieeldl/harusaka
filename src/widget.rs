@@ -653,14 +653,14 @@ fn parse_http_field(name: &str, spec: &Value) -> Result<HttpField, String> {
     Ok(field)
 }
 
-/// `"action": { "hotkey": "Alt+Shift+Space", "web": "https://…{query}" }`.
+/// `"action": { "hotkey": "Alt+Space", "web": "https://…{query}" }`.
 fn parse_action(v: &Value) -> Result<Action, String> {
     let hotkey = v
         .get("hotkey")
         .and_then(Value::as_str)
-        .ok_or("action: falta \"hotkey\" (p. ej. \"Alt+Shift+Space\")")?;
+        .ok_or("action: falta \"hotkey\" (p. ej. \"Alt+Space\")")?;
     let hotkey = parse_hotkey(hotkey).ok_or_else(|| {
-        format!("action.hotkey \"{hotkey}\": usa modificadores (Ctrl, Alt, Shift, Win) y una tecla (Space, A–Z, 0–9, F1–F24), p. ej. \"Alt+Shift+Space\"")
+        format!("action.hotkey \"{hotkey}\": usa modificadores (Ctrl, Alt, Shift, Win) y una tecla (Space, A–Z, 0–9, F1–F24), p. ej. \"Alt+Space\"")
     })?;
     let web = match v.get("web") {
         None => None,
@@ -700,6 +700,28 @@ pub fn hotkey_text(hk: Hotkey) -> String {
 
 /// "Alt+Shift+Space" → modificadores y tecla virtual. Al menos un
 /// modificador: una tecla sola quitaría esa tecla a todas las aplicaciones.
+impl Hotkey {
+    /// Para enseñarlo: «Alt + Shift + Espacio».
+    pub fn text(&self) -> String {
+        let mut parts: Vec<String> = [
+            (self.ctrl, "Ctrl"),
+            (self.alt, "Alt"),
+            (self.shift, "Shift"),
+            (self.win, "Win"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, m)| (*m).to_owned())
+        .collect();
+        parts.push(match self.vk {
+            0x20 => "Espacio".to_owned(),
+            vk @ 0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
+            vk => char::from_u32(u32::from(vk)).map_or_else(String::new, String::from),
+        });
+        parts.join(" + ")
+    }
+}
+
 pub fn parse_hotkey(s: &str) -> Option<Hotkey> {
     let mut hk = Hotkey {
         ctrl: false,
@@ -1278,7 +1300,7 @@ mod tests {
     fn loads_search_example() {
         let w = load(SEARCH).unwrap();
         let action = w.action.unwrap();
-        assert_eq!(action.hotkey, parse_hotkey("Alt+Shift+Space").unwrap());
+        assert_eq!(action.hotkey, parse_hotkey("Alt+Space").unwrap());
         assert_eq!(
             action.web.as_deref(),
             Some("https://www.google.com/search?q={query}")
@@ -1352,7 +1374,7 @@ mod tests {
                 "column",
             ),
             // Atajo y URL web.
-            (SEARCH.replace("Alt+Shift+Space", "Space"), "hotkey"),
+            (SEARCH.replace("Alt+Space", "Space"), "hotkey"),
             (SEARCH.replace("https://www", "http://www"), "web"),
             (SEARCH.replace("?q={query}", "?q="), "web"),
             (SEARCH.replace("?q={query}", "?q={query}&r={query}"), "web"),

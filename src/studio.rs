@@ -1,0 +1,237 @@
+//! Harusaka Studio, visto desde el residente.
+//!
+//! Studio (`harusaka-studio.exe`, carpeta `studio/`) es un programa aparte
+//! con WebView2 que se abre y se cierra bajo demanda. No escribe los
+//! archivos de Harusaka: pide el estado y envía órdenes con `WM_COPYDATA`, y
+//! el residente las valida y las ejecuta, igual que las del menú de un
+//! widget. Así `escritorio.json` tiene un único escritor.
+//!
+//! - Studio → residente, `dwData` = [`COPY_COMMAND`]: una orden en JSON
+//!   (ver [`Command`]), con la ventana de Studio en `wParam`.
+//! - Residente → Studio, `dwData` = [`COPY_STATE`]: el estado en JSON, como
+//!   respuesta a `{"cmd": "state"}`.
+//! - Residente → Studio, [`CHANGED_MSG`]: algo cambió (se movió un widget, se
+//!   recargó…); Studio vuelve a pedir el estado.
+
+use serde_json::Value;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, FindWindowW, PostMessageW, SMTO_ABORTIFHUNG,
+    SendMessageTimeoutW, WM_APP, WM_COPYDATA,
+};
+use windows::core::{PCWSTR, w};
+
+/// Clase de la ventana de Studio.
+pub const STUDIO_CLASS: PCWSTR = w!("HarusakaStudio");
+/// Ejecutable de Studio, junto a `harusaka.exe`.
+const STUDIO_EXE: &str = "harusaka-studio.exe";
+/// Orden de Studio («HST1»).
+pub const COPY_COMMAND: usize = 0x4853_5431;
+/// Estado para Studio («HST2»).
+pub const COPY_STATE: usize = 0x4853_5432;
+/// Aviso a Studio de que el estado cambió (mensaje de su ventana).
+pub const CHANGED_MSG: u32 = WM_APP + 1;
+/// Tamaño máximo de una orden.
+pub const MAX_COMMAND: usize = 4096;
+
+/// Una orden de Studio. Las copias se nombran por índice y carpeta del
+/// widget, para no tocar otra si el escritorio cambió entre medias.
+#[derive(Debug, PartialEq)]
+pub enum Command {
+    State,
+    /// Cambiar un ajuste de una copia (`value`: un lugar o el id de una
+    /// opción; lo valida la declaración del widget).
+    Set {
+        copy: usize,
+        widget: String,
+        setting: String,
+        value: Value,
+    },
+    /// Añadir una copia más del widget (de la copia `copy`, o de la última).
+    Add {
+        widget: String,
+        copy: Option<usize>,
+    },
+    Remove {
+        copy: usize,
+        widget: String,
+    },
+    /// Mover una copia a `(x, y)`, en píxeles de pantalla.
+    Move {
+        copy: usize,
+        widget: String,
+        x: i32,
+        y: i32,
+    },
+    Lock(bool),
+    /// Cambiar el atajo de un widget de acción (`keys` como en
+    /// `action.hotkey`, p. ej. "Ctrl+Alt+K"), o volver al suyo con `None`.
+    Hotkey {
+        widget: String,
+        keys: Option<String>,
+    },
+    /// Quitar el widget entero (Studio ya pidió confirmación).
+    Uninstall {
+        widget: String,
+    },
+}
+
+pub fn parse_command(data: &[u8]) -> Option<Command> {
+    if data.len() > MAX_COMMAND {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(data).ok()?;
+    let text = |k: &str| v.get(k)?.as_str().map(str::to_owned);
+    let index = |k: &str| usize::try_from(v.get(k)?.as_u64()?).ok();
+    let coord = |k: &str| i32::try_from(v.get(k)?.as_i64()?).ok();
+    Some(match v.get("cmd")?.as_str()? {
+        "state" => Command::State,
+        "set" => Command::Set {
+            copy: index("copy")?,
+            widget: text("widget")?,
+            setting: text("setting")?,
+            value: v.get("value")?.clone(),
+        },
+        "add" => Command::Add {
+            widget: text("widget")?,
+            copy: index("copy"),
+        },
+        "remove" => Command::Remove {
+            copy: index("copy")?,
+            widget: text("widget")?,
+        },
+        "move" => Command::Move {
+            copy: index("copy")?,
+            widget: text("widget")?,
+            x: coord("x")?,
+            y: coord("y")?,
+        },
+        "lock" => Command::Lock(v.get("on")?.as_bool()?),
+        "hotkey" => Command::Hotkey {
+            widget: text("widget")?,
+            keys: match v.get("keys")? {
+                Value::Null => None,
+                k => Some(k.as_str()?.to_owned()),
+            },
+        },
+        "uninstall" => Command::Uninstall {
+            widget: text("widget")?,
+        },
+        _ => return None,
+    })
+}
+
+/// Abre Studio (o lo trae delante si ya está abierto: lo hace Studio).
+pub fn spawn() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let studio = exe.with_file_name(STUDIO_EXE);
+    if !studio.is_file() {
+        return Err(format!("No se encontró {}", studio.display()));
+    }
+    // El residente acaba de recibir el clic: cede a Studio el primer plano.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    std::process::Command::new(studio)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Avisa a Studio, si está abierto, de que el estado cambió.
+pub fn notify() {
+    unsafe {
+        if let Ok(studio) = FindWindowW(STUDIO_CLASS, None) {
+            let _ = PostMessageW(Some(studio), CHANGED_MSG, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Envía el estado a la ventana de Studio `to`. Con tiempo máximo: si Studio
+/// no responde, el residente no se queda esperando.
+pub fn send_state(to: HWND, state: &str) {
+    // Solo a la ventana de Studio, no a cualquiera que la nombre en `wParam`.
+    let is_studio = unsafe { FindWindowW(STUDIO_CLASS, None) }.is_ok_and(|s| s == to);
+    if !is_studio {
+        return;
+    }
+    let cds = COPYDATASTRUCT {
+        dwData: COPY_STATE,
+        cbData: state.len() as u32,
+        lpData: state.as_ptr() as *mut _,
+    };
+    unsafe {
+        SendMessageTimeoutW(
+            to,
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(&cds as *const _ as isize),
+            SMTO_ABORTIFHUNG,
+            2000,
+            None,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_commands() {
+        let p = |s: &str| parse_command(s.as_bytes());
+        assert_eq!(p(r#"{"cmd": "state"}"#), Some(Command::State));
+        assert_eq!(
+            p(r#"{"cmd": "lock", "on": true}"#),
+            Some(Command::Lock(true))
+        );
+        assert_eq!(
+            p(r#"{"cmd": "add", "widget": "clock"}"#),
+            Some(Command::Add {
+                widget: "clock".into(),
+                copy: None
+            })
+        );
+        assert_eq!(
+            p(r#"{"cmd": "move", "copy": 1, "widget": "clock", "x": -20, "y": 40}"#),
+            Some(Command::Move {
+                copy: 1,
+                widget: "clock".into(),
+                x: -20,
+                y: 40
+            })
+        );
+        assert!(matches!(
+            p(
+                r#"{"cmd": "set", "copy": 0, "widget": "weather", "setting": "units", "value": "imperial"}"#
+            ),
+            Some(Command::Set { .. })
+        ));
+        assert_eq!(
+            p(r#"{"cmd": "hotkey", "widget": "search", "keys": "Ctrl+Alt+K"}"#),
+            Some(Command::Hotkey {
+                widget: "search".into(),
+                keys: Some("Ctrl+Alt+K".into())
+            })
+        );
+        assert_eq!(
+            p(r#"{"cmd": "hotkey", "widget": "search", "keys": null}"#),
+            Some(Command::Hotkey {
+                widget: "search".into(),
+                keys: None
+            })
+        );
+        for bad in [
+            r#"{"cmd": "nope"}"#,
+            r#"{"cmd": "hotkey", "widget": "search"}"#,
+            r#"{"cmd": "hotkey", "widget": "search", "keys": 3}"#,
+            r#"{"cmd": "remove", "copy": -1, "widget": "clock"}"#,
+            r#"{"cmd": "set", "copy": 0, "widget": "w"}"#,
+            "no",
+        ] {
+            assert_eq!(p(bad), None, "{bad}");
+        }
+        assert_eq!(parse_command(&vec![b' '; MAX_COMMAND + 1]), None);
+    }
+}

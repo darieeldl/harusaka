@@ -13,6 +13,9 @@
 //! `bloqueado` (opcional) impide mover los widgets arrastrándolos.
 //! `ajustes` (opcional) son los ajustes de esa copia (ver `settings`), p. ej.
 //! `{"city": {"name": "Lima", "lat": -12.0464, "lon": -77.0428}, "units": "metric"}`.
+//! `atajos` (opcional) son los atajos de teclado que el usuario eligió para
+//! los widgets de acción, por carpeta: `{"search": "Ctrl+Alt+K"}`. Se validan
+//! al usarlos; sin uno, vale el `action.hotkey` del widget.
 
 use std::path::Path;
 
@@ -27,6 +30,8 @@ pub struct Saved {
     /// Los widgets no se mueven al arrastrarlos.
     pub locked: bool,
     pub copies: Vec<Placement>,
+    /// Atajos elegidos por el usuario (`"atajos"`), por carpeta del widget.
+    pub hotkeys: Map<String, Value>,
 }
 
 /// Nombre del archivo, dentro de la carpeta de widgets.
@@ -94,12 +99,32 @@ fn parse(src: &str) -> Result<Saved, String> {
         })
         .take(MAX_WIDGETS)
         .collect();
-    Ok(Saved { locked, copies })
+    let hotkeys = v
+        .get("atajos")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter(|(k, v)| !k.is_empty() && v.is_string())
+                .take(MAX_WIDGETS)
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Saved {
+        locked,
+        copies,
+        hotkeys,
+    })
 }
 
 /// Escribe el archivo entero. Primero a un temporal y luego se renombra:
 /// un corte a mitad no deja un archivo a medias.
-pub fn write(path: &Path, copies: &[Placement], locked: bool) -> std::io::Result<()> {
+pub fn write(
+    path: &Path,
+    copies: &[Placement],
+    locked: bool,
+    hotkeys: &Map<String, Value>,
+) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
         .map(|c| {
@@ -114,13 +139,15 @@ pub fn write(path: &Path, copies: &[Placement], locked: bool) -> std::io::Result
             o
         })
         .collect();
-    // `bloqueado` solo se escribe si está puesto: sin él, el archivo es
-    // igual que antes.
-    let doc = if locked {
-        json!({ "bloqueado": true, "copias": list })
-    } else {
-        json!({ "copias": list })
-    };
+    // `bloqueado` y `atajos` solo se escriben si hacen falta: sin ellos, el
+    // archivo es igual que antes.
+    let mut doc = json!({ "copias": list });
+    if locked {
+        doc["bloqueado"] = json!(true);
+    }
+    if !hotkeys.is_empty() {
+        doc["atajos"] = Value::Object(hotkeys.clone());
+    }
     let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
@@ -249,6 +276,9 @@ mod tests {
                 .unwrap()
                 .locked
         );
+        // Los atajos que no son texto se ignoran.
+        let saved = parse(r#"{"copias": [], "atajos": {"search": "Alt+Space", "x": 3}}"#).unwrap();
+        assert_eq!(saved.hotkeys.len(), 1);
         assert!(parse("{}").is_err());
         assert!(parse("no es json").is_err());
     }
@@ -329,11 +359,14 @@ mod tests {
         )
         .unwrap();
         let copies = vec![p("clock", Some((-5, 7))), p("system", None), weather];
-        for locked in [false, true] {
-            write(&path, &copies, locked).unwrap();
+        let hotkeys: Map<String, Value> =
+            serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
+        for (locked, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
+            write(&path, &copies, locked, &hotkeys).unwrap();
             let saved = read(&path).unwrap().unwrap();
             assert_eq!(saved.copies, copies);
             assert_eq!(saved.locked, locked);
+            assert_eq!(saved.hotkeys, hotkeys);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

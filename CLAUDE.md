@@ -17,7 +17,7 @@ Regla de decisión: ¿esto hace más fácil crear un widget bonito, sin gastar R
 
 ## Arquitectura
 - Núcleo: planificador, proveedores de datos, red y caché, cargador de formato, layout y render, ventanas, bandeja del sistema y vigilante de presupuesto.
-- Harusaka Studio (galería y ajustes) es un programa aparte que se abre y se cierra bajo demanda. Puede usar tecnología web porque no es residente.
+- Harusaka Studio (galería y ajustes) es un programa aparte que se abre y se cierra bajo demanda. Puede usar tecnología web porque no es residente. Está en `studio/` (`harusaka-studio.exe`, WebView2 con `wry`). No escribe los archivos de Harusaka: pide el estado y envía órdenes al residente con `WM_COPYDATA`, y el residente las valida (ver `src/studio.rs`).
 - Los widgets son archivos `.hwidget` (zip con `widget.json`, `assets/` y `preview.png`). Sin scripts en v0 y sin código nativo de terceros.
 - Permisos explícitos por widget (dominios de red). Todo lo demás queda bloqueado.
 - Todo widget puede ir pegado al escritorio. Solo los de acción (buscador, notas rápidas) pueden aparecer encima con un atajo.
@@ -148,5 +148,13 @@ Ajustes por copia (`settings`: `place` y `choice`; guardados en `escritorio.json
 - Binario: 717.312 B (+42 KB). Sin dependencias nuevas.
 - Probado con dos copias del clima a la vez (Madrid en °C, Lima en °F): cada una con su URL, su petición y su caché.
 - Con «Ciudad…» (proceso hijo `--pick-place` y manifiesto de Common Controls 6), otra tanda alterna main (`fd316c9`) / rama, 1 reloj + 1 monitor: main 4.920 y 4.944 KB; rama 4.648 y 4.752 KB; con el clima, 5.232 y 5.112 KB. CPU: main 1,49 y 1,53 M ciclos/s; rama 1,69 y 1,58 M; con el clima, 1,59 y 1,47 M. Los mismos 40 módulos: **el manifiesto no cuesta nada al residente**. Binario: 745.472 B (+28 KB sobre la tanda anterior).
+
+Harusaka Studio, primera versión (programa aparte `harusaka-studio.exe` con WebView2; Galería, Mis widgets con el escritorio en miniatura y Ajustes; «Abrir Harusaka Studio» en la bandeja), build release, 96 ppp, Windows 11, 19-12-2026:
+- Residente, tanda alterna main (`b9afccc`) / rama con Studio cerrado, 1 reloj + 1 monitor, conjunto de trabajo privado a los 60 s: main 4.752 y 4.908 KB; rama 4.804 y 4.704 KB; con el clima, 5.312 y 5.244 KB. CPU: main 1,54 y 1,56 M ciclos/s; rama 1,50 y 1,46 M. Los mismos 40 módulos. **Con Studio cerrado no hay coste.**
+- Studio abierto: ~91 MB de conjunto de trabajo privado entre 7 procesos (Studio y los de WebView2), solo mientras está abierto. Al cerrarlo no queda ninguno.
+- Binarios: `harusaka.exe` 773.632 B (+28 KB: protocolo con Studio y las vistas previas del reloj y el buscador, que ahora se crean con la carpeta); `harusaka-studio.exe` 481.792 B. Dependencias nuevas solo en Studio: `wry` 0.58 (sin funciones por defecto, solo `os-webview`) y `raw-window-handle`. El residente activa `preserve_order` de `serde_json` (usa `indexmap`, que ya traía `zip`): las opciones de un ajuste salen en el orden del autor.
+- Lecciones:
+  - `serde_json` sin `preserve_order` ordena las claves: «°F · mph» salía antes que «°C · km/h».
+  - Con la política de seguridad de la página (`style-src 'self'`), los atributos `style=""` no se aplican: los estilos van en `style.css` y las posiciones se ponen desde JS (`element.style`).
 
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
