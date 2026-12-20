@@ -63,7 +63,12 @@
     - la versión, el estado («Tienes la última versión (comprobado hoy a las…)», «Hay una versión nueva», «No se pudo comprobar»);
     - un botón «Buscar ahora», que pasa a «Descargar x.y.z» cuando la hay. El botón lo pidió el usuario a criterio de Claude; se añadió porque cuesta poco y deja comprobarlo sin esperar al día siguiente;
     - un interruptor «Avisar de versiones nuevas» (`"versiones": false` en `escritorio.json`), porque es una conexión que el usuario no pidió.
-  - Probado: el hijo contra GitHub (1,2 s, guarda 0.1.0) y la pantalla de Ajustes en sus cuatro estados. Pendiente: probar el aviso de Windows con una copia que se hace pasar por la 0.0.9, y la medición; las dos necesitan cerrar un momento el Harusaka del usuario.
+  - Probado el 20-12-2026:
+    - el hijo contra GitHub: 1,2 s, guarda 0.1.0;
+    - la pantalla de Ajustes en sus cuatro estados;
+    - con una copia compilada como 0.0.9: «Buscar ahora» encuentra la 0.1.0 y Windows registra el aviso; una segunda búsqueda no repite el aviso; apagar y encender escribe y quita `"versiones": false`; no queda ningún hijo.
+  - Lección: con `NIIF_USER | NIIF_LARGE_ICON` y el icono pequeño de la bandeja en `hBalloonIcon`, Windows acepta la llamada pero no muestra ni registra el aviso. Sin icono propio (`NIIF_NONE`) funciona, y Windows 11 ya pone el icono y el nombre de la aplicación.
+  - Medido el 20-12-2026 (tanda alterna main `4a4581f` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s; la primera comprobación es a los 3 min, fuera de la medida): main 4.768 y 4.736 KB, 1,93 y 1,81 M ciclos/s; rama 4.788 y 4.972 KB, 1,97 y 1,83 M ciclos/s. Los mismos 40 módulos: **sin coste**. Binario: 858.624 B (+9 KB). Sin dependencias nuevas.
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
 
 ## Siguiente, en orden

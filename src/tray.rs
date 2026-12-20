@@ -89,14 +89,13 @@ impl Tray {
         }
     }
 
-    /// Aviso de Windows junto al icono (una notificación en Windows 11), con
-    /// el icono de Harusaka. No suena y respeta el modo «No molestar». El clic
+    /// Aviso de Windows junto al icono (una notificación en Windows 11, que ya
+    /// lleva el icono y el nombre de Harusaka). No suena y respeta el modo «No molestar». El clic
     /// llega como `NIN_BALLOONUSERCLICK`.
     pub fn notify(&self, title: &str, text: &str) {
         let mut d = self.data();
         d.uFlags = NIF_INFO;
-        d.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
-        d.hBalloonIcon = self.icon;
+        d.dwInfoFlags = NIIF_NONE | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
         let put = |dst: &mut [u16], s: &str| {
             let room = dst.len() - 1;
             for (d, c) in dst.iter_mut().zip(s.encode_utf16().take(room)) {
