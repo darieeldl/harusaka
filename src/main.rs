@@ -987,6 +987,13 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 LRESULT(0)
             }
+            // Se cierra la sesión, o el instalador (con el gestor de reinicio
+            // de Windows) pide cerrar Harusaka para actualizarlo: se sale
+            // como con «Salir».
+            WM_ENDSESSION if wp.0 != 0 => {
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
             WM_DESTROY => {
                 PostQuitMessage(0);
                 LRESULT(0)

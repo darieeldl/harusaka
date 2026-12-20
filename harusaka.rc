@@ -1,0 +1,3 @@
+// Recursos de harusaka.exe: el icono (ver `assets/harusaka.ico` y
+// `tray::tests::write_icon`). El manifiesto va aparte (ver `build.rs`).
+1 ICON "assets/harusaka.ico"

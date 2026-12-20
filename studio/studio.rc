@@ -1,0 +1,3 @@
+// Recursos de harusaka-studio.exe: el mismo icono que Harusaka (la ventana
+// lo carga con `LoadIconW(instance, 1)`).
+1 ICON "../assets/harusaka.ico"

@@ -43,7 +43,15 @@
 ## En curso
 - **Instalable** (rama `instalable`, 20-12-2026): que Harusaka se pueda usar a diario y compartir.
   - **Iniciar con Windows** (hecho, probado): interruptor en Studio > Ajustes. Lo escribe el residente en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (sin administrador; Windows lo enseña en Configuración > Aplicaciones > Inicio), apuntando a este `harusaka.exe`. Una entrada que apunta a otra copia cuenta como apagado.
-  - **Instalador** (siguiente): para el usuario, sin administrador. Copia Harusaka y Studio a la carpeta de programas del usuario, acceso en el menú Inicio, asociación de `.hwidget` y desinstalación desde Configuración > Aplicaciones.
+  - **Instalador** (hecho, probado): `installer/build.ps1` compila y crea `dist\Harusaka-<versión>-instalador.exe` (2,8 MB) con Inno Setup 6 (`installer/harusaka.iss`). Decisiones técnicas:
+    - **Inno Setup** y no un instalador propio: herramienta probada para lo delicado (actualizar encima, desinstalar, asociaciones, entrada en Aplicaciones). Solo se usa al compilar: no entra en Harusaka.
+    - **Para el usuario, sin administrador**: `%LOCALAPPDATA%\Programs\Harusaka`, registro en `HKCU`. Una sola pantalla (iniciar con Windows, marcada) y el idioma de Windows. Estilo oscuro/claro según Windows.
+    - Antes de copiar o desinstalar cierra Harusaka y Studio con `WM_CLOSE` (como «Salir»); Harusaka además atiende `WM_ENDSESSION`, que envía el gestor de reinicio de Windows.
+    - Al desinstalar: borra las cachés (`%LOCALAPPDATA%\Harusaka`), quita la entrada de inicio (también si se activó desde Studio) y la asociación de `.hwidget` solo si sigue siendo la suya; pregunta si borrar también los widgets (por defecto, no).
+    - **Icono**: `assets/harusaka.ico`, el mismo dibujo que el de la bandeja, generado con `cargo test --release write_icon -- --ignored` (también las imágenes del instalador). Va dentro de los dos ejecutables (`embed-resource`, dependencia solo de compilación; +43 KB cada uno). Provisional: el usuario decide el icono definitivo.
+    - Probado (20-12-2026): instalar (1 s), actualizar encima con Harusaka abierto (lo cierra), desinstalar (conserva los widgets), la asociación de `.hwidget` (se respeta otra elegida después) y sin la tarea de inicio. Instalado ocupa 6,3 MB, casi todo el desinstalador de Inno Setup (Harusaka 849 KB, Studio 566 KB).
+  - Medido el 20-12-2026 (tanda alterna main `2d435ac` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): main 4.384 y 4.432 KB, 1,57 y 1,55 M ciclos/s; rama 4.268 y 4.368 KB, 1,50 y 1,44 M ciclos/s. Los mismos 40 módulos: **sin coste**.
+  - Siguiente: firmar los ejecutables y el instalador (ver «Fuera del código»).
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
 
 ## Siguiente, en orden
@@ -59,11 +67,10 @@
 - Escalado con dos monitores de escalas distintas (hoy se usa la del principal para todos).
 
 ## Fuera del código
-- Firma de código, por Smart App Control.
+- Firma de código, por Smart App Control (bloquea los programas sin firma, sin excepciones por programa). Opciones vistas el 20-12-2026: SignPath Foundation (gratis para código abierto, hay que solicitarlo y pueden rechazar proyectos pequeños; firma como «SignPath Foundation»), Certum para código abierto (unos 69 € el primer año y 29 €/año, precio sin confirmar), Azure Artifact Signing (unos 10 $/mes; para particulares, solo EE. UU. y Canadá). Propuesto: solicitar SignPath al publicar la primera versión en GitHub. Lo decide el usuario (gasto).
 - Comprobar la marca «Harusaka» en INDECOPI.
 
 ## Fase 3 (más adelante)
-- Instalador de Harusaka que asocie `.hwidget` con `harusaka.exe`, para instalar widgets con doble clic. Hoy hay que abrirlos con Harusaka a mano, arrastrarlos sobre el ejecutable o usar «Instalar widget…».
 - Galería estilo Workshop:
   - Instalar con un clic.
   - Actualizaciones automáticas.
