@@ -8,7 +8,10 @@
 //! ```
 //!
 //! `widget` es el nombre de la carpeta del widget; `x` e `y`, la esquina
-//! superior izquierda en píxeles de pantalla. Una copia sin posición (nunca
+//! superior izquierda en píxeles de pantalla, con la escala `escala` (1 =
+//! 100 %). Si al cargar la escala es otra, las posiciones se multiplican por
+//! la proporción: los widgets crecen y la distribución se mantiene. Sin
+//! `escala` (archivos de antes), la actual. Una copia sin posición (nunca
 //! movida) se apila sola a la derecha, como antes de existir este archivo.
 //! `bloqueado` (opcional) impide mover los widgets arrastrándolos.
 //! `ajustes` (opcional) son los ajustes de esa copia (ver `settings`), p. ej.
@@ -32,6 +35,23 @@ pub struct Saved {
     pub copies: Vec<Placement>,
     /// Atajos elegidos por el usuario (`"atajos"`), por carpeta del widget.
     pub hotkeys: Map<String, Value>,
+    /// Escala con la que se guardaron las posiciones (`"escala"`).
+    pub scale: Option<f32>,
+}
+
+impl Saved {
+    /// Pasa las posiciones a la escala `to`, si se guardaron con otra.
+    pub fn rescale(&mut self, to: f32) {
+        let Some(from) = self.scale.filter(|&f| (f - to).abs() > 0.001) else {
+            return;
+        };
+        let k = to / from;
+        let at = |v: i32| (v as f32 * k).round() as i32;
+        for c in &mut self.copies {
+            c.pos = c.pos.map(|(x, y)| (at(x), at(y)));
+        }
+        self.scale = Some(to);
+    }
 }
 
 /// Nombre del archivo, dentro de la carpeta de widgets.
@@ -110,10 +130,16 @@ fn parse(src: &str) -> Result<Saved, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let scale = v
+        .get("escala")
+        .and_then(Value::as_f64)
+        .filter(|s| (0.5..=5.0).contains(s))
+        .map(|s| s as f32);
     Ok(Saved {
         locked,
         copies,
         hotkeys,
+        scale,
     })
 }
 
@@ -124,6 +150,7 @@ pub fn write(
     copies: &[Placement],
     locked: bool,
     hotkeys: &Map<String, Value>,
+    scale: f32,
 ) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
@@ -141,7 +168,7 @@ pub fn write(
         .collect();
     // `bloqueado` y `atajos` solo se escriben si hacen falta: sin ellos, el
     // archivo es igual que antes.
-    let mut doc = json!({ "copias": list });
+    let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if locked {
         doc["bloqueado"] = json!(true);
     }
@@ -362,12 +389,39 @@ mod tests {
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
         for (locked, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
-            write(&path, &copies, locked, &hotkeys).unwrap();
+            write(&path, &copies, locked, &hotkeys, 1.25).unwrap();
             let saved = read(&path).unwrap().unwrap();
+            assert_eq!(saved.scale, Some(1.25));
             assert_eq!(saved.copies, copies);
             assert_eq!(saved.locked, locked);
             assert_eq!(saved.hotkeys, hotkeys);
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rescales_positions() {
+        let mut s =
+            parse(r#"{"copias": [{"widget": "clock", "x": 503, "y": 10}, {"widget": "clock"}]}"#)
+                .unwrap();
+        // Sin `escala` (archivo de antes): se queda como está.
+        assert_eq!(s.scale, None);
+        s.rescale(1.25);
+        assert_eq!(s.copies[0].pos, Some((503, 10)));
+        // Guardado al 100 %, ahora al 125 %: todo crece en proporción.
+        s.scale = Some(1.0);
+        s.rescale(1.25);
+        assert_eq!(
+            (s.copies[0].pos, s.copies[1].pos, s.scale),
+            (Some((629, 13)), None, Some(1.25))
+        );
+        // Y de vuelta.
+        s.rescale(1.0);
+        assert_eq!(s.copies[0].pos, Some((503, 10)));
+        // Una escala fuera de rango se ignora.
+        assert_eq!(
+            parse(r#"{"copias": [], "escala": 40}"#).unwrap().scale,
+            None
+        );
     }
 }

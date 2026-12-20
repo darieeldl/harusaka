@@ -198,6 +198,8 @@ pub struct App {
     desk_path: Option<PathBuf>,
     /// Atajos elegidos por el usuario, por carpeta (ver `desk`).
     hotkeys: Map<String, Value>,
+    /// Escala de las posiciones de `desk` en memoria (la de la última carga).
+    desk_scale: f32,
     /// Hay un fondo animado (el aviso de ventana activa lo vigila).
     live: bool,
     /// Comprobaciones del modo juego que quedan tras cambiar de ventana.
@@ -244,6 +246,7 @@ impl App {
     }
 
     pub fn new(host: HWND, gfx: Gfx) -> Self {
+        let desk_scale = gfx.scale();
         Self {
             host,
             gfx,
@@ -253,6 +256,7 @@ impl App {
             desk: Vec::new(),
             desk_path: None,
             hotkeys: Map::new(),
+            desk_scale,
             live: false,
             game_checks: 0,
             search: None,
@@ -335,8 +339,19 @@ impl App {
                 locked: locked(),
                 copies: std::mem::take(&mut self.desk),
                 hotkeys: std::mem::take(&mut self.hotkeys),
+                scale: Some(self.desk_scale),
             }),
         };
+        // Posiciones guardadas con otra escala: se pasan a la de ahora (y se
+        // vuelven a guardar abajo, ya con ella).
+        let mut saved = saved;
+        let now_scale = self.gfx.scale();
+        let rescaled = saved.as_mut().is_some_and(|s| {
+            let before = s.scale;
+            s.rescale(now_scale);
+            before != Some(now_scale)
+        });
+        self.desk_scale = now_scale;
         self.hotkeys = saved
             .as_ref()
             .map(|s| s.hotkeys.clone())
@@ -380,7 +395,7 @@ impl App {
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         self.desk_path = desk_path;
-        if saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
+        if rescaled || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
         }
 
@@ -1009,7 +1024,7 @@ impl App {
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
         if let Some(p) = &self.desk_path {
-            let _ = desk::write(p, &self.desk, locked(), &self.hotkeys);
+            let _ = desk::write(p, &self.desk, locked(), &self.hotkeys, self.desk_scale);
         }
         crate::studio::notify();
     }

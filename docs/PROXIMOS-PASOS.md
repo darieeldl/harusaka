@@ -36,7 +36,7 @@
     - La lista de zonas con sus nombres en el idioma del usuario la lee Studio del registro, no el residente (cargaría `tzres.dll`). El residente solo comprueba que la clave existe.
     - Se elige en Studio (buscando por ciudad, sin tildes, o por desfase). El menú del widget («Zona horaria: Lima…») abre Studio con esa copia elegida (`--focus`, o `COPY_FOCUS` si ya está abierto) en vez de otra ventana propia como «Ciudad…».
   - **Cachés de red sin uso** (hecho, probado): al cargar los widgets se borran las de `%LOCALAPPDATA%\Harusaka\red` que no usa ninguna fuente, si tienen más de 2 min (un hijo puede estar escribiendo).
-  - **Escalado** (hecho, falta probarlo a 125 % y 150 %): la escala se lee del monitor principal (`GetDpiForMonitor`) y no de `GetDpiForSystem`, que se queda con la del inicio de sesión. Al cambiarla (`WM_DPICHANGED`, `WM_DISPLAYCHANGE`), Harusaka rehace el dibujo, los widgets y el icono de la bandeja sin reiniciarse. La ventana de «Ciudad…» usa la escala de su monitor.
+  - **Escalado** (hecho, probado el 20-12-2026 a 100 → 125 → 150 → 100 % con Harusaka en marcha): la escala se lee del monitor principal (`GetDpiForMonitor`) y no de `GetDpiForSystem`, que se queda con la del inicio de sesión. Al cambiarla (`WM_DPICHANGED`, `WM_DISPLAYCHANGE`), Harusaka rehace el dibujo, los widgets y el icono de la bandeja sin reiniciarse. La ventana de «Ciudad…» usa la escala de su monitor. Las posiciones de `escritorio.json` se guardan con su escala (`escala`) y se pasan a la nueva en proporción: sin eso, los widgets, al crecer, se solapaban. Comprobado: widgets, buscador (840 px de ancho = 560 × 1,5) y «Ciudad…» nítidos y a su tamaño; al volver al 100 %, todo en su sitio (±1 px de redondeo).
   - **Studio más ligero en disco** (hecho, falta medirlo con Studio cerrado): WebView2 sin actualizar componentes ni caché de sombreadores, caché de disco de 1 MB, y al abrir se borran restos que Studio no usa (filtros de anuncios, voz, separación silábica…). Antes: 37 MB en disco y 54 MB de memoria con Studio abierto.
   - Medido el 20-12-2026 (tanda alterna main `2d79b20` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): main 4.860 y 4.904 KB, 2,00 y 1,85 M ciclos/s; rama 4.820 y 4.788 KB, 1,83 y 2,01 M ciclos/s. Los mismos 40 módulos: **sin coste**. Binarios: `harusaka.exe` 798.208 B (+14 KB), `harusaka-studio.exe` 518.656 B (+31 KB). Sin dependencias nuevas (característica `Win32_System_Time` en el motor y `Win32_System_Registry` en Studio).
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
@@ -48,7 +48,7 @@
 ## Medidas que necesitan otro equipo o cambiar la pantalla
 - Monitor en el que aparece el buscador (el del ratón), con dos monitores.
 - Glass (fondo estático y animado) en monitores secundarios: hoy solo el principal; un widget en otro monitor usa el panel liso. Se hace cuando haya un equipo con dos monitores para probarlo (el usuario no tiene segundo monitor).
-- Escalado al 125 % y al 150 %: ya no necesita otro equipo; ver «En curso».
+- Escalado con dos monitores de escalas distintas (hoy se usa la del principal para todos).
 
 ## Fuera del código
 - Firma de código, por Smart App Control.
