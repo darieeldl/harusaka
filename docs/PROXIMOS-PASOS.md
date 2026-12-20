@@ -26,13 +26,19 @@
 - Proveedor de red `http-json` (probado a mano, sin coste para quien no lo usa): clima y otros datos de internet, con permisos por dominio (`permissions.network`) que se enseñan al instalar. La petición la hace un proceso hijo (`--fetch`) con WinHTTP; el residente solo lee una caché pequeña en disco. Ejemplo: `examples/weather` (Open-Meteo, sin clave; ciudad fija por ahora, ver «Siguiente»).
 
 ## En curso
-- Nada. Siguiente: elegir entre los puntos de abajo.
+- **Ajustes por copia, en el motor** (rama `ajustes-por-copia`): `settings` en el formato (`place` y `choice`, ver `docs/hwidget-v0.md` §4.2), guardados por copia en `escritorio.json`, usables en textos y en la `url` de `http-json` (solo después del dominio). En el menú del widget: los `choice` como submenú (p. ej. °C / °F) y los `place` con «Ciudad: Madrid…», que abre una ventana para buscar la ciudad por su nombre (proceso hijo `--pick-place`, buscador de Open-Meteo; pedido por el usuario el 19-12-2026). Studio hará lo mismo con su diseño. El clima de ejemplo ya los usa. Falta: probarlo a mano.
 
 ## Siguiente, en orden
 1. **Prueba de memoria de unas 3 h** (pendiente; se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
-2. **Ajustes por copia** (p. ej. dos relojes con zonas horarias distintas; las copias ya existen, ver «Hecho»): amplía el formato (ajustes que declara el widget y que usan sus fuentes) y el proveedor `time`. Se diseña aparte, junto con Studio.
-   - **Elegir la ciudad del clima** (pedido por el usuario, 19-12-2026): hoy el ejemplo trae Madrid fija en la URL. Cada copia debe poder tener su ciudad: un ajuste que declara el widget (p. ej. latitud y longitud) y que se sustituye en la `url`, elegido en Studio buscando la ciudad por nombre (el buscador de ciudades de Open-Meteo, `geocoding-api.open-meteo.com`, lo usaría Studio, no el residente). El nombre que se ve en el widget sale del mismo ajuste.
-3. **Harusaka Studio** (galería y ajustes). Decidido con el usuario (19-12-2026): un programa aparte con tecnología web (WebView2), que para el usuario es una sola app con Harusaka: se abre desde la bandeja, no gasta nada cerrado y unos 100–150 MB solo mientras está abierto. Antes de programarlo, enseñar al usuario 2 o 3 maquetas visuales para elegir.
+2. **Lo que falta de los ajustes por copia** (el motor ya los tiene, ver «En curso»):
+   - Preguntar la ciudad al instalar el clima (hoy sale la de por defecto hasta elegir otra) y un botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP).
+   - Zona horaria por copia del reloj (p. ej. dos relojes de ciudades distintas): un ajuste más y cambios en el proveedor `time`.
+   - Cachés de red que ya nadie usa (al cambiar de ciudad queda el archivo de la anterior, ~50 B): borrarlas de vez en cuando.
+3. **Harusaka Studio** (galería y ajustes). Decidido con el usuario (19-12-2026): un programa aparte con tecnología web (WebView2), que para el usuario es una sola app con Harusaka: se abre desde la bandeja, no gasta nada cerrado y unos 100–150 MB solo mientras está abierto.
+   - **Diseño elegido** (19-12-2026, maqueta «D · La mezcla», https://claude.ai/artifact/Dnio123ydLEMgG2YTYn4Pu): de entre tres direcciones (A Fluent oscuro, B escaparate luminoso, C escritorio editable), el usuario aprobó la mezcla, «sólida y fácil de entender».
+     - Marco de A: estilo Windows 11 oscuro, menú lateral con Galería, Mis widgets y Ajustes, acento rosa. Que no parezca salir de Windows.
+     - Galería: un destacado sobrio arriba (idea de B), categorías y tarjetas con la vista real de cada widget, su peso aproximado y, si usa internet, a qué dominio se conecta.
+     - Mis widgets: el escritorio en miniatura de C; clic en un widget abre sus ajustes al lado (ciudad, unidades, copias, permisos); «Bloquear posición» y «Añadir widget» arriba. La complejidad solo aparece aquí, para quien quiere personalizar.
 
 ## Medidas que necesitan otro equipo o cambiar la pantalla
 - Monitor en el que aparece el buscador (el del ratón), con dos monitores.

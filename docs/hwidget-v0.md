@@ -158,6 +158,7 @@ esté vacía) no la toca.
 | `surface`     | texto   | no          | Fondo del widget. `glass` (por defecto): panel oscuro translúcido con esquinas redondeadas y borde sutil. Previstos: `solid`, `none`. |
 | `permissions` | objeto  | no          | Ver §6. Sin esta clave, el widget no tiene acceso a red. |
 | `data`        | objeto  | no          | Fuentes de datos con nombre (§4). |
+| `settings`    | objeto  | no          | Lo que cada copia puede ajustar, como la ciudad o las unidades (§4.2). |
 | `ui`          | nodo    | sí          | Raíz del árbol de componentes (§3). |
 | `action`      | objeto  | no          | Lo convierte en **widget de acción** (§3.1): no va en el escritorio, sino que aparece encima con un atajo. |
 
@@ -316,7 +317,10 @@ como código del widget.
 
 - `url`: `https://`, hasta 2048 caracteres, sin espacios, puerto, usuario ni
   fragmento (`#`). Su dominio tiene que estar en `permissions.network`; si no,
-  es un error de carga.
+  es un error de carga. Puede llevar ajustes de la copia,
+  `{{settings.city.lat}}` (§4.2), pero solo después del dominio: un ajuste
+  nunca cambia a qué sitio se conecta el widget. Sus valores van codificados
+  para URL.
 - `fields`: de 1 a 32 campos. Cada uno es una ruta (texto) o un objeto:
   - `path`: claves separadas por puntos; en una lista, el índice
     (`daily.temperature_2m_max.0`). Hasta 16 partes.
@@ -338,6 +342,47 @@ el widget lo muestra enseguida, y solo vuelve a pedirse cuando ese dato tiene
 ya la antigüedad de `every`. Si una petición falla (sin conexión, respuesta
 distinta de 200, JSON no válido, más de 256 KB), no se borra nada: el widget
 sigue con el último dato y se reintenta al cabo de `every`.
+
+### 4.2 Ajustes de cada copia: `settings`
+
+Un widget puede declarar qué se puede ajustar en cada copia (la ciudad del
+clima, las unidades…). Cada copia guarda sus valores; dos copias del mismo
+widget pueden mostrar ciudades distintas.
+
+```json
+"settings": {
+  "city": {
+    "type": "place", "label": "Ciudad",
+    "default": { "name": "Madrid", "lat": 40.4168, "lon": -3.7038 }
+  },
+  "units": {
+    "type": "choice", "label": "Unidades", "default": "metric",
+    "options": {
+      "metric":   { "label": "°C · km/h", "temp": "celsius",    "wind_label": "km/h" },
+      "imperial": { "label": "°F · mph",  "temp": "fahrenheit", "wind_label": "mph" }
+    }
+  }
+}
+```
+
+- Se usan como `{{settings.<ajuste>.<campo>}}`, en los textos y en la `url` de
+  `http-json` (§4.1): `{{settings.city.name}}`, `{{settings.units.temp}}`.
+- Tipos:
+  - `place`: un lugar. Campos `name` (hasta 64 caracteres), `lat` (−90 a 90)
+    y `lon` (−180 a 180), escritos con 4 decimales. Se elige en el menú
+    del widget («Ciudad: Madrid…»), buscándola por su nombre en el buscador
+    de ciudades de Open-Meteo, y más adelante en Studio.
+  - `choice`: una opción de una lista fija (hasta 16). Cada opción tiene
+    `label` y los mismos campos de texto (hasta 8, de hasta 64 caracteres);
+    sus campos son `label` y esos. Se elige en el menú del widget (clic
+    derecho) y, más adelante, en Studio.
+- `label` y `default` son obligatorios. Hasta 8 ajustes por widget. Los
+  nombres de ajustes, de opciones y de campos llevan solo letras ASCII,
+  cifras y `_`. `settings` no puede ser el nombre de una fuente de `data`.
+- Los valores de cada copia se guardan en `escritorio.json` (en la carpeta de
+  widgets). Un valor guardado que no encaja con la declaración (otra opción,
+  coordenadas fuera de rango…) se cambia por el de por defecto.
+- Todavía no en los widgets de acción.
 
 ## 5. Estilos y tema
 
@@ -404,6 +449,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Campos de una fuente `http-json`    | 32; rutas de hasta 16 partes; `map` de 64 entradas |
 | Valor de un campo `http-json`       | 256 caracteres (se corta) |
 | Dominios en `permissions.network`   | 16 |
+| `settings`                          | 8 ajustes; 16 opciones por `choice`, con hasta 8 campos; textos de 64 caracteres |
 
 ## 8. Versionado
 
@@ -419,7 +465,8 @@ anteriores que soporte.
 El motor actual implementa lo que usan `examples/clock`, `examples/system`,
 `examples/weather` y `examples/search`: `column`, `row`, `text`, `bar`,
 `ring`, `input`, `list`; los cuatro estilos; `surface: "glass"`; `size`;
-`action`; `permissions.network`; proveedores `time` (`hh`, `mm`, `ss`,
+`action`; `permissions.network`; `settings` (`place` y `choice`);
+proveedores `time` (`hh`, `mm`, `ss`,
 `date_long`), `system` (`cpu`, `mem`, `mem_mb`, `disk_free`) y `http-json`
 con `every`, y `apps`; la carpeta de widgets y la instalación de paquetes
 `.hwidget` (§1). Cualquier otro componente, estilo o proveedor produce un
@@ -427,11 +474,14 @@ error de carga claro («aún no implementado»).
 
 Sobre `http-json`: HTTPS carga en el proceso la pila TLS de Windows, que no
 se descarga después, y una petición puede tardar. Por eso la hace un proceso
-hijo de corta vida, `harusaka.exe --fetch <carpeta del widget> <fuente>`,
-con WinHTTP del sistema (sin dependencias nuevas). El hijo no es un
-descargador genérico: vuelve a leer y validar el `widget.json` de esa
-carpeta, pide solo la URL que declara esa fuente si su dominio tiene permiso,
-y vuelve a comprobar el dominio tras analizar la URL con WinHTTP. Solo HTTPS
+hijo de corta vida, `harusaka.exe --fetch <carpeta del widget> <fuente>
+<ajustes>`, con WinHTTP del sistema (sin dependencias nuevas). El hijo no es
+un descargador genérico: vuelve a leer y validar el `widget.json` de esa
+carpeta, valida los ajustes de la copia (un JSON) contra su declaración como
+hace el residente, pide solo la URL que declara esa fuente, con esos ajustes
+y si su dominio tiene permiso, y vuelve a comprobar el dominio tras analizar
+la URL con WinHTTP. Las copias con los mismos ajustes comparten petición y
+caché. Solo HTTPS
 al puerto 443, TLS 1.2 o 1.3, sin redirecciones ni cookies, con tiempos
 máximos (10 s para resolver, conectar y enviar, y 15 s para recibir). Saca de
 la respuesta solo los campos declarados, ya como texto, los guarda en
@@ -439,6 +489,14 @@ la respuesta solo los campos declarados, ya como texto, los guarda en
 archivo pequeño: el residente no analiza respuestas de la red ni carga TLS.
 La clave depende de la URL y de los campos, así que si el widget cambia no se
 reutilizan datos que ya no le corresponden.
+
+Sobre `place`: el lugar se busca en un proceso hijo de corta vida,
+`harusaka.exe --pick-place`, con su propia ventana (controles de Windows) y
+WinHTTP. Solo se conecta a `geocoding-api.open-meteo.com`, que no hace falta
+declarar en `permissions.network`: lo usa el motor, no el widget, y solo
+cuando el usuario escribe. El lugar elegido llega al residente con
+`WM_COPYDATA`; el residente comprueba que la copia sigue siendo de ese widget
+y que el lugar encaja con el ajuste antes de guardarlo.
 
 Sobre `apps`: leer `shell:AppsFolder` y abrir una aplicación carga en el
 proceso el Shell y el repositorio de aplicaciones de la Store, que Windows no

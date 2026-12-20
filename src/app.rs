@@ -28,12 +28,14 @@ use crate::backdrop::{self, Backdrop};
 use crate::desk::{self, Placement};
 use crate::library::{self, Entry};
 use crate::net::{self, HttpProvider};
+use crate::place;
 use crate::sched::Scheduler;
 use crate::search::{Event, Outcome, Search};
+use crate::settings::{self, Val};
 use crate::sys::SystemProvider;
 use crate::time::TimeProvider;
 use crate::view::{Gfx, View};
-use crate::widget::{Node, Num, Provider, Seg, Style, Widget};
+use crate::widget::{HttpSpec, Node, Num, Provider, Seg, Style, Widget};
 
 pub const TIMER_ID: usize = 1;
 /// Temporizador de un solo disparo para releer el fondo de escritorio tras
@@ -129,6 +131,8 @@ struct Instance {
     copy: usize,
     /// Hueco compartido de cada fuente del widget (`None` si no la usa).
     slot_of: Vec<Option<usize>>,
+    /// Sus ajustes (ver `settings`), ya validados.
+    vals: Vec<Val>,
     win: Window,
 }
 
@@ -342,6 +346,7 @@ impl App {
                     widget: widget.clone(),
                     copy,
                     slot_of: Vec::new(),
+                    vals: settings::values(&widget.settings, &self.desk[copy].settings),
                     win,
                 }),
                 Err(e) => errors.push(format!("{}:\nError de Windows: {e}", path.display())),
@@ -409,17 +414,28 @@ impl App {
     /// por hueco. Los proveedores no usados por nadie no se crean.
     fn start_sources(&mut self) {
         let mut keys: Vec<SlotKey> = Vec::new();
+        // Con `http-json`, la URL de cada copia (con sus ajustes): copias con
+        // la misma URL comparten hueco; una que no se pueda formar, no arranca.
+        let mut http_of: Vec<Vec<Option<HttpSpec>>> = Vec::with_capacity(self.items.len());
         for item in &mut self.items {
+            let specs: Vec<Option<HttpSpec>> = (0..item.widget.sources.len())
+                .map(|i| item.widget.http_for(i, &item.vals))
+                .collect();
             item.slot_of = item
                 .widget
                 .sources
                 .iter()
-                .map(|s| {
-                    let http = s.http.as_ref().map_or(0, net::key);
+                .zip(&specs)
+                .map(|(s, spec)| {
+                    let http = match (s.provider, spec) {
+                        (Provider::HttpJson, None) => return None,
+                        (_, spec) => spec.as_ref().map_or(0, net::key),
+                    };
                     s.used
                         .then(|| slot_for(&mut keys, s.provider, s.every_ms, http))
                 })
                 .collect();
+            http_of.push(specs);
         }
         let items = &self.items;
         self.slots = keys
@@ -429,21 +445,24 @@ impl App {
                 Provider::Time => Running::Time(TimeProvider::new(k.every_ms)),
                 Provider::System => Running::System(SystemProvider::new(k.every_ms)),
                 Provider::HttpJson => {
-                    // La primera fuente de este hueco pone la URL y la carpeta
-                    // del widget; las demás piden lo mismo.
-                    let (item, src) = items
+                    // La primera copia de este hueco pone la URL, la carpeta y
+                    // los ajustes; las demás piden lo mismo.
+                    let (n, i) = items
                         .iter()
-                        .find_map(|it| {
-                            let i = it.slot_of.iter().position(|s| *s == Some(slot))?;
-                            Some((it, &it.widget.sources[i]))
+                        .enumerate()
+                        .find_map(|(n, it)| {
+                            Some((n, it.slot_of.iter().position(|s| *s == Some(slot))?))
                         })
                         .expect("hueco sin fuente");
+                    let item = &items[n];
                     let dir = item.path.parent().unwrap_or(Path::new("")).to_path_buf();
-                    let spec = src.http.clone().expect("http-json sin url");
+                    let spec = http_of[n][i].clone().expect("http-json sin url");
+                    let saved = settings::to_map(&item.widget.settings, &item.vals);
                     Running::Http(Box::new(HttpProvider::new(
                         spec,
                         dir,
-                        src.name.clone(),
+                        item.widget.sources[i].name.clone(),
+                        serde_json::Value::Object(saved).to_string(),
                         k.every_ms,
                     )))
                 }
@@ -510,15 +529,17 @@ impl App {
         let Instance {
             widget,
             slot_of,
+            vals,
             win,
             ..
         } = &mut items[k];
         let touched =
             |src: usize, field: usize| slot_of[src].is_some_and(|s| masks[s] & (1 << field) != 0);
+        // Los ajustes no cambian sin recargar: solo cuentan al repintar entero.
         let tpl_touched = |tpl: &[Seg]| {
             tpl.iter().any(|seg| match *seg {
                 Seg::Var { src, field } => touched(src, field),
-                Seg::Lit(_) => false,
+                Seg::Lit(_) | Seg::Set { .. } => false,
             })
         };
         let fill = |buf: &mut String, tpl: &[Seg]| {
@@ -530,6 +551,9 @@ impl App {
                         if let Some(s) = slot_of[*src] {
                             buf.push_str(slots[s].get(*field));
                         }
+                    }
+                    Seg::Set { setting, field } => {
+                        buf.push_str(&widget.settings[*setting].text(&vals[*setting], *field));
                     }
                 }
             }
@@ -698,6 +722,36 @@ impl App {
         Ok(())
     }
 
+    /// El lugar elegido en el proceso hijo `--pick-place` (ver `place`), si
+    /// la copia sigue siendo de ese widget y el lugar encaja con su ajuste.
+    /// `true` si cambió algo (guardado; falta recargar).
+    pub fn set_place(&mut self, p: &place::Picked) -> bool {
+        if self.desk.get(p.copy).is_none_or(|c| c.widget != p.widget) {
+            return false;
+        }
+        let Some(item) = self.items.iter().find(|i| i.copy == p.copy) else {
+            return false;
+        };
+        let w = &item.widget;
+        let Some(i) = w
+            .settings
+            .iter()
+            .position(|s| s.name == p.setting && matches!(s.kind, settings::Kind::Place { .. }))
+        else {
+            return false;
+        };
+        match w.settings[i].parse_val(&p.place) {
+            Some(v) if v != item.vals[i] => {
+                let mut vals = item.vals.clone();
+                vals[i] = v;
+                self.desk[p.copy].settings = settings::to_map(&w.settings, &vals);
+                self.save_desk();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Guarda las copias. Si no se puede escribir, lo cambiado vale hasta
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
@@ -724,6 +778,8 @@ impl App {
             can_remove: others,
             can_uninstall: self.uninstall_folder(&item.path).is_some(),
             locked: locked(),
+            places: place_items(&item.widget, &item.vals),
+            choices: choice_menus(&item.widget, &item.vals),
         })
     }
 
@@ -777,14 +833,50 @@ impl App {
             }
             CMD_ADD_COPY if self.desk.len() < library::MAX_WIDGETS => {
                 // Junto a la original si se movió; si no, al final de la pila.
+                // Con los mismos ajustes.
                 let d = (COPY_OFFSET * self.gfx.scale()).round() as i32;
                 self.desk.insert(
                     copy + 1,
                     Placement {
                         widget: c.widget,
                         pos: c.pos.map(|(x, y)| (x + d, y + d)),
+                        settings: c.settings,
                     },
                 );
+            }
+            cmd if (CMD_PLACE..CMD_PLACE + settings::MAX_SETTINGS as u32).contains(&cmd) => {
+                let item = self.items.iter().find(|i| i.copy == copy);
+                let i = (cmd - CMD_PLACE) as usize;
+                return match item.map(|it| (it.widget.settings.get(i), it.vals.get(i))) {
+                    Some((Some(s), Some(v @ Val::Place(_)))) => CopyAction::PickPlace {
+                        widget: c.widget,
+                        copy,
+                        setting: s.name.clone(),
+                        title: s.label.clone(),
+                        current: s.text(v, 0),
+                    },
+                    _ => CopyAction::None,
+                };
+            }
+            c if c >= CMD_SETTING => {
+                let (setting, option) = (
+                    ((c - CMD_SETTING) / CHOICE_SLOTS) as usize,
+                    ((c - CMD_SETTING) % CHOICE_SLOTS) as usize,
+                );
+                let Some(item) = self.items.iter().find(|i| i.copy == copy) else {
+                    return CopyAction::None;
+                };
+                let w = &item.widget;
+                let valid = matches!(
+                    w.settings.get(setting).map(|s| &s.kind),
+                    Some(settings::Kind::Choice { options, .. }) if option < options.len()
+                );
+                if !valid || item.vals[setting] == Val::Choice(option) {
+                    return CopyAction::None;
+                }
+                let mut vals = item.vals.clone();
+                vals[setting] = Val::Choice(option);
+                self.desk[copy].settings = settings::to_map(&w.settings, &vals);
             }
             CMD_REMOVE_COPY if others => {
                 self.desk.remove(copy);
@@ -996,6 +1088,12 @@ pub const CMD_ADD_COPY: u32 = 1;
 pub const CMD_REMOVE_COPY: u32 = 2;
 pub const CMD_UNINSTALL: u32 = 3;
 pub const CMD_LOCK: u32 = 4;
+/// Opción `o` del ajuste `s` (de tipo `choice`): `CMD_SETTING + s *
+/// CHOICE_SLOTS + o`.
+pub const CMD_SETTING: u32 = 1000;
+/// Elegir el lugar del ajuste `s` (de tipo `place`): `CMD_PLACE + s`.
+pub const CMD_PLACE: u32 = 900;
+const CHOICE_SLOTS: u32 = settings::MAX_OPTIONS as u32;
 /// Desplazamiento de una copia nueva respecto a la original, en DIP.
 const COPY_OFFSET: f32 = 24.0;
 
@@ -1010,6 +1108,46 @@ pub struct CopyMenu {
     pub can_uninstall: bool,
     /// Las posiciones están bloqueadas.
     pub locked: bool,
+    /// Los ajustes de tipo `place` de esta copia: índice y texto («Ciudad:
+    /// Madrid…»). Abren una ventana para elegir el lugar.
+    pub places: Vec<(usize, String)>,
+    /// Los ajustes de tipo `choice` de esta copia, que se eligen en el menú.
+    pub choices: Vec<ChoiceMenu>,
+}
+
+/// Un submenú con las opciones de un ajuste.
+pub struct ChoiceMenu {
+    pub setting: usize,
+    pub label: String,
+    pub options: Vec<String>,
+    pub selected: usize,
+}
+
+fn place_items(w: &Widget, vals: &[Val]) -> Vec<(usize, String)> {
+    w.settings
+        .iter()
+        .zip(vals)
+        .enumerate()
+        .filter(|(_, (_, v))| matches!(v, Val::Place(_)))
+        .map(|(i, (s, v))| (i, format!("{}: {}…", s.label, s.text(v, 0))))
+        .collect()
+}
+
+fn choice_menus(w: &Widget, vals: &[Val]) -> Vec<ChoiceMenu> {
+    w.settings
+        .iter()
+        .zip(vals)
+        .enumerate()
+        .filter_map(|(setting, (s, v))| match (&s.kind, v) {
+            (settings::Kind::Choice { options, .. }, Val::Choice(selected)) => Some(ChoiceMenu {
+                setting,
+                label: s.label.clone(),
+                options: options.iter().map(|o| o.label.clone()).collect(),
+                selected: *selected,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Qué hacer tras una orden del menú de un widget.
@@ -1018,6 +1156,15 @@ pub enum CopyAction {
     Reload,
     /// Pedir confirmación, borrar la carpeta y recargar.
     Uninstall(Removable),
+    /// Abrir la ventana para elegir el lugar de un ajuste `place` (ver
+    /// `place`). `widget` es la carpeta del widget.
+    PickPlace {
+        widget: String,
+        copy: usize,
+        setting: String,
+        title: String,
+        current: String,
+    },
 }
 
 /// Un widget que se puede quitar entero.
@@ -1038,15 +1185,43 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
         };
         let title = HSTRING::from(menu_text(&m.name));
         let mut ok = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &title)
-            .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
-            .and_then(|_| {
-                AppendMenuW(
-                    menu,
-                    flag(m.can_add),
-                    CMD_ADD_COPY as usize,
-                    w!("Añadir otra copia"),
-                )
-            });
+            .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
+        for (i, text) in &m.places {
+            let id = (CMD_PLACE + *i as u32) as usize;
+            let text = HSTRING::from(menu_text(text));
+            ok = ok.and_then(|_| AppendMenuW(menu, MF_STRING, id, &text));
+        }
+        // Un submenú por ajuste de tipo `choice`, con la opción actual marcada.
+        // Al añadirlos al menú, se destruyen con él.
+        for c in &m.choices {
+            let Ok(sub) = CreatePopupMenu() else {
+                continue;
+            };
+            for (o, label) in c.options.iter().enumerate() {
+                let flags = if o == c.selected {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                };
+                let id = CMD_SETTING + c.setting as u32 * CHOICE_SLOTS + o as u32;
+                ok = ok.and_then(|_| {
+                    AppendMenuW(sub, flags, id as usize, &HSTRING::from(menu_text(label)))
+                });
+            }
+            let label = HSTRING::from(menu_text(&c.label));
+            ok = ok.and_then(|_| AppendMenuW(menu, MF_POPUP, sub.0 as usize, &label));
+        }
+        if !m.choices.is_empty() || !m.places.is_empty() {
+            ok = ok.and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
+        }
+        ok = ok.and_then(|_| {
+            AppendMenuW(
+                menu,
+                flag(m.can_add),
+                CMD_ADD_COPY as usize,
+                w!("Añadir otra copia"),
+            )
+        });
         // Las dos siempre a la vista: con una sola copia, «Quitar esta copia»
         // sale en gris y queda claro que lo que se quita es el widget.
         ok = ok

@@ -2,16 +2,32 @@
   "format": 0,
   "id": "dev.harusaka.weather",
   "name": "Weather",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "size": { "w": 260, "h": 200 },
   "surface": "glass",
   "permissions": {
     "network": ["api.open-meteo.com"]
   },
+  "settings": {
+    "city": {
+      "type": "place",
+      "label": "Ciudad",
+      "default": { "name": "Madrid", "lat": 40.4168, "lon": -3.7038 }
+    },
+    "units": {
+      "type": "choice",
+      "label": "Unidades",
+      "default": "metric",
+      "options": {
+        "metric": { "label": "°C · km/h", "temp": "celsius", "wind": "kmh", "wind_label": "km/h" },
+        "imperial": { "label": "°F · mph", "temp": "fahrenheit", "wind": "mph", "wind_label": "mph" }
+      }
+    }
+  },
   "data": {
     "wx": {
       "provider": "http-json",
-      "url": "https://api.open-meteo.com/v1/forecast?latitude=40.4168&longitude=-3.7038&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude={{settings.city.lat}}&longitude={{settings.city.lon}}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&temperature_unit={{settings.units.temp}}&wind_speed_unit={{settings.units.wind}}&timezone=auto&forecast_days=1",
       "every": "15m",
       "fields": {
         "temp": { "path": "current.temperature_2m", "decimals": 0 },
@@ -58,14 +74,14 @@
   "ui": {
     "type": "column",
     "children": [
-      { "type": "text", "value": "Madrid", "style": "caption" },
+      { "type": "text", "value": "{{settings.city.name}}", "style": "caption" },
       { "type": "text", "value": "{{wx.temp}}°", "style": "display" },
       { "type": "text", "value": "{{wx.sky}}", "style": "body" },
       { "type": "row", "children": [
         { "type": "ring", "value": "{{wx.humidity}}", "label": "{{wx.humidity}}%" },
         { "type": "column", "children": [
           { "type": "text", "value": "Máx {{wx.max}}° · Mín {{wx.min}}°", "style": "caption" },
-          { "type": "text", "value": "Viento {{wx.wind}} km/h", "style": "caption" }
+          { "type": "text", "value": "Viento {{wx.wind}} {{settings.units.wind_label}}", "style": "caption" }
         ]}
       ]}
     ]

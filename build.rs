@@ -1,10 +1,22 @@
-//! Carga diferida de `winhttp.dll`: solo la usa el proceso hijo `--fetch`
-//! (ver `src/net.rs`). Sin esto, el residente la cargaría al arrancar
-//! aunque nunca la llame.
+//! Opciones del enlazador.
+//!
+//! - Carga diferida de `winhttp.dll`: solo la usan los procesos hijo `--fetch`
+//!   y `--pick-place` (ver `src/net.rs` y `src/place.rs`). Sin esto, el
+//!   residente la cargaría al arrancar aunque nunca la llame.
+//! - El manifiesto (`harusaka.manifest`), con los controles de Windows de
+//!   estilo actual.
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winhttp.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
+        let manifest = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap())
+            .join("harusaka.manifest");
+        println!("cargo:rerun-if-changed=harusaka.manifest");
+        println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
     }
 }

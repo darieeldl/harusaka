@@ -46,6 +46,8 @@ const CACHE_MAGIC: &str = "HNET1";
 /// Un archivo de caché mayor no es nuestro: 32 campos de 256 caracteres
 /// caben de sobra.
 const MAX_CACHE_BYTES: u64 = 64 * 1024;
+/// Ajustes que recibe el hijo, como mucho (8 ajustes caben en ~1 KB).
+const MAX_SETTINGS_ARG: usize = 4096;
 
 /// Clave de una fuente: un hash (FNV-1a de 64 bits) de la URL y de los
 /// campos con sus filtros. Dos fuentes iguales (p. ej. las copias de un
@@ -132,13 +134,15 @@ fn write_cache(spec: &HttpSpec, values: &[String]) -> std::io::Result<()> {
 }
 
 /// Lanza el proceso hijo que pide la fuente `source` del widget de la
-/// carpeta `dir`. No espera: avisará con un mensaje al terminar.
-pub fn spawn(dir: &Path, source: &str) -> Option<Child> {
+/// carpeta `dir`, con los ajustes de la copia (`settings`, en JSON). No
+/// espera: avisará con un mensaje al terminar.
+pub fn spawn(dir: &Path, source: &str, settings: &str) -> Option<Child> {
     let exe = std::env::current_exe().ok()?;
     Command::new(exe)
         .arg(FETCH_FLAG)
         .arg(dir)
         .arg(source)
+        .arg(settings)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -156,6 +160,8 @@ pub struct HttpProvider {
     /// Carpeta del widget, para el hijo.
     dir: PathBuf,
     source: String,
+    /// Ajustes de la copia, en JSON, para el hijo.
+    settings: String,
     every_ms: u32,
     values: Vec<String>,
     nums: Vec<f32>,
@@ -165,12 +171,19 @@ pub struct HttpProvider {
 }
 
 impl HttpProvider {
-    pub fn new(spec: HttpSpec, dir: PathBuf, source: String, every_ms: u32) -> Self {
+    pub fn new(
+        spec: HttpSpec,
+        dir: PathBuf,
+        source: String,
+        settings: String,
+        every_ms: u32,
+    ) -> Self {
         let n = spec.fields.len();
         let mut p = Self {
             spec,
             dir,
             source,
+            settings,
             every_ms,
             values: vec![NO_DATA.into(); n],
             nums: vec![f32::NAN; n],
@@ -231,7 +244,7 @@ impl HttpProvider {
             .as_mut()
             .is_some_and(|c| matches!(c.try_wait(), Ok(None)));
         if !busy {
-            self.child = spawn(&self.dir, &self.source);
+            self.child = spawn(&self.dir, &self.source, &self.settings);
         }
         (0, self.every_ms)
     }
@@ -305,17 +318,17 @@ fn clean(s: &str) -> String {
 
 // --- En el proceso hijo ------------------------------------------------------
 
-/// Proceso hijo `--fetch <carpeta> <fuente>`: valida el widget, pide la
-/// URL, guarda los campos y avisa al residente. Ante cualquier error no
-/// escribe nada: el widget sigue con el último dato y se reintenta.
-pub fn fetch_here(dir: &Path, source: &str) {
+/// Proceso hijo `--fetch <carpeta> <fuente> [ajustes]`: valida el widget,
+/// pide la URL, guarda los campos y avisa al residente. Ante cualquier
+/// error no escribe nada: el widget sigue con el último dato y se reintenta.
+pub fn fetch_here(dir: &Path, source: &str, settings: Option<&str>) {
     // El error solo serviría para diagnosticar: el hijo no tiene dónde
     // enseñarlo, y el widget sigue con el último dato.
-    let _ = fetch(dir, source);
+    let _ = fetch(dir, source, settings.unwrap_or("{}"));
 }
 
-fn fetch(dir: &Path, source: &str) -> Result<(), String> {
-    let spec = load_spec(dir, source)?;
+fn fetch(dir: &Path, source: &str, settings: &str) -> Result<(), String> {
+    let spec = load_spec(dir, source, settings)?;
     let body = unsafe { get(&spec)? };
     let json: Value = serde_json::from_slice(&body).map_err(|e| format!("JSON no válido: {e}"))?;
     let values: Vec<String> = spec.fields.iter().map(|f| extract(&json, f)).collect();
@@ -324,9 +337,12 @@ fn fetch(dir: &Path, source: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// La fuente `source` del `widget.json` de `dir`, si el widget es válido y
-/// la fuente es `http-json` (la carga ya comprueba el permiso de red).
-fn load_spec(dir: &Path, source: &str) -> Result<HttpSpec, String> {
+/// La fuente `source` del `widget.json` de `dir` con los ajustes `settings`
+/// (el JSON de los ajustes de una copia), si el widget es válido y la fuente
+/// es `http-json`. Los ajustes se validan como en el residente: lo que no
+/// encaja con su declaración se cambia por el valor por defecto, y nunca
+/// cambian el dominio (la carga y `http_for` lo comprueban).
+fn load_spec(dir: &Path, source: &str, settings: &str) -> Result<HttpSpec, String> {
     let path = dir.join("widget.json");
     let len = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
     if len > widget::MAX_JSON_BYTES {
@@ -334,13 +350,21 @@ fn load_spec(dir: &Path, source: &str) -> Result<HttpSpec, String> {
     }
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let w = widget::load(&text)?;
-    let spec = w
+    if settings.len() > MAX_SETTINGS_ARG {
+        return Err("ajustes demasiado largos".into());
+    }
+    let saved: serde_json::Map<String, Value> =
+        serde_json::from_str(settings).map_err(|e| format!("ajustes: {e}"))?;
+    let vals = crate::settings::values(&w.settings, &saved);
+    let src = w
         .sources
-        .into_iter()
-        .find(|s| s.name == source)
-        .and_then(|s| s.http)
-        .ok_or("no hay una fuente http-json con ese nombre")?;
-    // Doble comprobación: la carga ya lo exige.
+        .iter()
+        .position(|s| s.name == source)
+        .ok_or("no hay una fuente con ese nombre")?;
+    let spec = w
+        .http_for(src, &vals)
+        .ok_or("no es una fuente http-json o su URL no vale")?;
+    // Doble comprobación: la carga y `http_for` ya lo exigen.
     if !widget::host_allowed(&spec.host, &w.network) {
         return Err("dominio sin permiso".into());
     }
@@ -382,7 +406,7 @@ impl Drop for Handle {
 /// dominio ya comprobado; sin redirecciones ni cookies; respuesta 200 de
 /// hasta [`MAX_RESPONSE`] bytes, tal como llega: sin pedir compresión, el
 /// límite se aplica a lo que de verdad se recibe.
-unsafe fn get(spec: &HttpSpec) -> Result<Vec<u8>, String> {
+pub(crate) unsafe fn get(spec: &HttpSpec) -> Result<Vec<u8>, String> {
     use windows::Win32::Networking::WinHttp::*;
     use windows::core::{HSTRING, PCWSTR, w};
     let wide: Vec<u16> = spec.url.encode_utf16().collect();
@@ -587,6 +611,7 @@ mod tests {
             url: "https://api.ejemplo.com/v1?a=1".into(),
             host: "api.ejemplo.com".into(),
             fields: vec![field("a.b"), field("c")],
+            tpl: Vec::new(),
         };
         assert_eq!(
             parse_cache("HNET1\n18\nNublado", 2),
