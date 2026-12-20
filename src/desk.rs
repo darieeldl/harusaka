@@ -40,18 +40,39 @@ pub struct Saved {
 }
 
 impl Saved {
-    /// Pasa las posiciones a la escala `to`, si se guardaron con otra.
-    pub fn rescale(&mut self, to: f32) {
+    /// Pasa las posiciones a la escala `to`, si se guardaron con otra: `at`
+    /// recibe el widget, la posición y la proporción (`to / guardada`) y da
+    /// la posición nueva (ver `rescale_axis`).
+    pub fn rescale(&mut self, to: f32, mut at: impl FnMut(&str, (i32, i32), f32) -> (i32, i32)) {
         let Some(from) = self.scale.filter(|&f| (f - to).abs() > 0.001) else {
             return;
         };
         let k = to / from;
-        let at = |v: i32| (v as f32 * k).round() as i32;
         for c in &mut self.copies {
-            c.pos = c.pos.map(|(x, y)| (at(x), at(y)));
+            c.pos = c.pos.map(|p| at(&c.widget, p, k));
         }
         self.scale = Some(to);
     }
+}
+
+/// Una coordenada (`pos`, de un widget que medía `size` y pasa a medir
+/// `size * k`) en la escala nueva, dentro de la pantalla `lo..hi`. Se ancla al
+/// borde más cercano: la distancia a ese borde se multiplica por `k`. Así un
+/// widget pegado a la derecha sigue pegado a la derecha, y no se sale de la
+/// pantalla al crecer. Se convierte siempre desde la escala guardada, nunca
+/// desde una ya convertida: así volver a la escala de antes deja cada widget
+/// exactamente donde estaba.
+pub fn rescale_axis(pos: i32, size: i32, k: f32, lo: i32, hi: i32) -> i32 {
+    let scaled = |d: i32| (d as f32 * k).round() as i32;
+    let new_size = scaled(size);
+    let center = pos + size / 2;
+    let pos = if center - lo <= hi - center {
+        lo + scaled(pos - lo)
+    } else {
+        hi - new_size - scaled(hi - (pos + size))
+    };
+    // Dentro de la pantalla, si cabe.
+    pos.min(hi - new_size).max(lo)
 }
 
 /// Nombre del archivo, dentro de la carpeta de widgets.
@@ -404,24 +425,47 @@ mod tests {
         let mut s =
             parse(r#"{"copias": [{"widget": "clock", "x": 503, "y": 10}, {"widget": "clock"}]}"#)
                 .unwrap();
+        let prop = |_: &str, (x, y): (i32, i32), k: f32| {
+            ((x as f32 * k).round() as i32, (y as f32 * k).round() as i32)
+        };
         // Sin `escala` (archivo de antes): se queda como está.
         assert_eq!(s.scale, None);
-        s.rescale(1.25);
+        s.rescale(1.25, prop);
         assert_eq!(s.copies[0].pos, Some((503, 10)));
-        // Guardado al 100 %, ahora al 125 %: todo crece en proporción.
+        // Guardado al 100 %, ahora al 125 %: la proporción la da `at`.
         s.scale = Some(1.0);
-        s.rescale(1.25);
+        s.rescale(1.25, prop);
         assert_eq!(
             (s.copies[0].pos, s.copies[1].pos, s.scale),
             (Some((629, 13)), None, Some(1.25))
         );
         // Y de vuelta.
-        s.rescale(1.0);
+        s.rescale(1.0, prop);
         assert_eq!(s.copies[0].pos, Some((503, 10)));
         // Una escala fuera de rango se ignora.
         assert_eq!(
             parse(r#"{"copias": [], "escala": 40}"#).unwrap().scale,
             None
         );
+    }
+
+    #[test]
+    fn rescale_axis_keeps_the_nearest_edge() {
+        // Pantalla de 1920, de 100 % a 150 %: el reloj (260 → 390) a la
+        // izquierda se aleja del borde izquierdo en proporción.
+        assert_eq!(rescale_axis(100, 260, 1.5, 0, 1920), 150);
+        // Pegado a la derecha (10 px de margen): sigue pegado, sin salirse.
+        let x = rescale_axis(1920 - 260 - 10, 260, 1.5, 0, 1920);
+        assert_eq!(x + 390, 1920 - 15);
+        // Otro monitor, a la derecha del principal.
+        assert_eq!(rescale_axis(1920 + 40, 260, 1.25, 1920, 3840), 1920 + 50);
+        // Ninguna posición se sale de la pantalla, ni a 200 %.
+        for pos in (0..=1660).step_by(10) {
+            for k in [1.25, 1.5, 2.0] {
+                let x = rescale_axis(pos, 260, k, 0, 1920);
+                let w = (260.0 * k) as i32;
+                assert!(x >= 0 && x + w <= 1920, "{pos} a {k}: {x}");
+            }
+        }
     }
 }

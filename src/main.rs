@@ -101,6 +101,9 @@ thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
     /// Hay un menú o un aviso abierto: se ignoran más clics en el icono.
     static BUSY: Cell<bool> = const { Cell::new(false) };
+    /// Avisos que llegaron con `BUSY` puesto: se reenvían al quitarlo (ver
+    /// `end_busy`), para no perder p. ej. un cambio de escala.
+    static DEFERRED: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     /// Mensaje que el Explorador difunde al recrear la barra de tareas.
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     /// Órdenes de Studio que se ejecutan fuera de `WM_COPYDATA`: pueden
@@ -410,6 +413,38 @@ fn load_message(errors: &[String], notices: &[String]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n\n"))
 }
 
+/// Deja `BUSY` como estaba (`prev`) y, si ya no hay nada abierto, reenvía a
+/// la anfitriona los avisos que esperaban.
+fn end_busy(prev: bool) {
+    BUSY.set(prev);
+    if prev {
+        return;
+    }
+    let pending = DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    let host = HOST.with(|h| h.try_borrow().ok()?.as_ref().map(|h| h.tray.hwnd()));
+    if let Some(host) = host {
+        for msg in pending {
+            unsafe {
+                let _ = PostMessageW(Some(host), msg, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+/// Con `BUSY` puesto, guarda `msg` para después y devuelve `true`.
+fn deferred(msg: u32) -> bool {
+    if !BUSY.get() {
+        return false;
+    }
+    DEFERRED.with(|d| {
+        let mut d = d.borrow_mut();
+        if !d.contains(&msg) {
+            d.push(msg);
+        }
+    });
+    true
+}
+
 /// Aviso no fatal. Se llama sin préstamos activos: el cuadro de diálogo tiene
 /// su propio bucle de mensajes y los widgets siguen funcionando debajo.
 fn warn(msg: &str) {
@@ -424,7 +459,7 @@ fn warn(msg: &str) {
             MB_ICONWARNING | MB_OK | MB_SETFOREGROUND,
         );
     }
-    BUSY.set(busy);
+    end_busy(busy);
 }
 
 /// Pregunta sí o no; el botón por defecto es «No».
@@ -440,7 +475,7 @@ fn confirm(msg: &str) -> bool {
             MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND,
         )
     };
-    BUSY.set(busy);
+    end_busy(busy);
     res == IDYES
 }
 
@@ -465,7 +500,7 @@ fn copy_menu(hwnd: HWND, x: i32, y: i32) {
             }
         }
     }
-    BUSY.set(false);
+    end_busy(false);
 }
 
 /// Ejecuta una orden del menú de un widget (ver `COPY_MSG`).
@@ -848,7 +883,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 LRESULT(0)
             }
             DPI_MSG => {
-                if !BUSY.get() {
+                if !deferred(DPI_MSG) {
                     rescale();
                 }
                 LRESULT(0)
@@ -918,7 +953,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 LRESULT(1)
             }
             STUDIO_MSG => {
-                if !BUSY.get() {
+                if !deferred(STUDIO_MSG) {
                     studio_commands();
                 }
                 LRESULT(0)
@@ -929,7 +964,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             // Un widget recién instalado (ver `package`).
             RELOAD_MSG => {
-                if !BUSY.get() {
+                if !deferred(RELOAD_MSG) {
                     reload();
                 }
                 LRESULT(0)
@@ -941,7 +976,7 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 if click && !BUSY.replace(true) {
                     let (x, y) = (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32);
                     tray_menu(hwnd, x, y);
-                    BUSY.set(false);
+                    end_busy(false);
                 }
                 LRESULT(0)
             }

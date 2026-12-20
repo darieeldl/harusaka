@@ -342,14 +342,45 @@ impl App {
                 scale: Some(self.desk_scale),
             }),
         };
-        // Posiciones guardadas con otra escala: se pasan a la de ahora (y se
-        // vuelven a guardar abajo, ya con ella).
+        // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
+        // memoria. El archivo se queda con la escala en que se colocaron (se
+        // reescribe al cambiar algo), para que volver a ella las deje igual. A
+        // un archivo de antes, sin `escala`, se le pone abajo.
         let mut saved = saved;
         let now_scale = self.gfx.scale();
-        let rescaled = saved.as_mut().is_some_and(|s| {
+        let no_scale = saved.as_mut().is_some_and(|s| {
             let before = s.scale;
-            s.rescale(now_scale);
-            before != Some(now_scale)
+            s.rescale(now_scale, |name, (x, y), k| {
+                // Tamaño que tenía (con la escala guardada) y el monitor en que
+                // estaba: el monitor entero, no la zona de trabajo, porque un
+                // widget puede estar debajo de la barra de tareas.
+                let (w, h) =
+                    widgets
+                        .iter()
+                        .find(|(p, _)| folder(p) == name)
+                        .map_or((0, 0), |(_, w)| {
+                            let old = now_scale / k;
+                            ((w.w * old).round() as i32, (w.h * old).round() as i32)
+                        });
+                let center = POINT {
+                    x: x + w / 2,
+                    y: y + h / 2,
+                };
+                let mut mi = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                let mon = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST) };
+                if !unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
+                    return ((x as f32 * k).round() as i32, (y as f32 * k).round() as i32);
+                }
+                let r = mi.rcMonitor;
+                (
+                    desk::rescale_axis(x, w, k, r.left, r.right),
+                    desk::rescale_axis(y, h, k, r.top, r.bottom),
+                )
+            });
+            before.is_none()
         });
         self.desk_scale = now_scale;
         self.hotkeys = saved
@@ -395,7 +426,7 @@ impl App {
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         self.desk_path = desk_path;
-        if rescaled || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
+        if no_scale || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
         }
 
