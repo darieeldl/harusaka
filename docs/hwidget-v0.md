@@ -298,6 +298,15 @@ mismo `every` leen un único proveedor, y todas las fuentes `system` leen una
 ellas. Sus lecturas se alinean al segundo del reloj, como las de `time`, para
 que el motor despierte una sola vez por segundo aunque haya varios widgets.
 
+Una fuente `time` puede llevar `"zone": "<ajuste>"`, el nombre de un ajuste
+de tipo `zone` (§4.2): da la hora de la zona que tenga cada copia. Las copias
+con la misma zona (y el mismo `every`) comparten proveedor.
+
+```json
+"settings": { "zone": { "type": "zone", "label": "Zona horaria", "default": "local" } },
+"data": { "now": { "provider": "time", "every": "1s", "zone": "zone" } }
+```
+
 No hay scripts en v0: las transformaciones que haga falta (formatos de número,
 unidades) se ofrecerán como campos del proveedor o filtros declarativos, nunca
 como código del widget.
@@ -346,7 +355,9 @@ el residente (ver el anexo). El último dato se guarda en disco: al arrancar,
 el widget lo muestra enseguida, y solo vuelve a pedirse cuando ese dato tiene
 ya la antigüedad de `every`. Si una petición falla (sin conexión, respuesta
 distinta de 200, JSON no válido, más de 256 KB), no se borra nada: el widget
-sigue con el último dato y se reintenta al cabo de `every`.
+sigue con el último dato y se reintenta al cabo de `every`. Al cargar los
+widgets se borran los datos guardados que ya no usa ninguna copia (p. ej. los
+de una ciudad que se cambió por otra).
 
 ### 4.2 Ajustes de cada copia: `settings`
 
@@ -381,6 +392,13 @@ widget pueden mostrar ciudades distintas.
     `label` y los mismos campos de texto (hasta 8, de hasta 64 caracteres);
     sus campos son `label` y esos. Se elige en el menú del widget (clic
     derecho) y, más adelante, en Studio.
+  - `zone`: una zona horaria, para la fuente `time` (§4). `default` solo
+    puede ser `"local"` (la hora del equipo). Campos `name` (lo que se
+    enseña: «Lima», o «Hora local» con la del equipo) e `id` (la clave de
+    Windows, p. ej. `SA Pacific Standard Time`). Se elige en Studio,
+    buscando por ciudad o por desfase («UTC+01»); el menú del widget
+    («Zona horaria: Lima…») abre Studio en esa copia. El horario de verano
+    lo aplica Windows.
 - `label` y `default` son obligatorios. Hasta 8 ajustes por widget. Los
   nombres de ajustes, de opciones y de campos llevan solo letras ASCII,
   cifras y `_`. `settings` no puede ser el nombre de una fuente de `data`.
@@ -470,7 +488,7 @@ anteriores que soporte.
 El motor actual implementa lo que usan `examples/clock`, `examples/system`,
 `examples/weather` y `examples/search`: `column`, `row`, `text`, `bar`,
 `ring`, `input`, `list`; los cuatro estilos; `surface: "glass"`; `size`;
-`action`; `permissions.network`; `settings` (`place` y `choice`);
+`action`; `permissions.network`; `settings` (`place`, `choice` y `zone`);
 proveedores `time` (`hh`, `mm`, `ss`,
 `date_long`), `system` (`cpu`, `mem`, `mem_mb`, `disk_free`) y `http-json`
 con `every`, y `apps`; la carpeta de widgets y la instalación de paquetes

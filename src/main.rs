@@ -79,6 +79,10 @@ const ICONS_MSG: u32 = WM_APP + 4;
 const NET_MSG: u32 = WM_APP + 5;
 /// Hay órdenes de Studio pendientes (ver `STUDIO_QUEUE`).
 const STUDIO_MSG: u32 = WM_APP + 6;
+/// Puede haber cambiado la escala de la pantalla (lo avisa una ventana con
+/// `WM_DPICHANGED`, o llegó `WM_DISPLAYCHANGE`): ver `rescale`. `WM_APP + 7`
+/// es `app::GAME_MSG`.
+const DPI_MSG: u32 = WM_APP + 8;
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -247,7 +251,7 @@ fn run(dir: PathBuf) -> Result<()> {
             None,
         )?;
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
-        let dpi = GetDpiForSystem();
+        let dpi = primary_dpi();
         let tray = Tray::new(host, dpi)?;
         HOST.with(|h| *h.borrow_mut() = Some(Host { tray, dir }));
         let gfx = Gfx::new(dpi as f32 / 96.0)?;
@@ -480,6 +484,11 @@ fn copy_command(cmd: u32, copy: usize) {
             title,
             current,
         }) => place::spawn(&widget, copy, &setting, &title, &current),
+        Some(CopyAction::Studio { widget, copy }) => {
+            if let Err(e) = studio::focus(&widget, copy) {
+                warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
+            }
+        }
         Some(CopyAction::None) | None => {}
     }
 }
@@ -551,6 +560,66 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
     }
 }
 
+/// Escala del monitor principal, en ppp. No `GetDpiForSystem`: esa es la de
+/// cuando se inició sesión, y no cambia hasta cerrarla aunque el usuario
+/// cambie la escala en Configuración.
+fn primary_dpi() -> u32 {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    unsafe {
+        let mon = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let (mut x, mut y) = (0, 0);
+        match GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut x, &mut y) {
+            Ok(()) if x > 0 => x,
+            _ => GetDpiForSystem(),
+        }
+    }
+}
+
+/// Avisa a la ventana anfitriona de que puede haber cambiado la escala (desde
+/// el procedimiento de una ventana de widget o del buscador).
+fn post_dpi_check() {
+    let host = HOST.with(|h| h.try_borrow().ok()?.as_ref().map(|h| h.tray.hwnd()));
+    if let Some(host) = host {
+        unsafe {
+            let _ = PostMessageW(Some(host), DPI_MSG, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Si cambió la escala del monitor principal, rehace el icono de la bandeja,
+/// las fuentes y los trazos, y recarga los widgets a su tamaño nuevo. Con
+/// la misma escala no hace nada (llegan varios avisos por cada cambio).
+fn rescale() {
+    let dpi = primary_dpi();
+    let scale = dpi as f32 / 96.0;
+    let same = APP.with(|a| {
+        a.try_borrow()
+            .ok()
+            .and_then(|a| a.as_ref().map(|a| (a.scale() - scale).abs() < 0.001))
+    });
+    if same != Some(false) {
+        return;
+    }
+    let Ok(gfx) = Gfx::new(scale) else {
+        return;
+    };
+    HOST.with(|h| {
+        if let Ok(mut h) = h.try_borrow_mut()
+            && let Some(h) = h.as_mut()
+        {
+            h.tray.set_dpi(dpi);
+        }
+    });
+    APP.with(|a| {
+        if let Ok(mut a) = a.try_borrow_mut()
+            && let Some(a) = a.as_mut()
+        {
+            a.set_gfx(gfx);
+        }
+    });
+    reload();
+}
+
 /// Pide releer el fondo de escritorio (y rehacer el mapa del panel glass si
 /// de verdad cambió) dentro de `app::BACKDROP_DELAY_MS`, fuera del aviso que
 /// lo pidió. Un aviso nuevo antes de tiempo solo rearma el mismo temporizador.
@@ -591,6 +660,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 LRESULT(0)
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            // La escala de su monitor cambió: la anfitriona rehace todos los
+            // widgets (no se redimensiona esta sola).
+            WM_DPICHANGED => {
+                post_dpi_check();
+                LRESULT(0)
+            }
             // Todo el widget es «barra de título»: se mueve arrastrándolo.
             // Bloqueado, es cliente: el clic derecho sigue abriendo el menú
             // (llega como `WM_CONTEXTMENU`).
@@ -685,6 +760,12 @@ extern "system" fn action_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             None
         }
         WM_ACTIVATE if wp.0 & 0xFFFF == WA_INACTIVE as usize => Some(Event::Deactivate),
+        // Cambió la escala con el buscador abierto: se cierra (la recarga
+        // lo cierra) y se abre ya con la escala nueva.
+        WM_DPICHANGED => {
+            post_dpi_check();
+            None
+        }
         WM_CLOSE => Some(Event::Deactivate),
         _ => None,
     };
@@ -757,7 +838,20 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             WM_DISPLAYCHANGE => {
                 schedule_backdrop(hwnd);
+                let _ = PostMessageW(Some(hwnd), DPI_MSG, WPARAM(0), LPARAM(0));
                 DefWindowProcW(hwnd, msg, wp, lp)
+            }
+            // Cambió la escala: se atiende fuera de este mensaje, porque
+            // recargar destruye las ventanas que lo reciben.
+            WM_DPICHANGED => {
+                let _ = PostMessageW(Some(hwnd), DPI_MSG, WPARAM(0), LPARAM(0));
+                LRESULT(0)
+            }
+            DPI_MSG => {
+                if !BUSY.get() {
+                    rescale();
+                }
+                LRESULT(0)
             }
             WM_TIMER if wp.0 == app::FOLLOW_UP_TIMER_ID => {
                 let _ = KillTimer(Some(hwnd), app::FOLLOW_UP_TIMER_ID);

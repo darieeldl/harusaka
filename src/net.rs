@@ -77,14 +77,43 @@ pub fn key(spec: &HttpSpec) -> u64 {
     })
 }
 
-fn cache_path(spec: &HttpSpec) -> Option<PathBuf> {
+fn cache_dir() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
-    Some(
-        PathBuf::from(base)
-            .join("Harusaka")
-            .join("red")
-            .join(format!("{:016x}.txt", key(spec))),
-    )
+    Some(PathBuf::from(base).join("Harusaka").join("red"))
+}
+
+fn cache_name(key: u64) -> String {
+    format!("{key:016x}.txt")
+}
+
+fn cache_path(spec: &HttpSpec) -> Option<PathBuf> {
+    Some(cache_dir()?.join(cache_name(key(spec))))
+}
+
+/// Borra las cachés que no usa ninguna fuente en marcha (`keep`: sus
+/// claves), p. ej. la de una ciudad que ya no tiene ninguna copia. Solo al
+/// cargar los widgets. Lo de menos de 2 min se deja: puede ser de un hijo
+/// que aún está escribiendo.
+pub fn prune_cache(keep: &[u64]) {
+    let Some(dir) = cache_dir() else { return };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let keep: Vec<String> = keep.iter().map(|&k| cache_name(k)).collect();
+    let old = |e: &std::fs::DirEntry| {
+        e.metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age.as_secs() >= 120)
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let ours = name.to_str().is_some_and(|n| keep.iter().any(|k| k == n));
+        if !ours && e.file_type().is_ok_and(|t| t.is_file()) && old(&e) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Valores guardados de `spec` y cuándo se guardaron, si hay caché válida.

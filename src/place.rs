@@ -20,8 +20,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
-    SetProcessDpiAwarenessContext, SystemParametersInfoForDpi,
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor,
+    GetDpiForSystem, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext, SystemParametersInfoForDpi,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_DOWN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -167,7 +167,15 @@ unsafe fn run(
         };
         RegisterClassExW(&class);
 
-        let dpi = GetDpiForSystem();
+        // La escala del monitor donde está el ratón, donde se abre (no
+        // `GetDpiForSystem`, que es la de cuando se inició sesión).
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
+        let (mut dpi, mut dpi_y) = (0, 0);
+        let mon = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y).is_err() || dpi == 0 {
+            dpi = GetDpiForSystem();
+        }
         let s = |v: i32| v * dpi as i32 / 96;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
         let (cw, ch) = (380, 340);

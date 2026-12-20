@@ -160,8 +160,18 @@ struct Instance {
 struct SlotKey {
     provider: Provider,
     every_ms: u32,
-    /// Con `http-json`, la clave de la fuente (`net::key`); si no, 0.
-    http: u64,
+    /// Con `http-json`, la clave de la fuente (`net::key`); con `time`, la de
+    /// su zona horaria (`zone_key`; 0 con la hora local); si no, 0.
+    key: u64,
+}
+
+/// Clave del hueco de `time` con la zona `id`: copias con la misma zona (y
+/// el mismo intervalo) comparten proveedor.
+fn zone_key(id: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    id.hash(&mut h);
+    h.finish() | 1 // nunca 0, que es la hora local
 }
 
 /// Widget de acción (buscador): sin ventana hasta que se pulsa su atajo.
@@ -221,6 +231,18 @@ pub struct Retired(
 );
 
 impl App {
+    /// Escala actual (1.0 = 96 ppp).
+    pub fn scale(&self) -> f32 {
+        self.gfx.scale()
+    }
+
+    /// Cambió la escala de la pantalla: sustituye fuentes y trazos por los
+    /// de la escala nueva. El llamante recarga enseguida los widgets, que
+    /// rehace las ventanas con ellos (sin repintar entre medias).
+    pub fn set_gfx(&mut self, gfx: Gfx) {
+        self.gfx = gfx;
+    }
+
     pub fn new(host: HWND, gfx: Gfx) -> Self {
         Self {
             host,
@@ -481,12 +503,16 @@ impl App {
                 .iter()
                 .zip(&specs)
                 .map(|(s, spec)| {
-                    let http = match (s.provider, spec) {
+                    let key = match (s.provider, spec) {
                         (Provider::HttpJson, None) => return None,
+                        (Provider::Time, _) => s
+                            .zone
+                            .and_then(|z| item.vals.get(z)?.zone())
+                            .map_or(0, |z| zone_key(&z.id)),
                         (_, spec) => spec.as_ref().map_or(0, net::key),
                     };
                     s.used
-                        .then(|| slot_for(&mut keys, s.provider, s.every_ms, http))
+                        .then(|| slot_for(&mut keys, s.provider, s.every_ms, key))
                 })
                 .collect();
             http_of.push(specs);
@@ -496,7 +522,20 @@ impl App {
             .iter()
             .enumerate()
             .map(|(slot, k)| match k.provider {
-                Provider::Time => Running::Time(TimeProvider::new(k.every_ms)),
+                Provider::Time => {
+                    // La zona de la primera copia de este hueco (todas las
+                    // del hueco tienen la misma).
+                    let zone = (k.key != 0)
+                        .then(|| {
+                            items.iter().find_map(|it| {
+                                let i = it.slot_of.iter().position(|s| *s == Some(slot))?;
+                                let z = it.widget.sources[i].zone?;
+                                it.vals.get(z)?.zone().map(|z| z.id.clone())
+                            })
+                        })
+                        .flatten();
+                    Running::Time(TimeProvider::new(k.every_ms, zone.as_deref()))
+                }
                 Provider::System => Running::System(SystemProvider::new(k.every_ms)),
                 Provider::HttpJson => {
                     // La primera copia de este hueco pone la URL, la carpeta y
@@ -524,6 +563,12 @@ impl App {
                 Provider::Apps => unreachable!("apps en un widget de escritorio"),
             })
             .collect();
+        let http: Vec<u64> = keys
+            .iter()
+            .filter(|k| k.provider == Provider::HttpJson)
+            .map(|k| k.key)
+            .collect();
+        net::prune_cache(&http);
         self.sched = Scheduler::default();
         self.masks = vec![0; keys.len()];
         self.due = Vec::with_capacity(keys.len());
@@ -1064,6 +1109,11 @@ impl App {
                         title: s.label.clone(),
                         current: s.text(v, 0),
                     },
+                    // La zona se elige en Studio, con su buscador.
+                    Some((Some(_), Some(Val::Zone(_)))) => CopyAction::Studio {
+                        widget: c.widget,
+                        copy,
+                    },
                     _ => CopyAction::None,
                 };
             }
@@ -1519,8 +1569,15 @@ fn place_items(w: &Widget, vals: &[Val]) -> Vec<(usize, String)> {
         .iter()
         .zip(vals)
         .enumerate()
-        .filter(|(_, (_, v))| matches!(v, Val::Place(_)))
-        .map(|(i, (s, v))| (i, format!("{}: {}…", s.label, s.text(v, 0))))
+        .filter_map(|(i, (s, v))| {
+            let now = match v {
+                Val::Place(_) => s.text(v, 0),
+                Val::Zone(None) => settings::LOCAL_NAME.to_lowercase(),
+                Val::Zone(Some(z)) => z.name.clone(),
+                Val::Choice(_) => return None,
+            };
+            Some((i, format!("{}: {now}…", s.label)))
+        })
         .collect()
 }
 
@@ -1555,6 +1612,11 @@ pub enum CopyAction {
         setting: String,
         title: String,
         current: String,
+    },
+    /// Abrir Studio con la copia `copy` del widget `widget` elegida.
+    Studio {
+        widget: String,
+        copy: usize,
     },
 }
 
@@ -1720,12 +1782,13 @@ fn register_hotkey(host: HWND, id: i32, hk: Hotkey) -> std::result::Result<(), S
 /// intervalo (de él depende la alineación); `system`, siempre, y
 /// `http-json`, entre fuentes iguales (misma clave `http`), al intervalo más
 /// corto que se pida.
-fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, http: u64) -> usize {
+fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, key: u64) -> usize {
     let found = keys.iter().position(|k| {
         k.provider == provider
             && match provider {
                 Provider::System => true,
-                Provider::HttpJson => k.http == http,
+                Provider::HttpJson => k.key == key,
+                Provider::Time => k.every_ms == every_ms && k.key == key,
                 _ => k.every_ms == every_ms,
             }
     });
@@ -1738,7 +1801,7 @@ fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, http: u6
             keys.push(SlotKey {
                 provider,
                 every_ms,
-                http,
+                key,
             });
             keys.len() - 1
         }
