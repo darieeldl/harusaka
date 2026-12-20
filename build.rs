@@ -5,6 +5,7 @@
 //!   residente la cargaría al arrancar aunque nunca la llame.
 //! - El manifiesto (`harusaka.manifest`), con los controles de Windows de
 //!   estilo actual.
+//! - El icono (`harusaka.rc`, con `assets/harusaka.ico`).
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -18,5 +19,10 @@ fn main() {
             "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
             manifest.display()
         );
+        println!("cargo:rerun-if-changed=harusaka.rc");
+        println!("cargo:rerun-if-changed=assets/harusaka.ico");
+        embed_resource::compile("harusaka.rc", embed_resource::NONE)
+            .manifest_optional()
+            .expect("no se pudo compilar harusaka.rc");
     }
 }

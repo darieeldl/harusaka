@@ -53,8 +53,8 @@ nada; si algo falla, no se instala nada y se avisa con el motivo.
 Instalar un `.hwidget` es descomprimirlo en la carpeta de widgets. El motor
 residente sigue leyendo carpetas: nunca abre un zip.
 
-- Se instala abriendo el archivo con `harusaka.exe` (doble clic si está
-  asociado, o arrastrarlo sobre el ejecutable) o desde «Instalar widget…» en
+- Se instala abriendo el archivo con `harusaka.exe` (doble clic: el
+  instalador de Harusaka asocia `.hwidget`; o arrastrarlo sobre el ejecutable) o desde «Instalar widget…» en
   el menú de la bandeja. Lo hace un proceso hijo de corta vida
   (`harusaka.exe --install [archivo]`), que no pasa por la detección de
   instancia única.

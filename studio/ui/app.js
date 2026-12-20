@@ -602,6 +602,7 @@ function parsePlaces(data) {
 
 function renderSettings() {
   $("lock2").checked = state.locked;
+  $("autostart").checked = !!state.autostart;
   $("dir").textContent = state.dir ?? "—";
   $("open-dir").disabled = !state.dir;
   const parts = [`Versión ${state.version}`, "en marcha"];
@@ -768,6 +769,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("install").addEventListener("click", () => send({ cmd: "install" }));
   $("open-dir").addEventListener("click", () => send({ cmd: "folder" }));
   $("open-repo").addEventListener("click", () => send({ cmd: "open", url: "https://github.com/darieeldl/harusaka" }));
+  $("autostart").addEventListener("change", (e) => send({ cmd: "autostart", on: e.target.checked }));
   for (const id of ["lock", "lock2"]) {
     $(id).addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
   }

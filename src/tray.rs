@@ -266,6 +266,89 @@ mod tests {
         }
     }
 
+    /// Escribe `assets/harusaka.ico` con el mismo dibujo que el icono de la
+    /// bandeja (el de los ejecutables, el instalador y los `.hwidget`). No es
+    /// una prueba: se ejecuta a mano tras cambiar el dibujo, con
+    /// `cargo test --release write_icon -- --ignored`.
+    #[test]
+    #[ignore]
+    fn write_icon() {
+        // Tamaños que pide Windows (Explorador, menú Inicio, Configuración).
+        // Sin 256: en BMP ocuparía 256 KB en cada ejecutable.
+        let sizes = [16u32, 20, 24, 32, 40, 48, 64];
+        let images: Vec<Vec<u8>> = sizes
+            .iter()
+            .map(|&s| {
+                let px = glyph(s);
+                let mut b = Vec::new();
+                // BITMAPINFOHEADER, con el doble de alto (color + máscara).
+                for v in [40u32, s, s * 2] {
+                    b.extend(v.to_le_bytes());
+                }
+                b.extend(1u16.to_le_bytes());
+                b.extend(32u16.to_le_bytes());
+                b.extend([0u8; 24]);
+                // Color de abajo arriba, BGRA (0xAARRGGBB en little endian).
+                for y in (0..s).rev() {
+                    for x in 0..s {
+                        b.extend(px[(y * s + x) as usize].to_le_bytes());
+                    }
+                }
+                // Máscara AND a cero (manda el alfa), filas de 4 bytes.
+                b.extend(vec![0u8; (s.div_ceil(32) * 4 * s) as usize]);
+                b
+            })
+            .collect();
+        let mut ico = Vec::new();
+        ico.extend(
+            [0u16, 1, sizes.len() as u16]
+                .iter()
+                .flat_map(|v| v.to_le_bytes()),
+        );
+        let mut offset = 6 + 16 * sizes.len() as u32;
+        for (&s, img) in sizes.iter().zip(&images) {
+            ico.extend([s as u8, s as u8, 0, 0]);
+            ico.extend(1u16.to_le_bytes());
+            ico.extend(32u16.to_le_bytes());
+            ico.extend((img.len() as u32).to_le_bytes());
+            ico.extend(offset.to_le_bytes());
+            offset += img.len() as u32;
+        }
+        for img in &images {
+            ico.extend(img);
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let path = root.join("assets/harusaka.ico");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, ico).unwrap();
+
+        // La imagen pequeña del instalador (Inno Setup, `WizardSmallImageFile`):
+        // BMP de 32 bits con alfa, a 100 % y 200 %.
+        for s in [55u32, 110] {
+            let px = glyph(s);
+            let data = s * s * 4;
+            let mut b = Vec::new();
+            b.extend(b"BM");
+            b.extend((14 + 40 + data).to_le_bytes());
+            b.extend(0u32.to_le_bytes());
+            b.extend(54u32.to_le_bytes());
+            for v in [40u32, s, s] {
+                b.extend(v.to_le_bytes());
+            }
+            b.extend(1u16.to_le_bytes());
+            b.extend(32u16.to_le_bytes());
+            b.extend(0u32.to_le_bytes());
+            b.extend(data.to_le_bytes());
+            b.extend([0u8; 16]);
+            for y in (0..s).rev() {
+                for x in 0..s {
+                    b.extend(px[(y * s + x) as usize].to_le_bytes());
+                }
+            }
+            std::fs::write(root.join(format!("installer/wizard-small-{s}.bmp")), b).unwrap();
+        }
+    }
+
     #[test]
     fn segment_distance() {
         assert_eq!(seg_dist(0.0, 0.0, 0.0, -5.0), 0.0);
