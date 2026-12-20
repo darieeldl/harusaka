@@ -49,10 +49,7 @@
     - **Icono**: `assets/harusaka.ico`, el mismo dibujo que el de la bandeja, generado con `cargo test --release write_icon -- --ignored` (también las imágenes del instalador). Va dentro de los dos ejecutables (`embed-resource`, dependencia solo de compilación; +43 KB cada uno). Provisional: el usuario decide el icono definitivo.
     - Probado (20-12-2026): instalar (1 s), actualizar encima con Harusaka abierto (lo cierra), desinstalar (conserva los widgets), la asociación de `.hwidget` (se respeta otra elegida después) y sin la tarea de inicio. Instalado ocupa 6,3 MB, casi todo el desinstalador de Inno Setup (Harusaka 849 KB, Studio 566 KB).
   - Medido el 20-12-2026 (tanda alterna main `2d435ac` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): main 4.384 y 4.432 KB, 1,57 y 1,55 M ciclos/s; rama 4.268 y 4.368 KB, 1,50 y 1,44 M ciclos/s. Los mismos 40 módulos: **sin coste**.
-
-
-## En curso
-- **Avisar de versiones nuevas** (rama `avisar-versiones`, 20-12-2026; código en `src/update.rs`). Decisiones técnicas:
+- **Avisar de versiones nuevas** (PR #21, 20-12-2026; publicado en la versión 0.2.0; código en `src/update.rs`). Decisiones técnicas:
   - **Proceso hijo** `--check-update`, como `--fetch`: pide `https://api.github.com/repos/darieeldl/harusaka/releases/latest` con WinHTTP (las mismas comprobaciones que `net::get`), guarda `tag_name` en `%LOCALAPPDATA%\Harusaka\ultima-version.txt` y avisa al residente. El residente solo arma un temporizador.
   - **Cuándo**: unos 3 min después de arrancar, si la última comprobación tiene más de un día (fuera del arranque de Windows y de las mediciones a los 60 s), y después cada 24 h. No envía nada del usuario. Las versiones con sufijo (`-beta`) no cuentan.
   - **Aviso**:
@@ -69,11 +66,15 @@
     - con una copia compilada como 0.0.9: «Buscar ahora» encuentra la 0.1.0 y Windows registra el aviso; una segunda búsqueda no repite el aviso; apagar y encender escribe y quita `"versiones": false`; no queda ningún hijo.
   - Lección: con `NIIF_USER | NIIF_LARGE_ICON` y el icono pequeño de la bandeja en `hBalloonIcon`, Windows acepta la llamada pero no muestra ni registra el aviso. Sin icono propio (`NIIF_NONE`) funciona, y Windows 11 ya pone el icono y el nombre de la aplicación.
   - Medido el 20-12-2026 (tanda alterna main `4a4581f` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s; la primera comprobación es a los 3 min, fuera de la medida): main 4.768 y 4.736 KB, 1,93 y 1,81 M ciclos/s; rama 4.788 y 4.972 KB, 1,97 y 1,83 M ciclos/s. Los mismos 40 módulos: **sin coste**. Binario: 858.624 B (+9 KB). Sin dependencias nuevas.
+
+
+## En curso
+- **Versión 0.2.0** (20-12-2026): trae el aviso de versiones nuevas. Quien tenga la 0.1.0 tiene que actualizar una vez a mano: esa versión no sabe buscar.
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
 
 ## Siguiente, en orden
 Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, en este orden:
-1. **Avisar de versiones nuevas** (en curso): Harusaka mira en GitHub una vez al día si hay una versión nueva y lo avisa. Lo hace un proceso hijo de corta vida, como el del clima, así que no queda nada residente.
+1. **Avisar de versiones nuevas** (hecho, versión 0.2.0): Harusaka mira en GitHub una vez al día si hay una versión nueva y lo avisa. Lo hace un proceso hijo de corta vida, como el del clima, así que no queda nada residente.
 2. **Cerrar la versión 1 del formato `.hwidget`** (`"format": 1`): fijarlo antes de que otros creen widgets, para que una versión nueva de Harusaka no los rompa. Revisar el borrador entero (nombres, tipos, límites) y decidir qué queda fuera de la v1.
 3. **Facilitar la creación de widgets**:
    - recargar solo el widget cuyo `widget.json` cambia al guardarlo (vigilando la carpeta con un aviso del sistema, sin sondear);
