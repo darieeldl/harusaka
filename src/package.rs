@@ -318,11 +318,12 @@ fn install_with_dialogs(pkg: &Path) -> Result<Option<String>, String> {
         Some((name, version)) => format!("\n\nSustituye a «{name}» {version}, ya instalado."),
         None => String::new(),
     };
-    // En el formato 0 el motor no da a los widgets red, archivos ni nada
-    // más: cuando haya permisos (red), hay que enseñarlos aquí.
     let ask = format!(
-        "¿Instalar «{}» {}?\n\n{}\n\nLos widgets no ejecutan código: no tienen acceso a la red, a tus archivos ni a otros programas.{replaces}",
-        w.name, w.version, w.id
+        "¿Instalar «{}» {}?\n\n{}\n\n{}{replaces}",
+        w.name,
+        w.version,
+        w.id,
+        permissions_text(&w.network)
     );
     if message(&ask, MB_ICONQUESTION | MB_YESNO) != IDYES {
         return Ok(None);
@@ -337,6 +338,22 @@ fn install_with_dialogs(pkg: &Path) -> Result<Option<String>, String> {
     staged.commit()?;
     notify_resident();
     Ok(done)
+}
+
+/// Lo que puede hacer el widget, para la confirmación. En el formato 0 el
+/// único permiso es la red (`permissions.network`).
+fn permissions_text(network: &[String]) -> String {
+    const NO_CODE: &str = "Los widgets no ejecutan código";
+    if network.is_empty() {
+        return format!(
+            "{NO_CODE}: no tienen acceso a la red, a tus archivos ni a otros programas."
+        );
+    }
+    let list: Vec<String> = network.iter().map(|d| format!("  • {d}")).collect();
+    format!(
+        "Este widget pedirá datos por internet (HTTPS) solo a:\n{}\n\n{NO_CODE} ni tienen acceso a tus archivos ni a otros programas.",
+        list.join("\n")
+    )
 }
 
 fn message(
@@ -403,6 +420,14 @@ fn pick_file() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn confirmation_lists_domains() {
+        assert!(permissions_text(&[]).contains("no tienen acceso a la red"));
+        let t = permissions_text(&["api.open-meteo.com".into(), "*.ejemplo.org".into()]);
+        assert!(t.contains("• api.open-meteo.com\n  • *.ejemplo.org"), "{t}");
+        assert!(!t.contains("acceso a la red"));
+    }
 
     const CLOCK: &str = include_str!("../examples/clock/widget.json");
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nresto";

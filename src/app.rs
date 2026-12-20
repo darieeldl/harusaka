@@ -27,6 +27,7 @@ use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
 use crate::desk::{self, Placement};
 use crate::library::{self, Entry};
+use crate::net::{self, HttpProvider};
 use crate::sched::Scheduler;
 use crate::search::{Event, Outcome, Search};
 use crate::sys::SystemProvider;
@@ -71,6 +72,7 @@ pub fn locked() -> bool {
 enum Running {
     Time(TimeProvider),
     System(SystemProvider),
+    Http(Box<HttpProvider>),
 }
 
 impl Running {
@@ -78,24 +80,28 @@ impl Running {
         match self {
             Self::Time(p) => p.get(field),
             Self::System(p) => p.get(field),
+            Self::Http(p) => p.get(field),
         }
     }
     fn num(&self, field: usize) -> f32 {
         match self {
             Self::Time(_) => f32::NAN, // `time` no tiene campos porcentuales
             Self::System(p) => p.num(field),
+            Self::Http(p) => p.num(field),
         }
     }
     fn update(&mut self) -> (u64, u32) {
         match self {
             Self::Time(p) => p.update(),
             Self::System(p) => p.update(),
+            Self::Http(p) => p.update(),
         }
     }
     fn invalidate(&mut self) {
         match self {
             Self::Time(p) => p.invalidate(),
             Self::System(p) => p.invalidate(),
+            Self::Http(p) => p.invalidate(),
         }
     }
 }
@@ -131,6 +137,8 @@ struct Instance {
 struct SlotKey {
     provider: Provider,
     every_ms: u32,
+    /// Con `http-json`, la clave de la fuente (`net::key`); si no, 0.
+    http: u64,
 }
 
 /// Widget de acción (buscador): sin ventana hasta que se pulsa su atajo.
@@ -406,14 +414,39 @@ impl App {
                 .widget
                 .sources
                 .iter()
-                .map(|s| s.used.then(|| slot_for(&mut keys, s.provider, s.every_ms)))
+                .map(|s| {
+                    let http = s.http.as_ref().map_or(0, net::key);
+                    s.used
+                        .then(|| slot_for(&mut keys, s.provider, s.every_ms, http))
+                })
                 .collect();
         }
+        let items = &self.items;
         self.slots = keys
             .iter()
-            .map(|k| match k.provider {
+            .enumerate()
+            .map(|(slot, k)| match k.provider {
                 Provider::Time => Running::Time(TimeProvider::new(k.every_ms)),
                 Provider::System => Running::System(SystemProvider::new(k.every_ms)),
+                Provider::HttpJson => {
+                    // La primera fuente de este hueco pone la URL y la carpeta
+                    // del widget; las demás piden lo mismo.
+                    let (item, src) = items
+                        .iter()
+                        .find_map(|it| {
+                            let i = it.slot_of.iter().position(|s| *s == Some(slot))?;
+                            Some((it, &it.widget.sources[i]))
+                        })
+                        .expect("hueco sin fuente");
+                    let dir = item.path.parent().unwrap_or(Path::new("")).to_path_buf();
+                    let spec = src.http.clone().expect("http-json sin url");
+                    Running::Http(Box::new(HttpProvider::new(
+                        spec,
+                        dir,
+                        src.name.clone(),
+                        k.every_ms,
+                    )))
+                }
                 // `load` deja `apps` solo en los widgets de acción, que no usan huecos.
                 Provider::Apps => unreachable!("apps en un widget de escritorio"),
             })
@@ -892,6 +925,27 @@ impl App {
         }
     }
 
+    /// Un proceso hijo `--fetch` guardó datos nuevos de la red (ver `net`):
+    /// relee las cachés que cambiaron y repinta solo lo que depende de
+    /// ellas.
+    pub fn net_ready(&mut self) -> Result<()> {
+        self.masks.fill(0);
+        for (s, slot) in self.slots.iter_mut().enumerate() {
+            if let Running::Http(p) = slot {
+                self.masks[s] = p.reload_cache();
+            }
+        }
+        let mut res = Ok(());
+        if self.masks.iter().any(|&m| m != 0) {
+            for k in 0..self.items.len() {
+                if let Err(e) = self.update_item(k, false) {
+                    res = Err(e);
+                }
+            }
+        }
+        res
+    }
+
     /// La hora o el formato regional cambiaron: recalcular todo.
     pub fn invalidate(&mut self) -> Result<()> {
         for p in &mut self.slots {
@@ -1098,11 +1152,17 @@ fn register_hotkey(host: HWND, id: i32, widget: &Widget) -> std::result::Result<
 }
 
 /// Hueco para una fuente: `time` se comparte entre fuentes del mismo
-/// intervalo (de él depende la alineación); `system`, siempre, al intervalo
-/// más corto que se pida.
-fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32) -> usize {
+/// intervalo (de él depende la alineación); `system`, siempre, y
+/// `http-json`, entre fuentes iguales (misma clave `http`), al intervalo más
+/// corto que se pida.
+fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, http: u64) -> usize {
     let found = keys.iter().position(|k| {
-        k.provider == provider && (provider == Provider::System || k.every_ms == every_ms)
+        k.provider == provider
+            && match provider {
+                Provider::System => true,
+                Provider::HttpJson => k.http == http,
+                _ => k.every_ms == every_ms,
+            }
     });
     match found {
         Some(i) => {
@@ -1110,7 +1170,11 @@ fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32) -> usize
             i
         }
         None => {
-            keys.push(SlotKey { provider, every_ms });
+            keys.push(SlotKey {
+                provider,
+                every_ms,
+                http,
+            });
             keys.len() - 1
         }
     }
@@ -1123,13 +1187,13 @@ mod tests {
     #[test]
     fn shared_slots() {
         let mut keys = Vec::new();
-        assert_eq!(slot_for(&mut keys, Provider::Time, 1000), 0);
-        assert_eq!(slot_for(&mut keys, Provider::System, 5000), 1);
-        assert_eq!(slot_for(&mut keys, Provider::Time, 1000), 0);
-        assert_eq!(slot_for(&mut keys, Provider::Time, 60_000), 2);
+        assert_eq!(slot_for(&mut keys, Provider::Time, 1000, 0), 0);
+        assert_eq!(slot_for(&mut keys, Provider::System, 5000, 0), 1);
+        assert_eq!(slot_for(&mut keys, Provider::Time, 1000, 0), 0);
+        assert_eq!(slot_for(&mut keys, Provider::Time, 60_000, 0), 2);
         // Un segundo widget de sistema más rápido acelera el único hueco.
-        assert_eq!(slot_for(&mut keys, Provider::System, 2000), 1);
-        assert_eq!(slot_for(&mut keys, Provider::System, 9000), 1);
+        assert_eq!(slot_for(&mut keys, Provider::System, 2000, 0), 1);
+        assert_eq!(slot_for(&mut keys, Provider::System, 9000, 0), 1);
         assert_eq!(keys.len(), 3);
         assert_eq!(keys[1].every_ms, 2000);
     }
