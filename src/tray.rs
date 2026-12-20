@@ -21,6 +21,8 @@ pub const CMD_EXIT: u32 = 2;
 pub const CMD_INSTALL: u32 = 3;
 pub const CMD_LOCK: u32 = 4;
 pub const CMD_STUDIO: u32 = 5;
+/// «Descargar Harusaka x.y.z…» (hay una versión nueva, ver `update`).
+pub const CMD_UPDATE: u32 = 6;
 /// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
 pub const CMD_REMOVE: u32 = 100;
 
@@ -87,14 +89,47 @@ impl Tray {
         }
     }
 
+    /// Aviso de Windows junto al icono (una notificación en Windows 11, que ya
+    /// lleva el icono y el nombre de Harusaka). No suena y respeta el modo «No molestar». El clic
+    /// llega como `NIN_BALLOONUSERCLICK`.
+    pub fn notify(&self, title: &str, text: &str) {
+        let mut d = self.data();
+        d.uFlags = NIF_INFO;
+        d.dwInfoFlags = NIIF_NONE | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        let put = |dst: &mut [u16], s: &str| {
+            let room = dst.len() - 1;
+            for (d, c) in dst.iter_mut().zip(s.encode_utf16().take(room)) {
+                *d = c;
+            }
+        };
+        put(&mut d.szInfoTitle, title);
+        put(&mut d.szInfo, text);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
+        }
+    }
+
     /// Muestra el menú en `(x, y)` y devuelve la orden elegida (0 si ninguna).
-    /// `widgets` son los nombres del submenú «Quitar widget» y `locked`, si
-    /// las posiciones están bloqueadas.
-    pub fn menu(&self, x: i32, y: i32, widgets: &[String], locked: bool) -> u32 {
+    /// `widgets` son los nombres del submenú «Quitar widget»; `locked`, si
+    /// las posiciones están bloqueadas, y `newer`, una versión nueva de
+    /// Harusaka, si la hay.
+    pub fn menu(
+        &self,
+        x: i32,
+        y: i32,
+        widgets: &[String],
+        locked: bool,
+        newer: Option<&str>,
+    ) -> u32 {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
                 return 0;
             };
+            if let Some(v) = newer {
+                let text = HSTRING::from(format!("Descargar Harusaka {v}…"));
+                let _ = AppendMenuW(menu, MF_STRING, CMD_UPDATE as usize, &text)
+                    .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
+            }
             // El submenú se destruye con el menú que lo contiene.
             let remove = CreatePopupMenu().and_then(|sub| {
                 for (n, name) in widgets.iter().enumerate() {

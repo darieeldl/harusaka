@@ -42,6 +42,7 @@ mod studio;
 mod sys;
 mod time;
 mod tray;
+mod update;
 mod view;
 mod widget;
 
@@ -52,7 +53,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::HiDpi::*;
-use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
+use windows::Win32::UI::Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -84,6 +85,9 @@ const STUDIO_MSG: u32 = WM_APP + 6;
 /// `WM_DPICHANGED`, o llegó `WM_DISPLAYCHANGE`): ver `rescale`. `WM_APP + 7`
 /// es `app::GAME_MSG`.
 const DPI_MSG: u32 = WM_APP + 8;
+/// Terminó el proceso hijo que busca versiones nuevas: `wParam` dice cómo
+/// (ver `update`).
+const UPDATE_MSG: u32 = WM_APP + 9;
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -136,6 +140,9 @@ fn main() {
                 .filter_map(|a| a.into_string().ok())
                 .collect();
             return place::pick_here(&rest);
+        }
+        if flag == update::CHECK_FLAG {
+            return update::check_here();
         }
         if flag == net::FETCH_FLAG {
             let source = args.next().and_then(|s| s.into_string().ok());
@@ -263,6 +270,8 @@ fn run(dir: PathBuf) -> Result<()> {
         // Antes de cargar, para no perder un cambio de fondo mientras tanto.
         let watch = backdrop::DesktopWatch::new();
         reload();
+        // Versiones nuevas: la primera comprobación, unos minutos después.
+        SetTimer(Some(host), update::TIMER_ID, update::first_delay(), None);
 
         // Como `GetMessage`, pero despierta también con el aviso del registro
         // (el proceso sigue dormido mientras no pase nada). Un aviso durante
@@ -374,6 +383,24 @@ fn studio_commands() {
                     Some(r) => CopyAction::Uninstall(r),
                     None => CopyAction::None,
                 },
+                Command::CheckUpdate => {
+                    update::start();
+                    CopyAction::None
+                }
+                Command::AutoUpdate(on) => {
+                    a.set_auto_update(on);
+                    if on {
+                        unsafe {
+                            SetTimer(
+                                Some(a.host()),
+                                update::TIMER_ID,
+                                update::first_delay(),
+                                None,
+                            );
+                        }
+                    }
+                    CopyAction::None
+                }
             })
         });
         match action {
@@ -562,6 +589,32 @@ fn copies_note(copies: usize) -> String {
     }
 }
 
+/// Abre la página de la última versión, en un proceso hijo (el Shell no se
+/// carga en el residente).
+fn open_releases() {
+    apps::open(&apps::Launch::Web(update::RELEASES_URL.into()));
+}
+
+/// Terminó el hijo que busca versiones nuevas. Si encontró una que no se
+/// había visto, y la búsqueda automática está encendida, se avisa una vez.
+fn update_checked(code: usize) {
+    update::finished(code);
+    if code == update::NEW
+        && update::auto()
+        && let Some(v) = update::newer()
+    {
+        HOST.with(|h| {
+            if let Some(h) = h.borrow().as_ref() {
+                h.tray.notify(
+                    &format!("Harusaka {} ya está disponible", update::text(v)),
+                    "Haz clic para descargarla.",
+                );
+            }
+        });
+    }
+    studio::notify();
+}
+
 /// Menú del icono de la bandeja en `(x, y)`. Se llama con `BUSY` puesto.
 fn tray_menu(host: HWND, x: i32, y: i32) {
     let removable = APP.with(|a| {
@@ -571,12 +624,14 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
             .unwrap_or_default()
     });
     let names: Vec<String> = removable.iter().map(|r| r.name.clone()).collect();
+    let newer = update::newer().map(update::text);
     let cmd = HOST.with(|h| {
-        h.borrow()
-            .as_ref()
-            .map_or(0, |h| h.tray.menu(x, y, &names, app::locked()))
+        h.borrow().as_ref().map_or(0, |h| {
+            h.tray.menu(x, y, &names, app::locked(), newer.as_deref())
+        })
     });
     match cmd {
+        tray::CMD_UPDATE => open_releases(),
         tray::CMD_STUDIO => {
             if let Err(e) = studio::spawn() {
                 warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
@@ -969,6 +1024,18 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 with_app(App::net_ready);
                 LRESULT(0)
             }
+            // Toca buscar versiones nuevas (una vez al día).
+            WM_TIMER if wp.0 == update::TIMER_ID => {
+                SetTimer(Some(hwnd), update::TIMER_ID, update::EVERY_MS, None);
+                if update::auto() {
+                    update::start();
+                }
+                LRESULT(0)
+            }
+            UPDATE_MSG => {
+                update_checked(wp.0);
+                LRESULT(0)
+            }
             // Un widget recién instalado (ver `package`).
             RELOAD_MSG => {
                 if !deferred(RELOAD_MSG) {
@@ -979,6 +1046,11 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             tray::CALLBACK_MSG => {
                 // Con NOTIFYICON_VERSION_4: evento en LOWORD(lp), punto en wp.
                 let event = (lp.0 & 0xFFFF) as u32;
+                // Clic en el aviso de una versión nueva (el único que hay).
+                if event == NIN_BALLOONUSERCLICK {
+                    open_releases();
+                    return LRESULT(0);
+                }
                 let click = event == WM_CONTEXTMENU || event & !NINF_KEY == NIN_SELECT;
                 if click && !BUSY.replace(true) {
                     let (x, y) = (wp.0 as i16 as i32, (wp.0 >> 16) as i16 as i32);

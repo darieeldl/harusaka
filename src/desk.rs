@@ -19,6 +19,8 @@
 //! `atajos` (opcional) son los atajos de teclado que el usuario eligió para
 //! los widgets de acción, por carpeta: `{"search": "Ctrl+Alt+K"}`. Se validan
 //! al usarlos; sin uno, vale el `action.hotkey` del widget.
+//! `versiones` (opcional): `false` apaga la búsqueda diaria de versiones nuevas
+//! de Harusaka (ver `update`).
 
 use std::path::Path;
 
@@ -37,6 +39,8 @@ pub struct Saved {
     pub hotkeys: Map<String, Value>,
     /// Escala con la que se guardaron las posiciones (`"escala"`).
     pub scale: Option<f32>,
+    /// No buscar versiones nuevas solo (`"versiones": false`).
+    pub no_updates: bool,
 }
 
 impl Saved {
@@ -151,6 +155,7 @@ fn parse(src: &str) -> Result<Saved, String> {
                 .collect()
         })
         .unwrap_or_default();
+    let no_updates = v.get("versiones").and_then(Value::as_bool) == Some(false);
     let scale = v
         .get("escala")
         .and_then(Value::as_f64)
@@ -161,6 +166,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         copies,
         hotkeys,
         scale,
+        no_updates,
     })
 }
 
@@ -172,6 +178,7 @@ pub fn write(
     locked: bool,
     hotkeys: &Map<String, Value>,
     scale: f32,
+    no_updates: bool,
 ) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
@@ -187,7 +194,7 @@ pub fn write(
             o
         })
         .collect();
-    // `bloqueado` y `atajos` solo se escriben si hacen falta: sin ellos, el
+    // `bloqueado`, `atajos` y `versiones` solo se escriben si hacen falta: sin ellos, el
     // archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if locked {
@@ -195,6 +202,9 @@ pub fn write(
     }
     if !hotkeys.is_empty() {
         doc["atajos"] = Value::Object(hotkeys.clone());
+    }
+    if no_updates {
+        doc["versiones"] = json!(false);
     }
     let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
@@ -409,13 +419,14 @@ mod tests {
         let copies = vec![p("clock", Some((-5, 7))), p("system", None), weather];
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
-        for (locked, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
-            write(&path, &copies, locked, &hotkeys, 1.25).unwrap();
+        for (locked, hotkeys, no_updates) in [(false, Map::new(), false), (true, hotkeys, true)] {
+            write(&path, &copies, locked, &hotkeys, 1.25, no_updates).unwrap();
             let saved = read(&path).unwrap().unwrap();
             assert_eq!(saved.scale, Some(1.25));
             assert_eq!(saved.copies, copies);
             assert_eq!(saved.locked, locked);
             assert_eq!(saved.hotkeys, hotkeys);
+            assert_eq!(saved.no_updates, no_updates);
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
