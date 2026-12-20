@@ -1,4 +1,5 @@
-//! Modelo de un widget cargado desde `widget.json` (formato 0).
+//! Modelo de un widget cargado desde `widget.json` (formato 1; ver
+//! `docs/hwidget-v1.md`).
 //!
 //! La carga valida todo de una vez y resuelve las plantillas `{{fuente.campo}}`
 //! a índices, de modo que en ejecución no se busca nada por nombre.
@@ -9,6 +10,13 @@ use serde_json::Value;
 
 use crate::settings::{self, Setting, Val};
 use crate::{sys, time};
+
+/// La versión del formato que lee este motor. También lee el 0, el borrador
+/// anterior, con las mismas reglas.
+pub const FORMAT: u64 = 1;
+/// Lo que se añade a un error de algo que el formato no conoce: puede ser de
+/// una versión más nueva.
+const NEWER: &str = "si el widget es para una versión más nueva de Harusaka, actualiza Harusaka";
 
 /// Límites que impone el motor, sea cual sea el widget.
 pub const MAX_JSON_BYTES: u64 = 256 * 1024;
@@ -27,6 +35,11 @@ pub const MAX_URL: usize = 512;
 pub const MAX_PLACEHOLDER: usize = 120;
 /// Longitud del `id`.
 pub const MAX_ID: usize = 100;
+/// Caracteres de `name`, `author` y `license`; de `description`; y de
+/// `homepage`.
+pub const MAX_NAME: usize = 64;
+pub const MAX_DESCRIPTION: usize = 280;
+pub const MAX_HOMEPAGE: usize = 512;
 /// `http-json`: fuentes por widget, longitud de la URL, campos por fuente,
 /// partes de una ruta, entradas de `map` y su longitud, dominios permitidos.
 pub const MAX_HTTP_SOURCES: usize = 4;
@@ -45,6 +58,12 @@ pub struct Widget {
     pub id: String,
     pub name: String,
     pub version: String,
+    /// Para la galería y la instalación (opcionales): qué hace, quién lo hizo,
+    /// con qué licencia (identificador SPDX, p. ej. `Apache-2.0`) y su página.
+    pub description: Option<String>,
+    pub author: Option<String>,
+    pub license: Option<String>,
+    pub homepage: Option<String>,
     pub w: f32,
     pub h: f32,
     pub surface: Surface,
@@ -278,8 +297,19 @@ pub fn load(src: &str) -> Result<Widget, String> {
             .ok_or_else(|| format!("\"{k}\" debe ser texto"))
     };
 
-    if req("format")?.as_f64() != Some(0.0) {
-        return Err("\"format\" no compatible: este motor lee el formato 0".into());
+    // El 0 es el borrador anterior: se lee igual que el 1.
+    match req("format")?.as_u64() {
+        Some(0..=FORMAT) => {}
+        Some(n) => {
+            return Err(format!(
+                "este widget usa el formato {n} y este Harusaka lee hasta el {FORMAT}: actualiza Harusaka"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "\"format\" debe ser un número entero (p. ej. {FORMAT})"
+            ));
+        }
     }
     // La instalación usa el `id` como nombre de carpeta.
     let id = req_str("id")?;
@@ -289,9 +319,35 @@ pub fn load(src: &str) -> Result<Widget, String> {
         ));
     }
     let name = req_str("name")?;
+    if !valid_text(&name, MAX_NAME) {
+        return Err(format!(
+            "\"name\" debe tener entre 1 y {MAX_NAME} caracteres, sin saltos de línea"
+        ));
+    }
     let version = req_str("version")?;
-    if version.is_empty() || version.chars().count() > 64 {
-        return Err("\"version\" debe tener entre 1 y 64 caracteres".into());
+    if !valid_version(&version) {
+        return Err(format!(
+            "\"version\" no válida: \"{version}\". Usa tres números separados por puntos (p. ej. \"1.0.0\")"
+        ));
+    }
+    let meta = |k: &str, max: usize| match root.get(k) {
+        None => Ok(None),
+        Some(v) => v
+            .as_str()
+            .filter(|t| valid_text(t, max))
+            .map(|t| Some(t.to_owned()))
+            .ok_or_else(|| {
+                format!("\"{k}\" debe ser texto de 1 a {max} caracteres, sin saltos de línea")
+            }),
+    };
+    let description = meta("description", MAX_DESCRIPTION)?;
+    let author = meta("author", MAX_NAME)?;
+    let license = meta("license", MAX_NAME)?;
+    let homepage = meta("homepage", MAX_HOMEPAGE)?;
+    if let Some(h) = &homepage
+        && !is_https_link(h)
+    {
+        return Err("\"homepage\" debe ser una dirección https:// sin espacios".into());
     }
 
     let size = req("size")?;
@@ -306,7 +362,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
 
     let surface = match root.get("surface").map(|v| v.as_str()) {
         None | Some(Some("glass")) => Surface::Glass,
-        Some(Some(s)) => return Err(format!("surface \"{s}\" no implementada")),
+        Some(Some(s)) => return Err(format!("surface \"{s}\" desconocida: {NEWER}")),
         Some(None) => return Err("\"surface\" debe ser texto".into()),
     };
 
@@ -321,6 +377,11 @@ pub fn load(src: &str) -> Result<Widget, String> {
     if let Some(data) = root.get("data") {
         let data = data.as_object().ok_or("\"data\" debe ser un objeto")?;
         for (name, def) in data {
+            if !settings::valid_key(name) {
+                return Err(format!(
+                    "data: el nombre \"{name}\" solo puede llevar letras ASCII, cifras y «_» (hasta 32)"
+                ));
+            }
             if name == "settings" {
                 return Err(
                     "data.settings: «settings» está reservado para los ajustes; usa otro nombre"
@@ -332,7 +393,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("data.{name}: falta \"provider\""))?;
             let provider = Provider::from_name(p)
-                .ok_or_else(|| format!("data.{name}: proveedor \"{p}\" no implementado"))?;
+                .ok_or_else(|| format!("data.{name}: proveedor \"{p}\" desconocido: {NEWER}"))?;
             match (provider, action.is_some()) {
                 (Provider::Apps, false) => {
                     return Err(format!(
@@ -417,6 +478,10 @@ pub fn load(src: &str) -> Result<Widget, String> {
         id,
         name,
         version,
+        description,
+        author,
+        license,
+        homepage,
         w,
         h,
         surface,
@@ -614,8 +679,8 @@ fn parse_http(def: &Value, network: &[String], settings: &[Setting]) -> Result<H
 /// Un campo: `"ruta"` o `{ "path": "ruta", "decimals": 0, "percent": true,
 /// "map": { "0": "Despejado" } }`.
 fn parse_http_field(name: &str, spec: &Value) -> Result<HttpField, String> {
-    if name.is_empty() || name.contains(['.', '{', '}']) {
-        return Err("el nombre no puede estar vacío ni llevar «.», «{» o «}»".into());
+    if !settings::valid_key(name) {
+        return Err("el nombre solo puede llevar letras ASCII, cifras y «_» (hasta 32)".into());
     }
     let (path, obj) = match spec {
         Value::String(p) => (p.as_str(), None),
@@ -783,6 +848,33 @@ pub fn parse_hotkey(s: &str) -> Option<Hotkey> {
     Some(hk)
 }
 
+/// Un texto que se enseña (nombre, autor…): de 1 a `max` caracteres, no solo
+/// espacios, y sin caracteres de control (saltos de línea incluidos).
+fn valid_text(t: &str, max: usize) -> bool {
+    !t.trim().is_empty() && t.chars().count() <= max && !t.chars().any(char::is_control)
+}
+
+/// `version`: tres números separados por puntos (`1.0.0`), sin ceros a la
+/// izquierda ni sufijos, para que la galería pueda compararlas.
+pub fn valid_version(v: &str) -> bool {
+    let parts: Vec<&str> = v.split('.').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 6
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && (p.len() == 1 || !p.starts_with('0'))
+        })
+}
+
+/// Una página que se puede abrir: `https://`, sin espacios ni caracteres de
+/// control.
+fn is_https_link(url: &str) -> bool {
+    url.len() > "https://".len()
+        && url.starts_with("https://")
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// `id` en notación de dominio invertido: dos o más partes separadas por
 /// puntos, cada una con minúsculas ASCII, cifras, `-` o `_`. Solo minúsculas
 /// porque se usa como nombre de carpeta y Windows no distingue mayúsculas.
@@ -814,7 +906,7 @@ pub fn is_device_name(stem: &str) -> bool {
 /// Por ahora un widget de acción es siempre una columna con un `input` y,
 /// opcionalmente, un `list` debajo.
 fn check_action_ui(nodes: &[Node]) -> Result<(), String> {
-    const SHAPE: &str = "un widget de acción debe ser, por ahora, una \"column\" con un \"input\" y, opcionalmente, un \"list\" debajo";
+    const SHAPE: &str = "en el formato 1, un widget de acción debe ser una \"column\" con un \"input\" y, opcionalmente, un \"list\" debajo";
     let Node::Column(kids) = &nodes[0] else {
         return Err(SHAPE.into());
     };
@@ -939,8 +1031,9 @@ fn build(
                 Some("title") => Style::Title,
                 Some("body") => Style::Body,
                 Some("caption") => Style::Caption,
-                Some(s) => return Err(format!("{path}: estilo \"{s}\" desconocido")),
-                None => return Err(format!("{path}: falta \"style\"")),
+                Some(s) => return Err(format!("{path}: estilo \"{s}\" desconocido: {NEWER}")),
+                None if v.get("style").is_none() => Style::Body,
+                None => return Err(format!("{path}: \"style\" debe ser texto")),
             };
             let tpl =
                 parse_template(value, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
@@ -1013,10 +1106,7 @@ fn build(
             };
             Node::List { max }
         }
-        "grid" | "spacer" | "image" | "sparkline" | "heatmap" => {
-            return Err(format!("{path}: componente \"{ty}\" aún no implementado"));
-        }
-        _ => return Err(format!("{path}: componente \"{ty}\" desconocido")),
+        _ => return Err(format!("{path}: componente \"{ty}\" desconocido: {NEWER}")),
     };
     nodes[idx] = node;
     Ok(idx)
@@ -1149,11 +1239,99 @@ mod tests {
             ("{{now.ss}}", "{{later.ss}}"),
             ("\"caption\"", "\"huge\""),
             ("\"row\"", "\"grid\""),
-            ("\"format\": 0", "\"format\": 1"),
+            ("\"format\": 1", "\"format\": 2"),
+            ("\"format\": 1", "\"format\": 1.5"),
             ("\"w\": 260", "\"w\": 5"),
         ] {
             let src = base.replacen(from, to, 1);
             assert!(load(&src).is_err(), "{from} -> {to}");
+        }
+    }
+
+    /// Lo que el formato 1 fijó: versiones, nombres, metadatos, el borrador 0
+    /// y los avisos de «actualiza Harusaka».
+    #[test]
+    fn format_1_rules() {
+        let base = include_str!("../examples/clock/widget.json");
+        let w = load(base).unwrap();
+        assert_eq!(w.author.as_deref(), Some("Harusaka"));
+        assert_eq!(w.license.as_deref(), Some("Apache-2.0"));
+        assert!(w.description.is_some());
+        assert_eq!(w.homepage, None);
+        // El borrador 0 se sigue leyendo.
+        assert!(load(&base.replacen("\"format\": 1", "\"format\": 0", 1)).is_ok());
+        let err = load(&base.replacen("\"format\": 1", "\"format\": 7", 1)).unwrap_err();
+        assert!(
+            err.contains("formato 7") && err.contains("actualiza Harusaka"),
+            "{err}"
+        );
+
+        for v in ["1.0.0", "0.10.2", "12.0.999999"] {
+            assert!(valid_version(v), "{v}");
+        }
+        for v in [
+            "1.0",
+            "1.0.0.0",
+            "v1.0.0",
+            "1.0.0-beta",
+            "01.0.0",
+            "1..0",
+            "1.0.1234567",
+            "",
+        ] {
+            assert!(!valid_version(v), "{v}");
+        }
+        let with = |from: &str, to: &str| load(&base.replacen(from, to, 1));
+        assert!(with("\"1.0.1\"", "\"1.0\"").is_err());
+        assert!(with("\"Clock\"", "\"\"").is_err());
+        assert!(with("\"Clock\"", "\"   \"").is_err());
+        assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(65))).is_err());
+        assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(64))).is_ok());
+        assert!(with("\"Harusaka\"", "\"Ana\\nB\"").is_err());
+        assert!(with("\"Harusaka\"", "3").is_err());
+        let home = |url: &str| {
+            with(
+                "\"license\"",
+                &format!("\"homepage\": \"{url}\", \"license\""),
+            )
+        };
+        assert_eq!(
+            home("https://ejemplo.com/reloj")
+                .unwrap()
+                .homepage
+                .as_deref(),
+            Some("https://ejemplo.com/reloj")
+        );
+        assert!(home("http://ejemplo.com").is_err());
+        assert!(home("https://ejemplo .com").is_err());
+        assert!(home("https://").is_err());
+
+        // Nombres de fuentes y de campos: letras ASCII, cifras y «_».
+        assert!(with("\"now\":", "\"a.b\":").is_err());
+        assert!(
+            with("\"now\":", "\"ahora_2\":")
+                .unwrap_err()
+                .contains("\"now\"")
+        );
+        // `style` es opcional (`body`); si está, tiene que ser texto.
+        assert!(with("\"style\": \"caption\"", "\"style\": 3").is_err());
+        let plain = with(", \"style\": \"caption\"", "").unwrap();
+        assert!(plain.nodes.iter().any(|n| matches!(
+            n,
+            Node::Text {
+                style: Style::Body,
+                ..
+            }
+        )));
+
+        // Lo que el formato no conoce pide actualizar Harusaka.
+        for (from, to) in [
+            ("\"row\"", "\"grid\""),
+            ("\"caption\"", "\"huge\""),
+            ("\"time\"", "\"calendar\""),
+        ] {
+            let err = with(from, to).unwrap_err();
+            assert!(err.contains("actualiza Harusaka"), "{to}: {err}");
         }
     }
 
@@ -1242,9 +1420,9 @@ mod tests {
     fn json_escapes_and_utf8() {
         let src = format!(
             "\u{feff}{}",
-            BASE.replace("\"Clock\"", r#""Rel\u00f3j \ud83d\ude00\n""#)
+            BASE.replace("\"Clock\"", r#""Rel\u00f3j \ud83d\ude00""#)
         );
-        assert_eq!(load(&src).unwrap().name, "Relój 😀\n");
+        assert_eq!(load(&src).unwrap().name, "Relój 😀");
     }
 
     #[test]

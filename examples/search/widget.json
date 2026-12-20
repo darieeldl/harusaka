@@ -1,8 +1,11 @@
 {
-  "format": 0,
+  "format": 1,
   "id": "dev.harusaka.search",
   "name": "Search",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "description": "Busca y abre aplicaciones, o busca en la web, con un atajo de teclado.",
+  "author": "Harusaka",
+  "license": "Apache-2.0",
   "size": { "w": 560, "h": 372 },
   "action": {
     "hotkey": "Alt+Space",
