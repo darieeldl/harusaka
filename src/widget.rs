@@ -1355,7 +1355,8 @@ mod tests {
     /// dice qué campos hay.
     #[test]
     fn first_widget_guide() {
-        let doc = include_str!("../docs/primer-widget.md");
+        // Con CRLF si git lo saca así (como en la integración continua).
+        let doc = include_str!("../docs/primer-widget.md").replace("\r\n", "\n");
         let first = doc
             .split("```json\n")
             .nth(1)
