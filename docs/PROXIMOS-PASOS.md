@@ -28,9 +28,7 @@
 - Harusaka Studio (PR #16): programa aparte con WebView2 (decidido con el usuario el 19-12-2026; maqueta «D · La mezcla», https://claude.ai/artifact/Dnio123ydLEMgG2YTYn4Pu). Galería, Mis widgets (escritorio en miniatura, arrastrar, ajustes de cada copia) y Ajustes. Se abre desde la bandeja, no gasta nada cerrado.
   - Atajos y modo juego (20-12-2026, a raíz de que el buscador se abría solo al jugar: Shift = correr, Espacio = saltar). El atajo por defecto pasa a **Alt+Espacio** (decidido con el usuario). El usuario elige otro en Studio > Ajustes (`atajos` en `escritorio.json`). **Modo juego** (decisión técnica): mientras la ventana activa ocupa su monitor entero, Harusaka suelta los atajos con `UnregisterHotKey`, para que las teclas lleguen al juego. Se mira al cambiar de ventana (`EVENT_SYSTEM_FOREGROUND`), 2 veces más en los 4 s siguientes y al pulsar el atajo; mientras dura, cada 5 s para salir de él (nunca en reposo en el escritorio).
   - Medido el 20-12-2026 (tanda alterna, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): antes de Studio (`b9afccc`) 4.744 y 4.792 KB, 1,58 y 1,87 M ciclos/s; con Studio y el modo juego (`2d79b20`) 5.088 y 5.048 KB, 1,91 y 2,09 M ciclos/s. Los mismos 40 módulos. +0,3 MB y CPU dentro de la oscilación habitual: por debajo del umbral de regresión.
-
-## En curso
-- **Pulido** (rama `pulido-escalado`):
+- Pulido (PR #17, 20-12-2026):
   - **Zona horaria por copia** (hecho, probado): ajuste `zone` y `"zone"` en las fuentes `time` (ver `docs/hwidget-v0.md` §4 y §4.2); ejemplo `examples/world-clock` (falta su `preview.png` real: hoy es la del reloj). Decisiones técnicas:
     - La zona se guarda con la clave de Windows (`SA Pacific Standard Time`) y el nombre de la ciudad elegida («Lima»). La hora la calcula Windows (`SystemTimeToTzSpecificLocalTimeEx`, con el horario de verano de cada año): sin base de datos de zonas propia.
     - La lista de zonas con sus nombres en el idioma del usuario la lee Studio del registro, no el residente (cargaría `tzres.dll`). El residente solo comprueba que la clave existe.
@@ -40,6 +38,12 @@
   - **Studio más ligero en disco** (hecho, medido el 20-12-2026): WebView2 sin actualizar componentes ni caché de sombreadores, caché de disco de 1 MB, y al abrir se borran restos que Studio no usa (filtros de anuncios, voz, separación silábica…). Tanda alterna (Studio abierto 12 s, el binario anterior y el nuevo): memoria igual, 86,2 y 86,8 MB antes, 85,3 y 82,6 MB ahora (conjunto de trabajo privado de los 7 procesos). En disco, el perfil se queda en 6,6 MB; con el anterior crecía (8,5 → 9,8 MB en dos aperturas, y 37 MB tras unos días, sobre todo por componentes que WebView2 descarga solo).
   - Medido el 20-12-2026 (tanda alterna main `2d79b20` / rama, 1 reloj + 1 monitor + buscador cerrado, conjunto de trabajo privado a los 60 s): main 4.860 y 4.904 KB, 2,00 y 1,85 M ciclos/s; rama 4.820 y 4.788 KB, 1,83 y 2,01 M ciclos/s. Los mismos 40 módulos: **sin coste**. Binarios: `harusaka.exe` 798.208 B (+14 KB), `harusaka-studio.exe` 522.240 B (+34 KB). Sin dependencias nuevas (característica `Win32_System_Time` en el motor y `Win32_System_Registry` en Studio).
   - **Apilado** (hecho, probado): las copias que nunca se movieron se apilaban a la derecha sin mirar las demás y, a 150 %, el Reloj mundial pisaba el monitor de sistema. Ahora el apilado esquiva las colocadas a mano: baja por debajo de ellas o pasa a la columna siguiente (y si no queda sitio en toda la pantalla, arriba a la derecha, como antes).
+
+
+## En curso
+- **Instalable** (rama `instalable`, 20-12-2026): que Harusaka se pueda usar a diario y compartir.
+  - **Iniciar con Windows** (hecho, probado): interruptor en Studio > Ajustes. Lo escribe el residente en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (sin administrador; Windows lo enseña en Configuración > Aplicaciones > Inicio), apuntando a este `harusaka.exe`. Una entrada que apunta a otra copia cuenta como apagado.
+  - **Instalador** (siguiente): para el usuario, sin administrador. Copia Harusaka y Studio a la carpeta de programas del usuario, acceso en el menú Inicio, asociación de `.hwidget` y desinstalación desde Configuración > Aplicaciones.
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en la Galería; el fondo real del escritorio en la miniatura (hoy un degradado).
 
 ## Siguiente, en orden
