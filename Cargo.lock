@@ -712,7 +712,7 @@ dependencies = [
 
 [[package]]
 name = "harusaka"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "flate2",
@@ -724,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "harusaka-studio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "raw-window-handle",
