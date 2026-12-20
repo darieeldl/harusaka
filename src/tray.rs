@@ -20,6 +20,7 @@ pub const CMD_RELOAD: u32 = 1;
 pub const CMD_EXIT: u32 = 2;
 pub const CMD_INSTALL: u32 = 3;
 pub const CMD_LOCK: u32 = 4;
+pub const CMD_STUDIO: u32 = 5;
 /// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
 pub const CMD_REMOVE: u32 = 100;
 
@@ -90,9 +91,20 @@ impl Tray {
             let ok = AppendMenuW(
                 menu,
                 MF_STRING,
-                CMD_INSTALL as usize,
-                w!("Instalar widget…"),
+                CMD_STUDIO as usize,
+                w!("Abrir Harusaka Studio"),
             )
+            // En negrita: es lo principal del menú.
+            .and_then(|_| SetMenuDefaultItem(menu, CMD_STUDIO, 0))
+            .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CMD_INSTALL as usize,
+                    w!("Instalar widget…"),
+                )
+            })
             .and_then(|_| {
                 let sub = remove?;
                 let flags = if widgets.is_empty() {

@@ -6,6 +6,7 @@
 //! pidan). Un solo planificador lleva los vencimientos de los huecos y arma un
 //! único temporizador en la ventana anfitriona.
 
+use serde_json::{Map, Value, json};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,8 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-    MonitorFromPoint, MonitorFromRect,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    MONITORINFO, MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -35,7 +36,7 @@ use crate::settings::{self, Val};
 use crate::sys::SystemProvider;
 use crate::time::TimeProvider;
 use crate::view::{Gfx, View};
-use crate::widget::{HttpSpec, Node, Num, Provider, Seg, Style, Widget};
+use crate::widget::{self, Hotkey, HttpSpec, Node, Num, Provider, Seg, Style, Widget};
 
 pub const TIMER_ID: usize = 1;
 /// Temporizador de un solo disparo para releer el fondo de escritorio tras
@@ -70,6 +71,24 @@ static LOCKED: AtomicBool = AtomicBool::new(false);
 pub fn locked() -> bool {
     LOCKED.load(Ordering::Relaxed)
 }
+
+/// Modo juego: la ventana activa ocupa su monitor entero (un juego, un vídeo
+/// o una presentación a pantalla completa). Mientras dura, los atajos se
+/// sueltan: las teclas llegan a esa aplicación y el buscador no se abre.
+static GAME: AtomicBool = AtomicBool::new(false);
+/// Aviso del cambio de ventana activa a la anfitriona: mirar si entra o sale
+/// del modo juego.
+pub const GAME_MSG: u32 = WM_APP + 7;
+/// Vuelve a mirar la ventana activa. Muchas aplicaciones (y juegos) pasan a
+/// pantalla completa un momento después de activarse, o con Alt+Enter, sin
+/// que Windows avise: tras cada cambio de ventana se mira `GAME_CHECKS`
+/// veces más, y mientras dura el modo juego, cada `GAME_POLL_MS` para salir
+/// de él (p. ej. al quitar la pantalla completa sin cambiar de ventana).
+/// Nunca en reposo en el escritorio.
+pub const GAME_TIMER_ID: usize = 5;
+const GAME_CHECKS: u8 = 2;
+const GAME_CHECK_MS: u32 = 2000;
+const GAME_POLL_MS: u32 = 5000;
 
 enum Running {
     Time(TimeProvider),
@@ -149,7 +168,11 @@ struct SlotKey {
 struct ActionItem {
     path: PathBuf,
     widget: Rc<Widget>,
-    /// Se registró su atajo (id = posición en `actions` + 1).
+    /// Su atajo: el que eligió el usuario (`atajos` de `escritorio.json`) o,
+    /// si no, el del widget.
+    keys: Hotkey,
+    /// Está registrado (id = posición en `actions` + 1). No lo está si otra
+    /// aplicación lo usa o en modo juego.
     hotkey: bool,
 }
 
@@ -163,13 +186,19 @@ pub struct App {
     /// Copias de los widgets de escritorio y su archivo (ver `desk`).
     desk: Vec<Placement>,
     desk_path: Option<PathBuf>,
+    /// Atajos elegidos por el usuario, por carpeta (ver `desk`).
+    hotkeys: Map<String, Value>,
+    /// Hay un fondo animado (el aviso de ventana activa lo vigila).
+    live: bool,
+    /// Comprobaciones del modo juego que quedan tras cambiar de ventana.
+    game_checks: u8,
     /// El widget de acción abierto, si hay uno.
     search: Option<Search>,
     /// Comprobaciones de fondo animado que quedan tras cargar: al iniciar
     /// sesión, Wallpaper Engine y similares pueden arrancar después.
     live_checks: u8,
-    /// Aviso de cambio de ventana activa, solo con un fondo animado (ver
-    /// `arm_live`).
+    /// Aviso de cambio de ventana activa, con un fondo animado o con atajos
+    /// (modo juego). Ver `arm_hook`.
     foreground_hook: Option<HWINEVENTHOOK>,
     /// Capturas de seguimiento que quedan tras mostrarse el escritorio, y si
     /// la siguiente llamada es una de ellas.
@@ -201,6 +230,9 @@ impl App {
             actions: Vec::new(),
             desk: Vec::new(),
             desk_path: None,
+            hotkeys: Map::new(),
+            live: false,
+            game_checks: 0,
             search: None,
             live_checks: 0,
             foreground_hook: None,
@@ -272,24 +304,6 @@ impl App {
             }
             widgets.push((path, w));
         }
-        let (actions, widgets): (Vec<_>, Vec<_>) =
-            widgets.into_iter().partition(|(_, w)| w.action.is_some());
-        for (path, widget) in actions {
-            let id = self.actions.len() as i32 + 1;
-            let hotkey = match register_hotkey(self.host, id, &widget) {
-                Ok(()) => true,
-                Err(e) => {
-                    notices.push(format!("{}:\n{e}", path.display()));
-                    false
-                }
-            };
-            self.actions.push(ActionItem {
-                path,
-                widget,
-                hotkey,
-            });
-        }
-
         let saved = match &desk_path {
             Some(p) => desk::read(p).unwrap_or_else(|e| {
                 errors.push(format!("{e}\n(los widgets se colocan como al principio)"));
@@ -298,8 +312,48 @@ impl App {
             None => Some(desk::Saved {
                 locked: locked(),
                 copies: std::mem::take(&mut self.desk),
+                hotkeys: std::mem::take(&mut self.hotkeys),
             }),
         };
+        self.hotkeys = saved
+            .as_ref()
+            .map(|s| s.hotkeys.clone())
+            .unwrap_or_default();
+
+        let (actions, widgets): (Vec<_>, Vec<_>) =
+            widgets.into_iter().partition(|(_, w)| w.action.is_some());
+        // Con un juego delante (p. ej. al recargar mientras se juega), los
+        // atajos se registran al salir de él.
+        GAME.store(
+            is_fullscreen(unsafe { GetForegroundWindow() }),
+            Ordering::Relaxed,
+        );
+        let game = GAME.load(Ordering::Relaxed);
+        for (path, widget) in actions {
+            let id = self.actions.len() as i32 + 1;
+            let keys = self.keys_for(&path, &widget);
+            let hotkey = !game
+                && match register_hotkey(self.host, id, keys) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        notices.push(format!("{}:\n{e}", path.display()));
+                        false
+                    }
+                };
+            self.actions.push(ActionItem {
+                path,
+                widget,
+                keys,
+                hotkey,
+            });
+        }
+        if game && !self.actions.is_empty() {
+            // Para salir del modo juego aunque no se cambie de ventana.
+            unsafe {
+                SetTimer(Some(self.host), GAME_TIMER_ID, GAME_POLL_MS, None);
+            }
+        }
+
         let names: Vec<&str> = folders.iter().map(String::as_str).collect();
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
@@ -722,29 +776,29 @@ impl App {
         Ok(())
     }
 
-    /// El lugar elegido en el proceso hijo `--pick-place` (ver `place`), si
-    /// la copia sigue siendo de ese widget y el lugar encaja con su ajuste.
+    /// El lugar elegido en el proceso hijo `--pick-place` (ver `place`).
     /// `true` si cambió algo (guardado; falta recargar).
     pub fn set_place(&mut self, p: &place::Picked) -> bool {
-        if self.desk.get(p.copy).is_none_or(|c| c.widget != p.widget) {
-            return false;
-        }
-        let Some(item) = self.items.iter().find(|i| i.copy == p.copy) else {
+        self.set_setting(p.copy, &p.widget, &p.setting, &p.place)
+    }
+
+    /// Cambia el ajuste `setting` de la copia `copy`, si sigue siendo del
+    /// widget de la carpeta `widget` y `value` encaja con la declaración (un
+    /// lugar, o el id de una opción). `true` si cambió algo (guardado; falta
+    /// recargar).
+    pub fn set_setting(&mut self, copy: usize, widget: &str, setting: &str, value: &Value) -> bool {
+        let Some(item) = self.item_of(copy, widget) else {
             return false;
         };
         let w = &item.widget;
-        let Some(i) = w
-            .settings
-            .iter()
-            .position(|s| s.name == p.setting && matches!(s.kind, settings::Kind::Place { .. }))
-        else {
+        let Some(i) = w.settings.iter().position(|s| s.name == setting) else {
             return false;
         };
-        match w.settings[i].parse_val(&p.place) {
+        match w.settings[i].parse_val(value) {
             Some(v) if v != item.vals[i] => {
                 let mut vals = item.vals.clone();
                 vals[i] = v;
-                self.desk[p.copy].settings = settings::to_map(&w.settings, &vals);
+                self.desk[copy].settings = settings::to_map(&w.settings, &vals);
                 self.save_desk();
                 true
             }
@@ -752,12 +806,167 @@ impl App {
         }
     }
 
+    /// La ventana de la copia `copy`, si sigue siendo del widget de la
+    /// carpeta `widget`.
+    fn item_of(&self, copy: usize, widget: &str) -> Option<&Instance> {
+        if self.desk.get(copy).is_none_or(|c| c.widget != widget) {
+            return None;
+        }
+        self.items.iter().find(|i| i.copy == copy)
+    }
+
+    /// Orden de Studio (ver `studio`): añadir una copia del widget de la
+    /// carpeta `widget` (junto a `copy`, o a la última).
+    pub fn studio_add(&mut self, widget: &str, copy: Option<usize>) -> CopyAction {
+        let next_to = copy
+            .filter(|&c| self.desk.get(c).is_some_and(|p| p.widget == widget))
+            .or_else(|| self.desk.iter().rposition(|p| p.widget == widget));
+        match next_to {
+            Some(c) => self.copy_command(CMD_ADD_COPY, c),
+            None => CopyAction::None,
+        }
+    }
+
+    /// Orden de Studio: quitar la copia `copy` (no la última: eso es quitar
+    /// el widget).
+    pub fn studio_remove(&mut self, copy: usize, widget: &str) -> CopyAction {
+        if self.item_of(copy, widget).is_none() {
+            return CopyAction::None;
+        }
+        self.copy_command(CMD_REMOVE_COPY, copy)
+    }
+
+    /// Orden de Studio: mover la copia `copy` a `(x, y)` (salvo con las
+    /// posiciones bloqueadas, o si no se vería en ningún monitor).
+    pub fn studio_move(&mut self, copy: usize, widget: &str, x: i32, y: i32) -> Result<()> {
+        if locked() {
+            return Ok(());
+        }
+        let Some(item) = self.item_of(copy, widget) else {
+            return Ok(());
+        };
+        let hwnd = item.win.hwnd;
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut r)? };
+        let size = SIZE {
+            cx: r.right - r.left,
+            cy: r.bottom - r.top,
+        };
+        if !on_screen(POINT { x, y }, size) {
+            return Ok(());
+        }
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+        }
+        self.moved(hwnd)
+    }
+
+    /// Orden de Studio: el widget de la carpeta `widget`, si se puede quitar
+    /// (Studio ya pidió confirmación).
+    pub fn studio_removable(&self, widget: &str) -> Option<Removable> {
+        self.removable().into_iter().find(|r| {
+            r.folder
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy() == widget)
+        })
+    }
+
+    /// El estado para Studio, en JSON: widgets (con sus ajustes declarados),
+    /// copias (con su rectángulo en pantalla y sus valores) y la pantalla
+    /// principal, para dibujar el escritorio en miniatura.
+    pub fn studio_state(&self) -> String {
+        let mut widgets: Vec<Value> = Vec::new();
+        let mut seen: Vec<&Path> = Vec::new();
+        let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
+        let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
+        for (path, w) in desktop.chain(actions) {
+            if seen.contains(&path.as_path()) {
+                continue;
+            }
+            seen.push(path);
+            let name = folder(path);
+            let action = self.actions.iter().find(|a| a.path == *path);
+            let every = w
+                .sources
+                .iter()
+                .find(|s| s.provider == Provider::HttpJson)
+                .map(|s| s.every_ms / 60_000);
+            widgets.push(json!({
+                "folder": name,
+                "path": path.parent(),
+                "name": w.name,
+                "id": w.id,
+                "version": w.version,
+                "w": w.w,
+                "h": w.h,
+                "hotkey": action.map(|a| a.keys.text()),
+                // Para Studio: si es el del widget, el del widget y si está
+                // registrado (no lo está si otra aplicación lo usa).
+                "hotkey_custom": action.is_some() && self.hotkeys.contains_key(&name),
+                "hotkey_default": w.action.as_ref().map(|a| a.hotkey.text()),
+                "hotkey_ok": action.map(|a| a.hotkey || GAME.load(Ordering::Relaxed)),
+                "network": w.network,
+                "every_min": every,
+                "settings": w.settings.iter().map(settings::Setting::decl_json).collect::<Vec<_>>(),
+                "copies": self.desk.iter().filter(|c| c.widget == name).count(),
+                "removable": self.uninstall_folder(path).is_some(),
+            }));
+        }
+        let mut copies: Vec<&Instance> = self.items.iter().collect();
+        copies.sort_by_key(|i| i.copy);
+        let copies: Vec<Value> = copies
+            .iter()
+            .map(|i| {
+                let mut r = RECT::default();
+                let _ = unsafe { GetWindowRect(i.win.hwnd, &mut r) };
+                json!({
+                    "copy": i.copy,
+                    "widget": folder(&i.path),
+                    "x": r.left,
+                    "y": r.top,
+                    "w": r.right - r.left,
+                    "h": r.bottom - r.top,
+                    "values": settings::to_map(&i.widget.settings, &i.vals),
+                })
+            })
+            .collect();
+        let mut mi = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            let primary = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            let _ = GetMonitorInfoW(primary, &mut mi);
+        }
+        let rect = |r: RECT| json!({ "x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top });
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "dir": self.desk_path.as_deref().and_then(Path::parent),
+            "locked": locked(),
+            "game": GAME.load(Ordering::Relaxed),
+            "screen": rect(mi.rcMonitor),
+            "work": rect(mi.rcWork),
+            "widgets": widgets,
+            "copies": copies,
+        })
+        .to_string()
+    }
+
     /// Guarda las copias. Si no se puede escribir, lo cambiado vale hasta
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
         if let Some(p) = &self.desk_path {
-            let _ = desk::write(p, &self.desk, locked());
+            let _ = desk::write(p, &self.desk, locked(), &self.hotkeys);
         }
+        crate::studio::notify();
     }
 
     /// Bloquea o desbloquea la posición de todos los widgets.
@@ -942,8 +1151,35 @@ impl App {
     /// Windows solo avisa cuando el usuario cambia de ventana: en reposo no
     /// despierta.
     fn arm_live(&mut self, live: bool) {
+        self.live = live;
+        self.arm_hook();
+        if !live {
+            self.live_checks = self.live_checks.saturating_sub(1);
+        }
         unsafe {
-            match (live, self.foreground_hook) {
+            if live || self.live_checks > 0 {
+                SetTimer(
+                    Some(self.host),
+                    LIVE_TIMER_ID,
+                    backdrop::LIVE_RETRY_MS,
+                    None,
+                );
+            } else {
+                let _ = KillTimer(Some(self.host), LIVE_TIMER_ID);
+            }
+        }
+    }
+
+    /// Pone o quita el aviso de cambio de ventana activa. Hace falta con un
+    /// fondo animado (ver `arm_live`) y con widgets de acción (modo juego).
+    /// Windows solo avisa cuando el usuario cambia de ventana: en reposo no
+    /// despierta.
+    fn arm_hook(&mut self) {
+        let game = !self.actions.is_empty();
+        HOOK_LIVE.store(self.live, Ordering::Relaxed);
+        HOOK_GAME.store(game, Ordering::Relaxed);
+        unsafe {
+            match (self.live || game, self.foreground_hook) {
                 (true, None) => {
                     FOREGROUND_HOST.store(self.host.0 as isize, Ordering::Relaxed);
                     let hook = SetWinEventHook(
@@ -964,21 +1200,129 @@ impl App {
                 _ => {}
             }
         }
-        if !live {
-            self.live_checks = self.live_checks.saturating_sub(1);
+    }
+
+    /// El atajo del widget de acción en `path`: el que eligió el usuario, si
+    /// es válido, o el del widget.
+    fn keys_for(&self, path: &Path, w: &Widget) -> Hotkey {
+        let own = w.action.as_ref().map(|a| a.hotkey);
+        self.hotkeys
+            .get(&folder(path))
+            .and_then(Value::as_str)
+            .and_then(widget::parse_hotkey)
+            .or(own)
+            .unwrap_or(Hotkey {
+                ctrl: false,
+                alt: false,
+                shift: false,
+                win: false,
+                vk: 0,
+            })
+    }
+
+    /// Cambió la ventana activa (`changed`) o venció `GAME_TIMER_ID`: mira si
+    /// la ventana activa está a pantalla completa, entra o sale del modo
+    /// juego y arma la siguiente comprobación, si hace falta.
+    pub fn check_game(&mut self, changed: bool) {
+        if self.actions.is_empty() {
+            return;
         }
+        if changed {
+            self.game_checks = GAME_CHECKS;
+        }
+        let full = is_fullscreen(unsafe { GetForegroundWindow() });
+        self.set_game(full);
+        let next = if full {
+            Some(GAME_POLL_MS)
+        } else if self.game_checks > 0 {
+            self.game_checks -= 1;
+            Some(GAME_CHECK_MS)
+        } else {
+            None
+        };
         unsafe {
-            if live || self.live_checks > 0 {
-                SetTimer(
-                    Some(self.host),
-                    LIVE_TIMER_ID,
-                    backdrop::LIVE_RETRY_MS,
-                    None,
-                );
-            } else {
-                let _ = KillTimer(Some(self.host), LIVE_TIMER_ID);
+            match next {
+                Some(ms) => {
+                    SetTimer(Some(self.host), GAME_TIMER_ID, ms, None);
+                }
+                None => {
+                    let _ = KillTimer(Some(self.host), GAME_TIMER_ID);
+                }
             }
         }
+    }
+
+    /// Entra o sale del modo juego (ver [`GAME`]): suelta todos los atajos o
+    /// los vuelve a registrar. Uno que mientras tanto ocupó otra aplicación
+    /// se queda sin registrar, sin aviso (Studio lo enseña).
+    fn set_game(&mut self, on: bool) {
+        if GAME.swap(on, Ordering::Relaxed) == on {
+            return;
+        }
+        for (k, a) in self.actions.iter_mut().enumerate() {
+            let id = k as i32 + 1;
+            if on && a.hotkey {
+                unsafe {
+                    let _ = UnregisterHotKey(Some(self.host), id);
+                }
+                a.hotkey = false;
+            } else if !on && !a.hotkey {
+                a.hotkey = register_hotkey(self.host, id, a.keys).is_ok();
+            }
+        }
+        crate::studio::notify();
+    }
+
+    /// Cambia el atajo del widget de acción `widget` (carpeta) por `keys`
+    /// (como en `action.hotkey`), o vuelve al del widget con `None`. Si otra
+    /// aplicación ya lo usa, se queda el que había.
+    pub fn set_hotkey(
+        &mut self,
+        widget: &str,
+        keys: Option<&str>,
+    ) -> std::result::Result<(), String> {
+        let Some(k) = self.actions.iter().position(|a| folder(&a.path) == widget) else {
+            return Ok(());
+        };
+        let own = self.actions[k].widget.action.as_ref().map(|a| a.hotkey);
+        let new = match keys {
+            Some(s) => widget::parse_hotkey(s).ok_or_else(|| {
+                format!("«{s}» no es un atajo válido: usa Ctrl, Alt o Win con una tecla (Espacio, A–Z, 0–9, F1–F24).")
+            })?,
+            None => own.ok_or("el widget no tiene atajo propio")?,
+        };
+        if let Some(other) = self
+            .actions
+            .iter()
+            .enumerate()
+            .find(|(j, a)| *j != k && a.keys == new)
+        {
+            return Err(format!("Ese atajo ya lo usa «{}».", other.1.widget.name));
+        }
+        let id = k as i32 + 1;
+        let a = &mut self.actions[k];
+        let old = a.keys;
+        if new != old && !GAME.load(Ordering::Relaxed) {
+            if a.hotkey {
+                unsafe {
+                    let _ = UnregisterHotKey(Some(self.host), id);
+                }
+            }
+            if let Err(e) = register_hotkey(self.host, id, new) {
+                a.hotkey = a.hotkey && register_hotkey(self.host, id, old).is_ok();
+                return Err(e);
+            }
+            a.hotkey = true;
+        }
+        a.keys = new;
+        if Some(new) == own {
+            self.hotkeys.remove(widget);
+        } else {
+            self.hotkeys
+                .insert(widget.to_owned(), json!(widget::hotkey_text(new)));
+        }
+        self.save_desk();
+        Ok(())
     }
 
     /// Se pulsó el atajo `id`: abre su widget de acción o, si ya hay uno
@@ -987,6 +1331,13 @@ impl App {
     pub fn hotkey(&mut self, id: usize) -> Result<Option<Search>> {
         if let Some(open) = self.search.take() {
             return Ok(Some(open));
+        }
+        // Una aplicación que pasó a pantalla completa sin cambiar de ventana
+        // (Alt+Enter, F11) no avisa: se ve aquí, no se abre nada y se entra
+        // en modo juego, con su comprobación para salir.
+        if is_fullscreen(unsafe { GetForegroundWindow() }) {
+            self.check_game(false);
+            return Ok(None);
         }
         let Some(action) = id.checked_sub(1).and_then(|k| self.actions.get(k)) else {
             return Ok(None);
@@ -1053,6 +1404,37 @@ static FOREGROUND_HOST: AtomicIsize = AtomicIsize::new(0);
 /// El escritorio pasó a ser la ventana activa (Win+D, clic en él, minimizar
 /// lo demás): hay que volver a capturar el fondo animado.
 static DESKTOP_SHOWN: AtomicBool = AtomicBool::new(false);
+/// Para qué se vigila la ventana activa (ver `App::arm_hook`).
+static HOOK_LIVE: AtomicBool = AtomicBool::new(false);
+static HOOK_GAME: AtomicBool = AtomicBool::new(false);
+
+/// `h` ocupa su monitor entero y no es el escritorio ni una ventana
+/// maximizada normal (con la barra de tareas oculta, también ocupan todo).
+fn is_fullscreen(h: HWND) -> bool {
+    if h.is_invalid() || !unsafe { IsWindowVisible(h) }.as_bool() || is_desktop(h) {
+        return false;
+    }
+    unsafe {
+        let style = GetWindowLongW(h, GWL_STYLE) as u32;
+        if IsZoomed(h).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0 {
+            return false;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() {
+            return false;
+        }
+        let mut mi = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
 
 fn is_desktop(h: HWND) -> bool {
     let mut buf = [0u16; 16];
@@ -1063,8 +1445,9 @@ fn is_desktop(h: HWND) -> bool {
     )
 }
 
-/// Cambió la ventana activa con un fondo animado: intentar capturar en
-/// cuanto termine la animación (el temporizador del fondo agrupa los avisos).
+/// Cambió la ventana activa. Con un fondo animado, intentar capturar en
+/// cuanto termine la animación (el temporizador del fondo agrupa los avisos);
+/// con atajos, entrar o salir del modo juego.
 unsafe extern "system" fn foreground_changed(
     _hook: HWINEVENTHOOK,
     _event: u32,
@@ -1074,10 +1457,18 @@ unsafe extern "system" fn foreground_changed(
     _thread: u32,
     _time: u32,
 ) {
+    let host = HWND(FOREGROUND_HOST.load(Ordering::Relaxed) as *mut _);
+    if HOOK_GAME.load(Ordering::Relaxed) {
+        unsafe {
+            let _ = PostMessageW(Some(host), GAME_MSG, WPARAM(0), LPARAM(0));
+        }
+    }
+    if !HOOK_LIVE.load(Ordering::Relaxed) {
+        return;
+    }
     if is_desktop(hwnd) {
         DESKTOP_SHOWN.store(true, Ordering::Relaxed);
     }
-    let host = HWND(FOREGROUND_HOST.load(Ordering::Relaxed) as *mut _);
     unsafe {
         SetTimer(Some(host), BACKDROP_TIMER_ID, BACKDROP_DELAY_MS, None);
     }
@@ -1301,11 +1692,7 @@ fn on_screen(pos: POINT, size: SIZE) -> bool {
 
 /// Registra en la ventana anfitriona el atajo de un widget de acción.
 /// Windows lo vigila: no despierta al proceso hasta que se pulsa.
-fn register_hotkey(host: HWND, id: i32, widget: &Widget) -> std::result::Result<(), String> {
-    let Some(action) = &widget.action else {
-        return Ok(());
-    };
-    let hk = action.hotkey;
+fn register_hotkey(host: HWND, id: i32, hk: Hotkey) -> std::result::Result<(), String> {
     let mut mods = MOD_NOREPEAT;
     for (on, m) in [
         (hk.ctrl, MOD_CONTROL),
@@ -1319,7 +1706,10 @@ fn register_hotkey(host: HWND, id: i32, widget: &Widget) -> std::result::Result<
     }
     unsafe { RegisterHotKey(Some(host), id, mods, u32::from(hk.vk)) }.map_err(|e| {
         if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
-            "el atajo de teclado ya lo usa otra aplicación (o otro widget); cámbialo en \"action.hotkey\"".to_owned()
+            format!(
+                "el atajo {} ya lo usa otra aplicación; elige otro en Harusaka Studio > Ajustes",
+                hk.text()
+            )
         } else {
             format!("no se pudo registrar el atajo de teclado: {e}")
         }

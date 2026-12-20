@@ -1,0 +1,682 @@
+// Harusaka Studio: la página. El estado llega de Harusaka (hk.state) y las
+// órdenes salen con window.ipc.postMessage; Harusaka las valida todas.
+"use strict";
+
+const GEO = "https://geocoding-api.open-meteo.com/v1/search";
+
+let state = null;      // último estado de Harusaka
+let memory = null;     // su memoria (conjunto de trabajo privado, bytes)
+let offline = false;
+let selected = null;   // { copy, widget } elegido en «Mis widgets»
+let pending = null;    // copia que se espera tras «Añadir»: { widget, copy, ask }
+let ask = null;        // copia a la que se pregunta la ciudad: { copy, widget }
+let filter = "all";
+
+const $ = (id) => document.getElementById(id);
+const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+
+function el(tag, props = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) e.append(c);
+  return e;
+}
+
+const previewUrl = (w) => "preview/" + encodeURIComponent(w.folder);
+const widgetOf = (folder) => state?.widgets.find((w) => w.folder === folder);
+const copiesOf = (folder) => state ? state.copies.filter((c) => c.widget === folder) : [];
+const mb = (bytes) => (bytes / 1048576).toFixed(1).replace(".", ",") + " MB";
+
+function preview(w, cls) {
+  const img = el("img", { src: previewUrl(w), alt: "", class: cls });
+  img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: w.name })));
+  return img;
+}
+
+// --- Lo que llama Studio (Rust) ---------------------------------------------
+
+window.hk = {
+  state(s, mem) {
+    state = s;
+    memory = mem;
+    offline = false;
+    if (pending) {
+      const c = state.copies.find((c) => c.widget === pending.widget && c.copy === pending.copy);
+      if (c) {
+        selected = { copy: c.copy, widget: c.widget };
+        if (pending.ask) ask = { ...selected };
+        pending = null;
+      }
+    }
+    render();
+  },
+  offline() {
+    offline = true;
+    state = null;
+    render();
+  },
+  error(msg) {
+    $("status").textContent = msg;
+  },
+};
+
+// --- Páginas ----------------------------------------------------------------
+
+function page() {
+  const p = location.hash.slice(1);
+  return ["galeria", "mis", "ajustes"].includes(p) ? p : "mis";
+}
+
+function render() {
+  const current = page();
+  for (const a of document.querySelectorAll(".nav-item")) {
+    if (a.dataset.page === current && !offline) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  $("page-offline").hidden = !offline;
+  for (const p of ["galeria", "mis", "ajustes"]) $("page-" + p).hidden = offline || !state || p !== current;
+  renderStatus();
+  if (offline || !state) return;
+  const actions = state.widgets.filter((w) => w.hotkey).length;
+  $("nav-count").textContent = String(state.copies.length + actions);
+  if (current === "galeria") renderGallery();
+  if (current === "mis") renderMine();
+  if (current === "ajustes") renderSettings();
+}
+
+function renderStatus() {
+  const s = $("status");
+  s.replaceChildren();
+  if (offline) {
+    s.append("Harusaka no está en marcha.");
+    return;
+  }
+  if (!state) {
+    s.append("Conectando con Harusaka…");
+    return;
+  }
+  s.append("Harusaka en marcha");
+  if (memory != null) s.append(" · ", el("strong", { text: mb(memory) }));
+  s.append(el("br"), "Studio no gasta nada cerrado.");
+}
+
+// --- Galería ----------------------------------------------------------------
+
+function renderGallery() {
+  const q = $("gallery-search").value.trim().toLocaleLowerCase("es");
+  const grid = $("gallery");
+  grid.replaceChildren();
+  const featured = state.widgets.find((w) => w.network.length) || state.widgets[0];
+  $("featured-art").replaceChildren(...(featured ? [preview(featured)] : []));
+  let shown = 0;
+  state.widgets.forEach((w, i) => {
+    if (q && !w.name.toLocaleLowerCase("es").includes(q)) return;
+    if (filter === "desk" && w.hotkey) return;
+    if (filter === "action" && !w.hotkey) return;
+    if (filter === "net" && !w.network.length) return;
+    shown++;
+    const sub = [];
+    if (w.hotkey) sub.push("Atajo: " + w.hotkey);
+    else sub.push(w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`);
+    if (w.network.length) sub.push("Se conecta a " + w.network.join(", "));
+    const add = w.hotkey ? null : el("button", {
+      class: "btn small",
+      text: "Añadir",
+      title: "Añadir otra copia al escritorio",
+      onclick: () => addCopy(w.folder, null),
+    });
+    const remove = w.removable ? el("button", {
+      class: "link",
+      text: "Quitar…",
+      onclick: () => confirmUninstall(w),
+    }) : null;
+    grid.append(el("article", { class: "card" },
+      el("div", { class: "card-art alt" + (i % 4) }, preview(w)),
+      el("div", { class: "card-body" },
+        el("div", { class: "card-info" },
+          el("h3", { text: w.name }),
+          ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
+        add),
+      remove ? el("div", { class: "card-foot" }, remove) : null));
+  });
+  $("gallery-empty").hidden = shown > 0;
+}
+
+function addCopy(folder, anchor) {
+  const w = widgetOf(folder);
+  const copies = copiesOf(folder);
+  // La copia nueva queda justo detrás de la de referencia (o de la última).
+  const after = anchor ?? (copies.length ? copies[copies.length - 1].copy : null);
+  if (after == null) return;
+  const hasPlace = w.settings.some((s) => s.type === "place");
+  pending = { widget: folder, copy: after + 1, ask: hasPlace };
+  send({ cmd: "add", widget: folder, copy: after });
+  location.hash = "#mis";
+}
+
+function confirmUninstall(w) {
+  const copies = w.copies > 1 ? ` Desaparecerán sus ${w.copies} copias del escritorio.` : "";
+  confirmDialog(
+    `¿Quitar «${w.name}»?`,
+    `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo desde su archivo .hwidget.`,
+    "Quitar widget",
+    () => {
+      if (selected?.widget === w.folder) selected = null;
+      send({ cmd: "uninstall", widget: w.folder });
+    });
+}
+
+// --- Mis widgets -----------------------------------------------------------
+
+function renderMine() {
+  $("lock").checked = state.locked;
+  $("desk-hint").textContent = state.locked
+    ? "Las posiciones están bloqueadas: desbloquéalas para mover los widgets."
+    : "Haz clic en un widget para ajustarlo. Arrástralo para moverlo.";
+  const valid = selected && (selected.action
+    ? widgetOf(selected.action)?.hotkey
+    : state.copies.some((c) => c.copy === selected.copy && c.widget === selected.widget));
+  if (!valid) {
+    const first = state.copies[0];
+    selected = first ? { copy: first.copy, widget: first.widget } : null;
+  }
+  renderDesk();
+  renderChips();
+  // Sin rehacer el panel mientras se escribe en él.
+  if (!$("panel").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") {
+    renderPanel();
+  }
+}
+
+function renderDesk() {
+  const desk = $("desk");
+  const { screen, work } = state;
+  desk.style.aspectRatio = `${screen.w} / ${screen.h}`;
+  const bar = $("taskbar");
+  bar.style.height = Math.max(0, (screen.h - work.h) / screen.h * 100) + "%";
+  desk.replaceChildren(bar);
+  for (const c of state.copies) {
+    const w = widgetOf(c.widget);
+    if (!w) continue;
+    const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+    if (cx < screen.x || cy < screen.y || cx > screen.x + screen.w || cy > screen.y + screen.h) continue;
+    const isSel = selected && selected.copy === c.copy && selected.widget === c.widget;
+    const mini = el("div", {
+      class: "mini" + (isSel ? " selected" : ""),
+      role: "button",
+      tabindex: "0",
+      "aria-label": w.name,
+      "aria-pressed": isSel ? "true" : "false",
+    }, preview(w));
+    mini.style.left = (c.x - screen.x) / screen.w * 100 + "%";
+    mini.style.top = (c.y - screen.y) / screen.h * 100 + "%";
+    mini.style.width = c.w / screen.w * 100 + "%";
+    mini.style.height = c.h / screen.h * 100 + "%";
+    mini.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(c); }
+    });
+    dragMini(mini, c);
+    desk.append(mini);
+  }
+}
+
+function select(c) {
+  selected = { copy: c.copy, widget: c.widget };
+  ask = null;
+  renderDesk();
+  renderChips();
+  renderPanel();
+}
+
+// Arrastrar una copia en la miniatura la mueve en el escritorio al soltarla.
+function dragMini(mini, c) {
+  mini.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const desk = $("desk").getBoundingClientRect();
+    const start = { x: e.clientX, y: e.clientY, left: mini.offsetLeft, top: mini.offsetTop };
+    let moved = false;
+    mini.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      if (state.locked) return;
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      mini.classList.add("dragging");
+      const left = Math.min(Math.max(start.left + dx, 0), desk.width - mini.offsetWidth);
+      const top = Math.min(Math.max(start.top + dy, 0), desk.height - mini.offsetHeight);
+      mini.style.left = left + "px";
+      mini.style.top = top + "px";
+    };
+    const up = () => {
+      mini.removeEventListener("pointermove", move);
+      mini.removeEventListener("pointerup", up);
+      mini.removeEventListener("pointercancel", up);
+      if (!moved) return select(c);
+      const { screen } = state;
+      const x = Math.round(screen.x + mini.offsetLeft / desk.width * screen.w);
+      const y = Math.round(screen.y + mini.offsetTop / desk.height * screen.h);
+      selected = { copy: c.copy, widget: c.widget };
+      send({ cmd: "move", copy: c.copy, widget: c.widget, x, y });
+    };
+    mini.addEventListener("pointermove", move);
+    mini.addEventListener("pointerup", up);
+    mini.addEventListener("pointercancel", up);
+  });
+}
+
+function renderChips() {
+  const chips = $("desk-chips");
+  chips.replaceChildren();
+  for (const w of state.widgets) {
+    if (w.hotkey) {
+      // Los de acción no están en el escritorio: el chip abre su panel.
+      chips.append(el("button", {
+        class: "chip tag" + (selected?.action === w.folder ? " on" : ""),
+        text: `${w.name} (${w.hotkey})`,
+        onclick: () => selectAction(w.folder),
+      }));
+      continue;
+    }
+    const copies = copiesOf(w.folder);
+    if (!copies.length) continue;
+    const on = selected?.widget === w.folder;
+    chips.append(el("button", {
+      class: "chip tag" + (on ? " on" : ""),
+      text: copies.length > 1 ? `${w.name} × ${copies.length}` : w.name,
+      onclick: () => select(copies[0]),
+    }));
+  }
+}
+
+function selectAction(folder) {
+  selected = { action: folder };
+  ask = null;
+  renderDesk();
+  renderChips();
+  renderPanel();
+}
+
+// Panel de un widget de acción (buscador): su atajo.
+function actionPanel(panel, w) {
+  panel.append(el("div", {},
+    el("div", { class: "panel-sub", text: "Acceso rápido" }),
+    el("h2", { text: w.name })));
+  const f = hotkeyField(w);
+  panel.append(el("div", { class: "field" },
+    el("div", { class: "field-label", text: "Atajo de teclado" }),
+    f.buttons,
+    f.help));
+  panel.append(el("div", { class: "note", text: GAME_NOTE }));
+  if (w.removable) {
+    panel.append(el("div", {}, el("button", { class: "link", text: "Quitar widget…", onclick: () => confirmUninstall(w) })));
+  }
+}
+
+function renderPanel() {
+  const panel = $("panel");
+  panel.replaceChildren();
+  if (selected?.action) {
+    const w = widgetOf(selected.action);
+    if (w) return actionPanel(panel, w);
+  }
+  const c = selected && state.copies.find((x) => x.copy === selected.copy && x.widget === selected.widget);
+  const w = c && widgetOf(c.widget);
+  if (!w) {
+    panel.append(el("div", { class: "note", text: "No hay widgets en el escritorio. Añade uno desde la Galería." }));
+    return;
+  }
+  const copies = copiesOf(w.folder);
+  const n = copies.indexOf(c) + 1;
+  panel.append(el("div", {},
+    el("div", { class: "panel-sub", text: copies.length > 1 ? `Copia ${n} de ${copies.length}` : "En el escritorio" }),
+    el("h2", { text: w.name })));
+
+  for (const s of w.settings) {
+    const value = c.values[s.name];
+    if (s.type === "place") panel.append(placeField(c, s, value));
+    else if (s.type === "choice") panel.append(choiceField(c, s, value));
+  }
+
+  let note = "No se conecta a internet.";
+  if (w.network.length) {
+    note = "Se conecta solo a " + w.network.join(", ");
+    if (w.every_min) note += `, cada ${w.every_min} minutos`;
+    note += ".";
+  }
+  panel.append(el("div", { class: "note", text: note }));
+
+  panel.append(el("div", { class: "actions" },
+    el("button", { class: "btn", text: "Añadir otra copia", onclick: () => addCopy(w.folder, c.copy) }),
+    el("button", {
+      class: "btn danger",
+      text: "Quitar esta copia",
+      disabled: copies.length < 2,
+      title: copies.length < 2 ? "Es la única copia: para quitarlo, usa «Quitar widget»" : null,
+      onclick: () => send({ cmd: "remove", copy: c.copy, widget: c.widget }),
+    })));
+  if (w.removable) {
+    panel.append(el("div", {}, el("button", { class: "link", text: "Quitar widget…", onclick: () => confirmUninstall(w) })));
+  }
+  if (ask && ask.copy === c.copy && ask.widget === c.widget) {
+    panel.querySelector(".city")?.focus();
+  }
+}
+
+function choiceField(c, s, value) {
+  const set = (id) => send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: id });
+  if (s.options.length <= 3) {
+    return el("div", { class: "field" },
+      el("div", { class: "field-label", text: s.label }),
+      el("div", { class: "segmented", role: "group", "aria-label": s.label },
+        ...s.options.map((o) => el("button", {
+          text: o.label,
+          "aria-pressed": o.id === value ? "true" : "false",
+          onclick: () => { if (o.id !== value) set(o.id); },
+        }))));
+  }
+  const id = `set-${s.name}`;
+  const select = el("select", { class: "input", id, onchange: (e) => set(e.target.value) },
+    ...s.options.map((o) => el("option", { value: o.id, text: o.label, selected: o.id === value })));
+  return el("div", { class: "field" }, el("label", { class: "field-label", for: id, text: s.label }), select);
+}
+
+// Buscar un lugar por su nombre en el buscador de ciudades de Open-Meteo.
+function placeField(c, s, value) {
+  const id = `set-${s.name}`;
+  const asking = ask && ask.copy === c.copy && ask.widget === c.widget;
+  const input = el("input", {
+    class: "input city",
+    id,
+    value: value?.name ?? "",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: "Escribe el nombre de una ciudad",
+  });
+  const results = el("div", { class: "results", hidden: true });
+  let timer = 0, seq = 0, found = [], active = 0;
+
+  const show = (msg) => {
+    results.replaceChildren();
+    results.hidden = false;
+    if (msg) { results.append(el("div", { class: "msg", text: msg })); return; }
+    found.forEach((f, i) => results.append(el("button", {
+      class: i === active ? "active" : "",
+      onmousedown: (e) => e.preventDefault(),
+      onclick: () => choose(f),
+    }, f.name, f.detail ? el("span", { class: "detail", text: " — " + f.detail }) : null)));
+  };
+  const choose = (f) => {
+    ask = null;
+    results.hidden = true;
+    input.value = f.name;
+    input.blur();
+    send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: { name: f.name, lat: f.lat, lon: f.lon } });
+  };
+  const search = async (q) => {
+    const mine = ++seq;
+    show("Buscando…");
+    try {
+      const url = `${GEO}?name=${encodeURIComponent(q)}&count=6&language=es&format=json`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      const data = await res.json();
+      if (mine !== seq) return;
+      found = parsePlaces(data);
+      active = 0;
+      show(found.length ? null : "No se encontró ningún lugar con ese nombre.");
+    } catch {
+      if (mine === seq) show("No se pudo buscar. ¿Hay conexión a internet?");
+    }
+  };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { seq++; results.hidden = true; return; }
+    timer = setTimeout(() => search(q), 350);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (results.hidden || !found.length) {
+      if (e.key === "Escape") input.blur();
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
+      show();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      choose(found[active]);
+    } else if (e.key === "Escape") {
+      results.hidden = true;
+    }
+  });
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("blur", () => {
+    setTimeout(() => {
+      results.hidden = true;
+      // Sin elegir nada, vuelve el lugar guardado.
+      if (document.activeElement !== input) input.value = value?.name ?? "";
+    }, 150);
+  });
+
+  return el("div", { class: "field" },
+    el("label", { class: "field-label", for: id, text: s.label }),
+    asking ? el("div", { class: "field-help", text: "¿Qué lugar quieres para esta copia? Escríbelo y elígelo en la lista." }) : null,
+    input,
+    results);
+}
+
+// Igual que el buscador de «Ciudad…» del motor (src/place.rs).
+function parsePlaces(data) {
+  const list = Array.isArray(data?.results) ? data.results : [];
+  const out = [];
+  for (const r of list) {
+    const name = String(r.name ?? "").trim().slice(0, 64);
+    const lat = Number(r.latitude), lon = Number(r.longitude);
+    if (!name || !(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180)) continue;
+    const detail = [];
+    for (const k of ["admin1", "country"]) {
+      const t = String(r[k] ?? "").trim();
+      if (t && t !== name && !detail.includes(t)) detail.push(t);
+    }
+    out.push({ name, lat, lon, detail: detail.join(", ") });
+  }
+  return out;
+}
+
+// --- Ajustes ----------------------------------------------------------------
+
+function renderSettings() {
+  $("lock2").checked = state.locked;
+  $("dir").textContent = state.dir ?? "—";
+  $("open-dir").disabled = !state.dir;
+  const parts = [`Versión ${state.version}`, "en marcha"];
+  if (memory != null) parts.push(`${mb(memory)} de memoria`);
+  $("about-mem").textContent = parts.join(" · ");
+  renderHotkeys();
+}
+
+// --- Atajos de teclado -------------------------------------------------------
+
+// Grabación de un atajo: { folder, held, error }. Mientras dura, el teclado
+// de toda la ventana va a la grabación (no depende del foco: soltar Alt
+// activa el menú de la ventana y se lo llevaría).
+let capturing = null;
+
+function startCapture(folder) {
+  capturing = { folder, held: "", error: "" };
+  refreshHotkeys();
+}
+
+function stopCapture() {
+  capturing = null;
+  refreshHotkeys();
+}
+
+// Rehace lo que enseña atajos en la página abierta.
+function refreshHotkeys() {
+  if (!state) return;
+  if (page() === "ajustes") renderHotkeys();
+  if (page() === "mis") renderPanel();
+}
+
+// El botón del atajo de `w`, con «Restablecer» y la línea de ayuda.
+function hotkeyField(w) {
+  const rec = capturing?.folder === w.folder;
+  let help = `Abre «${w.name}» desde cualquier sitio.`;
+  let warn = false;
+  if (rec) {
+    help = capturing.error || "Pulsa la combinación nueva: Ctrl, Alt o Win y una tecla. Esc para cancelar.";
+    warn = !!capturing.error;
+  } else if (w.hotkey_ok === false) {
+    help = "Otra aplicación ya usa este atajo: elige otro.";
+    warn = true;
+  } else if (w.hotkey_custom) {
+    help += ` Por defecto: ${w.hotkey_default}.`;
+  }
+  const key = el("button", {
+    class: "btn keys" + (rec ? " recording" : ""),
+    text: rec ? (capturing.held ? capturing.held + " + …" : "Pulsa las teclas…") : w.hotkey,
+    title: rec ? "Esc para cancelar" : "Cambiar el atajo",
+    "aria-live": "polite",
+    onclick: () => (rec ? stopCapture() : startCapture(w.folder)),
+  });
+  const reset = w.hotkey_custom && !rec ? el("button", {
+    class: "link",
+    text: "Restablecer",
+    onclick: () => send({ cmd: "hotkey", widget: w.folder, keys: null }),
+  }) : null;
+  return {
+    help: el("div", { class: "row-sub" + (warn ? " warn" : ""), text: help }),
+    buttons: el("div", { class: "row-actions" }, reset, key),
+  };
+}
+
+const GAME_NOTE = "Con un juego, un vídeo o una presentación a pantalla completa, los atajos no hacen nada: las teclas llegan a esa aplicación.";
+
+function renderHotkeys() {
+  const box = $("hotkeys");
+  box.replaceChildren();
+  for (const w of state.widgets.filter((w) => w.hotkey)) {
+    const f = hotkeyField(w);
+    box.append(el("div", { class: "row" },
+      el("div", {}, el("div", { class: "row-title", text: `Atajo de ${w.name}` }), f.help),
+      f.buttons));
+  }
+  if (box.childElementCount) {
+    box.append(el("div", { class: "row" },
+      el("div", {},
+        el("div", { class: "row-title", text: "Juegos y pantalla completa" }),
+        el("div", {
+          class: "row-sub",
+          text: GAME_NOTE + (state.game ? " Ahora mismo hay una aplicación a pantalla completa." : ""),
+        }))));
+  }
+}
+
+// Mismos nombres que «action.hotkey» del formato (src/widget.rs).
+function keyName(code) {
+  if (code === "Space") return "Space";
+  let m = /^Key([A-Z])$/.exec(code) || /^Digit([0-9])$/.exec(code);
+  if (m) return m[1];
+  m = /^F([1-9]|1[0-9]|2[0-4])$/.exec(code);
+  return m ? code : null;
+}
+
+// Para enseñar, como los atajos que llegan de Harusaka («Alt + Espacio»).
+const MOD_NAMES = [["ctrlKey", "Ctrl"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "Win"]];
+const heldText = (e) => MOD_NAMES.filter(([k]) => e[k]).map(([, n]) => n).join(" + ");
+
+function onCaptureKey(e) {
+  if (!capturing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.type === "keyup") {
+    capturing.held = heldText(e);
+    refreshHotkeys();
+    return;
+  }
+  if (e.key === "Escape") return stopCapture();
+  capturing.held = heldText(e);
+  if (["Control", "Alt", "Shift", "Meta", "OS", "AltGraph"].includes(e.key)) {
+    capturing.error = "";
+    return refreshHotkeys();
+  }
+  const key = keyName(e.code);
+  if (!key) {
+    capturing.error = "Esa tecla no se puede usar: elige Espacio, una letra (A–Z), un número o F1–F24.";
+    return refreshHotkeys();
+  }
+  if (!(e.ctrlKey || e.altKey || e.metaKey)) {
+    capturing.error = "Añade Ctrl, Alt o Win: una tecla sola se quitaría a todas las aplicaciones.";
+    return refreshHotkeys();
+  }
+  const parts = MOD_NAMES.filter(([k]) => e[k]).map(([, n]) => n);
+  parts.push(key);
+  const folder = capturing.folder;
+  capturing = null;
+  send({ cmd: "hotkey", widget: folder, keys: parts.join("+") });
+  refreshHotkeys();
+}
+
+document.addEventListener("keydown", onCaptureKey, true);
+document.addEventListener("keyup", onCaptureKey, true);
+// Un clic fuera del botón cancela la grabación.
+document.addEventListener("pointerdown", (e) => {
+  if (capturing && !e.target.closest(".keys")) stopCapture();
+}, true);
+
+// --- Confirmación -----------------------------------------------------------
+
+function confirmDialog(title, text, ok, onOk) {
+  const modal = $("modal");
+  $("modal-title").textContent = title;
+  $("modal-text").textContent = text;
+  $("modal-ok").textContent = ok;
+  modal.hidden = false;
+  $("modal-cancel").focus();
+  const close = () => {
+    modal.hidden = true;
+    $("modal-ok").onclick = null;
+    document.removeEventListener("keydown", esc);
+  };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", esc);
+  $("modal-cancel").onclick = close;
+  $("modal-ok").onclick = () => { close(); onOk(); };
+}
+
+// --- Arranque ----------------------------------------------------------------
+
+window.addEventListener("hashchange", render);
+window.addEventListener("DOMContentLoaded", () => {
+  $("start").addEventListener("click", () => send({ cmd: "start" }));
+  $("install").addEventListener("click", () => send({ cmd: "install" }));
+  $("open-dir").addEventListener("click", () => send({ cmd: "folder" }));
+  $("open-repo").addEventListener("click", () => send({ cmd: "open", url: "https://github.com/darieeldl/harusaka" }));
+  for (const id of ["lock", "lock2"]) {
+    $(id).addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
+  }
+  $("gallery-search").addEventListener("input", renderGallery);
+  for (const b of document.querySelectorAll("#filters .chip")) {
+    b.addEventListener("click", () => {
+      filter = b.dataset.filter;
+      for (const o of document.querySelectorAll("#filters .chip")) {
+        o.setAttribute("aria-pressed", o === b ? "true" : "false");
+      }
+      renderGallery();
+    });
+  }
+  // Sin el menú del navegador, salvo en los campos de texto.
+  document.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest("input")) e.preventDefault();
+  });
+  render();
+  send({ cmd: "ready" });
+});

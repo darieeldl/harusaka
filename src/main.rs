@@ -37,6 +37,7 @@ mod place;
 mod sched;
 mod search;
 mod settings;
+mod studio;
 mod sys;
 mod time;
 mod tray;
@@ -76,6 +77,8 @@ const ICONS_MSG: u32 = WM_APP + 4;
 /// Hay datos nuevos de la red en la caché (los envía el proceso hijo
 /// `--fetch`, ver `net`).
 const NET_MSG: u32 = WM_APP + 5;
+/// Hay órdenes de Studio pendientes (ver `STUDIO_QUEUE`).
+const STUDIO_MSG: u32 = WM_APP + 6;
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -96,6 +99,9 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// Mensaje que el Explorador difunde al recrear la barra de tareas.
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    /// Órdenes de Studio que se ejecutan fuera de `WM_COPYDATA`: pueden
+    /// recargar o avisar, y Studio espera la respuesta de ese mensaje.
+    static STUDIO_QUEUE: RefCell<Vec<studio::Command>> = const { RefCell::new(Vec::new()) };
 }
 
 fn main() {
@@ -304,8 +310,78 @@ fn reload() {
     };
     // Las ventanas viejas se destruyen fuera del préstamo.
     drop(retired);
+    studio::notify();
     if let Some(msg) = load_message(&errors, &notices) {
         warn(&msg);
+    }
+}
+
+/// Ejecuta las órdenes de Studio pendientes (ver `studio`).
+fn studio_commands() {
+    use studio::Command;
+    let queue = STUDIO_QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    let mut reload_after = false;
+    let mut problems = Vec::new();
+    for cmd in queue {
+        let action = APP.with(|a| {
+            let mut a = a.try_borrow_mut().ok()?;
+            let a = a.as_mut()?;
+            Some(match cmd {
+                Command::State => CopyAction::None,
+                Command::Set {
+                    copy,
+                    widget,
+                    setting,
+                    value,
+                } => {
+                    if a.set_setting(copy, &widget, &setting, &value) {
+                        CopyAction::Reload
+                    } else {
+                        CopyAction::None
+                    }
+                }
+                Command::Add { widget, copy } => a.studio_add(&widget, copy),
+                Command::Remove { copy, widget } => a.studio_remove(copy, &widget),
+                Command::Move { copy, widget, x, y } => {
+                    let _ = a.studio_move(copy, &widget, x, y);
+                    CopyAction::None
+                }
+                Command::Lock(on) => {
+                    a.set_locked(on);
+                    CopyAction::None
+                }
+                Command::Hotkey { widget, keys } => {
+                    if let Err(e) = a.set_hotkey(&widget, keys.as_deref()) {
+                        problems.push(e);
+                    }
+                    CopyAction::None
+                }
+                Command::Uninstall { widget } => match a.studio_removable(&widget) {
+                    Some(r) => CopyAction::Uninstall(r),
+                    None => CopyAction::None,
+                },
+            })
+        });
+        match action {
+            Some(CopyAction::Reload) => reload_after = true,
+            // Studio ya pidió confirmación.
+            Some(CopyAction::Uninstall(r)) => {
+                if let Err(e) = std::fs::remove_dir_all(&r.folder) {
+                    warn(&format!("No se pudo borrar {}:\n{e}", r.folder.display()));
+                }
+                reload_after = true;
+            }
+            _ => {}
+        }
+    }
+    if reload_after {
+        reload();
+    }
+    if !problems.is_empty() {
+        warn(&format!(
+            "No se pudo cambiar el atajo.\n\n{}",
+            problems.join("\n\n")
+        ));
     }
 }
 
@@ -450,6 +526,11 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
             .map_or(0, |h| h.tray.menu(x, y, &names, app::locked()))
     });
     match cmd {
+        tray::CMD_STUDIO => {
+            if let Err(e) = studio::spawn() {
+                warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
+            }
+        }
         tray::CMD_RELOAD => reload(),
         // En un proceso hijo: el diálogo de archivos y el zip no se cargan en
         // el residente.
@@ -639,6 +720,21 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 drop(closed); // fuera del préstamo
                 LRESULT(0)
             }
+            // Cambió la ventana activa: entra o sale del modo juego.
+            app::GAME_MSG => {
+                with_app(|a| {
+                    a.check_game(true);
+                    Ok(())
+                });
+                LRESULT(0)
+            }
+            WM_TIMER if wp.0 == app::GAME_TIMER_ID => {
+                with_app(|a| {
+                    a.check_game(false);
+                    Ok(())
+                });
+                LRESULT(0)
+            }
             WM_TIMER if wp.0 == app::TIMER_ID => {
                 with_app(|a| a.refresh(false, false));
                 LRESULT(0)
@@ -703,8 +799,35 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     if changed == Some(true) {
                         let _ = PostMessageW(Some(hwnd), RELOAD_MSG, WPARAM(0), LPARAM(0));
                     }
+                } else if cds.dwData == studio::COPY_COMMAND
+                    && (cds.cbData as usize) <= studio::MAX_COMMAND
+                    && !cds.lpData.is_null()
+                {
+                    let data =
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+                    match studio::parse_command(data) {
+                        // El estado se responde ya; Studio lo espera.
+                        Some(studio::Command::State) => {
+                            let state =
+                                APP.with(|a| Some(a.try_borrow().ok()?.as_ref()?.studio_state()));
+                            if let Some(state) = state {
+                                studio::send_state(HWND(wp.0 as _), &state);
+                            }
+                        }
+                        Some(cmd) => {
+                            STUDIO_QUEUE.with(|q| q.borrow_mut().push(cmd));
+                            let _ = PostMessageW(Some(hwnd), STUDIO_MSG, WPARAM(0), LPARAM(0));
+                        }
+                        None => {}
+                    }
                 }
                 LRESULT(1)
+            }
+            STUDIO_MSG => {
+                if !BUSY.get() {
+                    studio_commands();
+                }
+                LRESULT(0)
             }
             NET_MSG => {
                 with_app(App::net_ready);

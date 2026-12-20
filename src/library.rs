@@ -14,6 +14,9 @@ use crate::widget::{self, Widget};
 pub const MAX_WIDGETS: usize = 32;
 const CLOCK_JSON: &str = include_str!("../examples/clock/widget.json");
 const SEARCH_JSON: &str = include_str!("../examples/search/widget.json");
+// Las vistas previas, para Studio (~8 KB).
+const CLOCK_PNG: &[u8] = include_bytes!("../examples/clock/preview.png");
+const SEARCH_PNG: &[u8] = include_bytes!("../examples/search/preview.png");
 
 /// Resultado de leer una subcarpeta: la ruta de su `widget.json` y el widget
 /// o el motivo por el que no se pudo cargar.
@@ -33,14 +36,18 @@ pub fn ensure_default(dir: &Path) -> Result<(), String> {
     if dir.exists() {
         return Ok(());
     }
-    [("clock", CLOCK_JSON), ("search", SEARCH_JSON)]
-        .iter()
-        .try_for_each(|(name, json)| {
-            let sub = dir.join(name);
-            std::fs::create_dir_all(&sub)
-                .and_then(|_| std::fs::write(sub.join("widget.json"), json))
-        })
-        .map_err(|e| format!("No se pudo crear {}:\n{e}", dir.display()))
+    [
+        ("clock", CLOCK_JSON, CLOCK_PNG),
+        ("search", SEARCH_JSON, SEARCH_PNG),
+    ]
+    .iter()
+    .try_for_each(|(name, json, png)| {
+        let sub = dir.join(name);
+        std::fs::create_dir_all(&sub)
+            .and_then(|_| std::fs::write(sub.join("widget.json"), json))
+            .and_then(|_| std::fs::write(sub.join("preview.png"), png))
+    })
+    .map_err(|e| format!("No se pudo crear {}:\n{e}", dir.display()))
 }
 
 /// Lee los widgets de `dir`: cada subcarpeta es uno. Si `dir` contiene un

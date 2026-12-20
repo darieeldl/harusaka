@@ -124,6 +124,25 @@ impl Setting {
         }
     }
 
+    /// La declaración, para Studio: nombre, título, tipo y, en un `choice`,
+    /// sus opciones (id y título).
+    pub fn decl_json(&self) -> Value {
+        match &self.kind {
+            Kind::Place { .. } => {
+                json!({ "name": self.name, "label": self.label, "type": "place" })
+            }
+            Kind::Choice { options, .. } => json!({
+                "name": self.name,
+                "label": self.label,
+                "type": "choice",
+                "options": options
+                    .iter()
+                    .map(|o| json!({ "id": o.id, "label": o.label }))
+                    .collect::<Vec<_>>(),
+            }),
+        }
+    }
+
     fn val_json(&self, v: &Val) -> Value {
         match (&self.kind, v) {
             (_, Val::Place(p)) => json!({ "name": p.name, "lat": p.lat, "lon": p.lon }),
