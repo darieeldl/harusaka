@@ -1,0 +1,73 @@
+{
+  "format": 0,
+  "id": "dev.harusaka.weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "size": { "w": 260, "h": 200 },
+  "surface": "glass",
+  "permissions": {
+    "network": ["api.open-meteo.com"]
+  },
+  "data": {
+    "wx": {
+      "provider": "http-json",
+      "url": "https://api.open-meteo.com/v1/forecast?latitude=40.4168&longitude=-3.7038&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1",
+      "every": "15m",
+      "fields": {
+        "temp": { "path": "current.temperature_2m", "decimals": 0 },
+        "humidity": { "path": "current.relative_humidity_2m", "percent": true },
+        "wind": { "path": "current.wind_speed_10m", "decimals": 0 },
+        "max": { "path": "daily.temperature_2m_max.0", "decimals": 0 },
+        "min": { "path": "daily.temperature_2m_min.0", "decimals": 0 },
+        "sky": {
+          "path": "current.weather_code",
+          "map": {
+            "0": "Despejado",
+            "1": "Casi despejado",
+            "2": "Parcialmente nublado",
+            "3": "Nublado",
+            "45": "Niebla",
+            "48": "Niebla",
+            "51": "Llovizna",
+            "53": "Llovizna",
+            "55": "Llovizna intensa",
+            "56": "Llovizna helada",
+            "57": "Llovizna helada",
+            "61": "Lluvia débil",
+            "63": "Lluvia",
+            "65": "Lluvia intensa",
+            "66": "Lluvia helada",
+            "67": "Lluvia helada",
+            "71": "Nieve débil",
+            "73": "Nieve",
+            "75": "Nieve intensa",
+            "77": "Nieve granulada",
+            "80": "Chubascos",
+            "81": "Chubascos",
+            "82": "Chubascos fuertes",
+            "85": "Chubascos de nieve",
+            "86": "Chubascos de nieve",
+            "95": "Tormenta",
+            "96": "Tormenta con granizo",
+            "99": "Tormenta con granizo"
+          }
+        }
+      }
+    }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "text", "value": "Madrid", "style": "caption" },
+      { "type": "text", "value": "{{wx.temp}}°", "style": "display" },
+      { "type": "text", "value": "{{wx.sky}}", "style": "body" },
+      { "type": "row", "children": [
+        { "type": "ring", "value": "{{wx.humidity}}", "label": "{{wx.humidity}}%" },
+        { "type": "column", "children": [
+          { "type": "text", "value": "Máx {{wx.max}}° · Mín {{wx.min}}°", "style": "caption" },
+          { "type": "text", "value": "Viento {{wx.wind}} km/h", "style": "caption" }
+        ]}
+      ]}
+    ]
+  }
+}

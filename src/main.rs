@@ -31,6 +31,7 @@ mod backdrop;
 mod desk;
 mod icons;
 mod library;
+mod net;
 mod package;
 mod sched;
 mod search;
@@ -70,6 +71,9 @@ const COPY_MSG: u32 = WM_APP + 3;
 /// La caché de iconos de las aplicaciones es nueva (la envía el proceso hijo
 /// `--list-apps`, ver `apps`).
 const ICONS_MSG: u32 = WM_APP + 4;
+/// Hay datos nuevos de la red en la caché (los envía el proceso hijo
+/// `--fetch`, ver `net`).
+const NET_MSG: u32 = WM_APP + 5;
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -108,6 +112,13 @@ fn main() {
         }
         if flag == package::INSTALL_FLAG {
             return package::install_ui(raw.map(PathBuf::from));
+        }
+        if flag == net::FETCH_FLAG {
+            let source = args.next().and_then(|s| s.into_string().ok());
+            if let (Some(dir), Some(source)) = (raw, source) {
+                net::fetch_here(Path::new(&dir), &source);
+            }
+            return;
         }
         let value = raw.and_then(|v| v.into_string().ok());
         if flag == apps::LIST_FLAG {
@@ -656,6 +667,10 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             ICONS_MSG => {
                 with_app(App::icons_ready);
+                LRESULT(0)
+            }
+            NET_MSG => {
+                with_app(App::net_ready);
                 LRESULT(0)
             }
             // Un widget recién instalado (ver `package`).

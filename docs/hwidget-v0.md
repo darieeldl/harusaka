@@ -280,7 +280,7 @@ cuando vence alguna.
 |-------------|-----------------------------------------------------------------------------|------------------|
 | `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows) | 1 s |
 | `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Previstos: batería, red. | 1 s |
-| `http-json` | Pide una URL que devuelve JSON y expone rutas dentro de la respuesta. Requiere permiso (§6). | 5 min |
+| `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
 | `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. Previstas: recientes. | por evento (al abrir) |
 
 \* Campo porcentual (0–100): puede alimentar `bar` y `ring`. Como texto, todos
@@ -295,6 +295,49 @@ que el motor despierte una sola vez por segundo aunque haya varios widgets.
 No hay scripts en v0: las transformaciones que haga falta (formatos de número,
 unidades) se ofrecerán como campos del proveedor o filtros declarativos, nunca
 como código del widget.
+
+### 4.1 `http-json`
+
+```json
+"permissions": { "network": ["api.open-meteo.com"] },
+"data": {
+  "wx": {
+    "provider": "http-json",
+    "url": "https://api.open-meteo.com/v1/forecast?latitude=40.42&longitude=-3.70&current=temperature_2m,weather_code",
+    "every": "15m",
+    "fields": {
+      "temp": { "path": "current.temperature_2m", "decimals": 0 },
+      "code": "current.weather_code",
+      "sky":  { "path": "current.weather_code", "map": { "0": "Despejado", "3": "Nublado" } }
+    }
+  }
+}
+```
+
+- `url`: `https://`, hasta 2048 caracteres, sin espacios, puerto, usuario ni
+  fragmento (`#`). Su dominio tiene que estar en `permissions.network`; si no,
+  es un error de carga.
+- `fields`: de 1 a 32 campos. Cada uno es una ruta (texto) o un objeto:
+  - `path`: claves separadas por puntos; en una lista, el índice
+    (`daily.temperature_2m_max.0`). Hasta 16 partes.
+  - `decimals` (0–6): redondea un número.
+  - `percent` (`true`): el campo es un porcentaje y puede alimentar `bar` y
+    `ring` (se recorta a 0–100).
+  - `map`: sustituye el texto resultante (hasta 64 entradas de 64
+    caracteres). Lo que no está en `map` se queda como está.
+- Se usan como los demás: `{{wx.temp}}°`.
+- Un campo sin dato (aún no hay respuesta, la ruta no existe o apunta a una
+  lista o un objeto) se ve como `—`.
+- Cada widget puede tener hasta 4 fuentes `http-json`. Las fuentes iguales
+  (misma URL y mismos campos, p. ej. las copias de un widget) comparten una
+  única petición.
+
+Cómo lo hace el motor: la petición la hace un proceso hijo de corta vida, no
+el residente (ver el anexo). El último dato se guarda en disco: al arrancar,
+el widget lo muestra enseguida, y solo vuelve a pedirse cuando ese dato tiene
+ya la antigüedad de `every`. Si una petición falla (sin conexión, respuesta
+distinta de 200, JSON no válido, más de 256 KB), no se borra nada: el widget
+sigue con el último dato y se reintenta al cabo de `every`.
 
 ## 5. Estilos y tema
 
@@ -320,6 +363,14 @@ instalarlo:
 
 - `network`: dominios a los que pueden ir `http-json` e `image`. Solo HTTPS.
   Una URL fuera de la lista falla aunque esté escrita en el widget.
+  - `api.example.com` vale solo para ese dominio exacto.
+  - `*.example.org` vale para cualquier subdominio (`a.example.org`,
+    `a.b.example.org`), no para `example.org`. Detrás de `*.` tiene que haber
+    al menos dos partes: `*` y `*.com` no son válidos.
+  - Hasta 16 dominios, sin puerto, usuario ni direcciones IP entre corchetes.
+  - No se siguen redirecciones (podrían llevar a otro dominio) ni se guardan
+    cookies.
+  - Al instalar, la confirmación enumera estos dominios.
 - No hay acceso a archivos locales, al portapapeles ni a otros procesos.
 
 ## 7. Límites que impone el motor
@@ -347,7 +398,12 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Entradas del zip                    | 256 |
 | `preview.png`                       | 1 MB |
 | Imagen decodificada                 | se reduce al tamaño final al cargar; máximo 1024×1024 (propuesto) |
-| Respuesta de `http-json`            | 256 KB (propuesto) |
+| Respuesta de `http-json`            | 256 KB, tal como llega (sin compresión) |
+| Fuentes `http-json` por widget      | 4 |
+| `url` de `http-json`                | `https://`, 2048 caracteres |
+| Campos de una fuente `http-json`    | 32; rutas de hasta 16 partes; `map` de 64 entradas |
+| Valor de un campo `http-json`       | 256 caracteres (se corta) |
+| Dominios en `permissions.network`   | 16 |
 
 ## 8. Versionado
 
@@ -360,13 +416,29 @@ anteriores que soporte.
 
 ## Anexo: estado de la implementación (Prototipo 6 y siguientes)
 
-El motor actual implementa lo que usan `examples/clock`, `examples/system` y
-`examples/search`: `column`, `row`, `text`, `bar`, `ring`, `input`, `list`;
-los cuatro estilos; `surface: "glass"`; `size`; `action`; proveedores `time`
-(`hh`, `mm`, `ss`, `date_long`) y `system` (`cpu`, `mem`, `mem_mb`,
-`disk_free`) con `every`, y `apps`; la carpeta de widgets y la instalación
-de paquetes `.hwidget` (§1). Cualquier otro componente, estilo o proveedor produce un
+El motor actual implementa lo que usan `examples/clock`, `examples/system`,
+`examples/weather` y `examples/search`: `column`, `row`, `text`, `bar`,
+`ring`, `input`, `list`; los cuatro estilos; `surface: "glass"`; `size`;
+`action`; `permissions.network`; proveedores `time` (`hh`, `mm`, `ss`,
+`date_long`), `system` (`cpu`, `mem`, `mem_mb`, `disk_free`) y `http-json`
+con `every`, y `apps`; la carpeta de widgets y la instalación de paquetes
+`.hwidget` (§1). Cualquier otro componente, estilo o proveedor produce un
 error de carga claro («aún no implementado»).
+
+Sobre `http-json`: HTTPS carga en el proceso la pila TLS de Windows, que no
+se descarga después, y una petición puede tardar. Por eso la hace un proceso
+hijo de corta vida, `harusaka.exe --fetch <carpeta del widget> <fuente>`,
+con WinHTTP del sistema (sin dependencias nuevas). El hijo no es un
+descargador genérico: vuelve a leer y validar el `widget.json` de esa
+carpeta, pide solo la URL que declara esa fuente si su dominio tiene permiso,
+y vuelve a comprobar el dominio tras analizar la URL con WinHTTP. Solo HTTPS
+al puerto 443, TLS 1.2 o 1.3, sin redirecciones ni cookies, con tiempos
+máximos (10 s para resolver, conectar y enviar, y 15 s para recibir). Saca de
+la respuesta solo los campos declarados, ya como texto, los guarda en
+`%LOCALAPPDATA%\Harusaka\red\<clave>.txt` y avisa al residente, que lee ese
+archivo pequeño: el residente no analiza respuestas de la red ni carga TLS.
+La clave depende de la URL y de los campos, así que si el widget cambia no se
+reutilizan datos que ya no le corresponden.
 
 Sobre `apps`: leer `shell:AppsFolder` y abrir una aplicación carga en el
 proceso el Shell y el repositorio de aplicaciones de la Store, que Windows no

@@ -26,6 +26,17 @@ pub const MAX_URL: usize = 512;
 pub const MAX_PLACEHOLDER: usize = 120;
 /// Longitud del `id`.
 pub const MAX_ID: usize = 100;
+/// `http-json`: fuentes por widget, longitud de la URL, campos por fuente,
+/// partes de una ruta, entradas de `map` y su longitud, dominios permitidos.
+pub const MAX_HTTP_SOURCES: usize = 4;
+pub const MAX_HTTP_URL: usize = 2048;
+pub const MAX_HTTP_FIELDS: usize = 32;
+pub const MAX_PATH_PARTS: usize = 16;
+pub const MAX_MAP: usize = 64;
+pub const MAX_MAP_TEXT: usize = 64;
+pub const MAX_DOMAINS: usize = 16;
+/// Decimales de `decimals`, como máximo.
+pub const MAX_DECIMALS: u64 = 6;
 
 #[derive(Debug)]
 pub struct Widget {
@@ -42,6 +53,9 @@ pub struct Widget {
     /// Solo en los widgets de acción (buscador): no van al escritorio, sino
     /// que aparecen encima con un atajo de teclado.
     pub action: Option<Action>,
+    /// Dominios a los que puede ir `http-json` (`permissions.network`), en
+    /// minúsculas: `ejemplo.com` o `*.ejemplo.com` (cualquier subdominio).
+    pub network: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,6 +88,59 @@ pub struct Source {
     pub every_ms: u32,
     /// Lo usa al menos un componente; si no, el proveedor no se arranca.
     pub used: bool,
+    /// Qué pedir y qué campos sacar, solo con `http-json`.
+    pub http: Option<HttpSpec>,
+}
+
+impl Source {
+    /// Nombre del campo `field`.
+    pub fn field_name(&self, field: usize) -> &str {
+        match &self.http {
+            Some(h) => &h.fields[field].name,
+            None => self.provider.fields()[field],
+        }
+    }
+
+    fn field_index(&self, name: &str) -> Option<usize> {
+        match &self.http {
+            Some(h) => h.fields.iter().position(|f| f.name == name),
+            None => self.provider.fields().iter().position(|f| *f == name),
+        }
+    }
+
+    /// El campo es un porcentaje (0–100) y puede alimentar `bar` y `ring`.
+    pub fn is_percent(&self, field: usize) -> bool {
+        match &self.http {
+            Some(h) => h.fields[field].percent,
+            None => self.provider.is_percent(field),
+        }
+    }
+}
+
+/// Una fuente `http-json`: la URL y los campos que se sacan de la respuesta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpSpec {
+    /// `https://`, ya comprobada contra `permissions.network`.
+    pub url: String,
+    /// Dominio de la URL, en minúsculas.
+    pub host: String,
+    pub fields: Vec<HttpField>,
+}
+
+/// Un campo de `http-json`: dónde está en el JSON y cómo se escribe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpField {
+    pub name: String,
+    /// Ruta separada por puntos: claves de objetos o, en listas, índices
+    /// (`daily.temperature_2m_max.0`).
+    pub path: Vec<String>,
+    /// Redondear un número a tantos decimales.
+    pub decimals: Option<u8>,
+    /// Es un porcentaje (0–100): puede alimentar `bar` y `ring`.
+    pub percent: bool,
+    /// Sustituciones del texto resultante (p. ej. código del tiempo →
+    /// «Nublado»); lo que no está, se queda como está.
+    pub map: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +150,8 @@ pub enum Provider {
     /// Aplicaciones del menú Inicio, para `list`. Por evento: se leen al
     /// abrir el widget de acción, no con temporizador.
     Apps,
+    /// Una URL que devuelve JSON (ver `net`). Necesita permiso de red.
+    HttpJson,
 }
 
 impl Provider {
@@ -91,20 +160,22 @@ impl Provider {
             "time" => Some(Self::Time),
             "system" => Some(Self::System),
             "apps" => Some(Self::Apps),
+            "http-json" => Some(Self::HttpJson),
             _ => None,
         }
     }
-    pub fn fields(self) -> &'static [&'static str] {
+    /// Campos fijos del proveedor (los de `http-json` los declara cada
+    /// fuente: ver [`Source::field_name`]).
+    fn fields(self) -> &'static [&'static str] {
         match self {
             Self::Time => time::FIELDS,
             Self::System => sys::FIELDS,
-            Self::Apps => &[], // es una lista: solo la usa `list`
+            Self::Apps | Self::HttpJson => &[],
         }
     }
-    /// El campo es un porcentaje (0–100) y puede alimentar `bar` y `ring`.
-    pub fn is_percent(self, field: usize) -> bool {
+    fn is_percent(self, field: usize) -> bool {
         match self {
-            Self::Time | Self::Apps => false,
+            Self::Time | Self::Apps | Self::HttpJson => false,
             Self::System => sys::PERCENT[field],
         }
     }
@@ -112,6 +183,9 @@ impl Provider {
     fn min_every_ms(self) -> u32 {
         match self {
             Self::Time | Self::System | Self::Apps => 1000,
+            // Cada petición es un proceso hijo y una visita a un servidor
+            // ajeno: no más de una cada 5 minutos.
+            Self::HttpJson => 5 * 60_000,
         }
     }
 }
@@ -218,6 +292,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
     };
 
     let action = root.get("action").map(parse_action).transpose()?;
+    let network = parse_permissions(root.get("permissions"))?;
 
     let mut sources = Vec::new();
     if let Some(data) = root.get("data") {
@@ -235,7 +310,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
                         "data.{name}: \"apps\" solo está disponible en widgets de acción"
                     ));
                 }
-                (Provider::Time | Provider::System, true) => {
+                (Provider::Time | Provider::System | Provider::HttpJson, true) => {
                     return Err(format!(
                         "data.{name}: en un widget de acción, \"{p}\" aún no implementado"
                     ));
@@ -249,17 +324,35 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 })?,
             };
             if every_ms < provider.min_every_ms() {
+                let min = provider.min_every_ms() / 1000;
+                let min = if min >= 60 {
+                    format!("{} min", min / 60)
+                } else {
+                    format!("{min} s")
+                };
                 return Err(format!(
-                    "data.{name}.every: el mínimo para \"{p}\" es {} s",
-                    provider.min_every_ms() / 1000
+                    "data.{name}.every: el mínimo para \"{p}\" es {min}"
                 ));
             }
+            let http = match provider {
+                Provider::HttpJson => {
+                    Some(parse_http(def, &network).map_err(|e| format!("data.{name}: {e}"))?)
+                }
+                _ => None,
+            };
             sources.push(Source {
                 name: name.clone(),
                 provider,
                 every_ms,
                 used: false,
+                http,
             });
+        }
+        let http = sources.iter().filter(|s| s.http.is_some()).count();
+        if http > MAX_HTTP_SOURCES {
+            return Err(format!(
+                "un widget puede tener como mucho {MAX_HTTP_SOURCES} fuentes \"http-json\""
+            ));
         }
     }
 
@@ -282,7 +375,188 @@ pub fn load(src: &str) -> Result<Widget, String> {
         sources,
         nodes,
         action,
+        network,
     })
+}
+
+/// `"permissions": { "network": ["api.ejemplo.com", "*.ejemplo.org"] }`.
+/// Sin `permissions` (o sin `network`), ninguno. Cada dominio en minúsculas,
+/// con letras, cifras y `-`; `*.` delante vale para cualquier subdominio, y
+/// necesita al menos dos partes detrás (no `*` ni `*.com`).
+fn parse_permissions(v: Option<&Value>) -> Result<Vec<String>, String> {
+    let Some(v) = v else {
+        return Ok(Vec::new());
+    };
+    let p = v.as_object().ok_or("\"permissions\" debe ser un objeto")?;
+    let Some(list) = p.get("network") else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or("permissions.network debe ser una lista de dominios")?;
+    if list.len() > MAX_DOMAINS {
+        return Err(format!(
+            "permissions.network: como mucho {MAX_DOMAINS} dominios"
+        ));
+    }
+    list.iter()
+        .map(|d| {
+            let d = d
+                .as_str()
+                .ok_or("permissions.network: cada dominio debe ser texto")?
+                .to_ascii_lowercase();
+            let (wild, host) = match d.strip_prefix("*.") {
+                Some(rest) => (true, rest),
+                None => (false, d.as_str()),
+            };
+            if !valid_host(host) || (wild && host.split('.').count() < 2) {
+                return Err(format!(
+                    "permissions.network: «{d}» no es un dominio válido (p. ej. \"api.ejemplo.com\" o \"*.ejemplo.com\")"
+                ));
+            }
+            Ok(d)
+        })
+        .collect()
+}
+
+/// Nombre de dominio: partes no vacías de letras minúsculas, cifras y `-`
+/// (sin `-` al principio ni al final), separadas por puntos, hasta 253
+/// caracteres. Sin puertos, usuarios ni direcciones IPv6.
+pub fn valid_host(host: &str) -> bool {
+    host.len() <= 253
+        && host.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// ¿Permite `network` ir a `host`? `ejemplo.com` solo vale para ese
+/// dominio; `*.ejemplo.com`, para cualquiera de sus subdominios.
+pub fn host_allowed(host: &str, network: &[String]) -> bool {
+    network.iter().any(|d| match d.strip_prefix("*.") {
+        Some(base) => host
+            .strip_suffix(base)
+            .is_some_and(|sub| sub.len() > 1 && sub.ends_with('.')),
+        None => host == d,
+    })
+}
+
+/// El dominio de una URL `https://`, en minúsculas, si la URL es aceptable:
+/// sin espacios ni caracteres de control, sin puerto, usuario ni
+/// fragmento, y con un dominio válido. Es una comprobación estricta a
+/// propósito: lo que no encaja se rechaza. El proceso hijo que hace la
+/// petición vuelve a analizarla con WinHTTP y compara el dominio.
+pub fn url_host(url: &str) -> Option<String> {
+    if url.len() > MAX_HTTP_URL || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let rest = url.strip_prefix("https://")?;
+    if rest.contains('#') {
+        return None;
+    }
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let host = rest[..end].to_ascii_lowercase();
+    valid_host(&host).then_some(host)
+}
+
+/// El resto de una fuente `http-json`: `url` y `fields`.
+fn parse_http(def: &Value, network: &[String]) -> Result<HttpSpec, String> {
+    let url = def
+        .get("url")
+        .and_then(Value::as_str)
+        .ok_or("falta \"url\"")?;
+    let host = url_host(url).ok_or_else(|| {
+        format!("\"url\" debe ser una dirección https:// de hasta {MAX_HTTP_URL} caracteres, sin espacios, puerto ni usuario")
+    })?;
+    if !host_allowed(&host, network) {
+        return Err(format!(
+            "el dominio «{host}» no está en permissions.network"
+        ));
+    }
+    let fields = def
+        .get("fields")
+        .and_then(Value::as_object)
+        .ok_or("falta \"fields\" (p. ej. { \"temp\": \"current.temperature_2m\" })")?;
+    if fields.is_empty() || fields.len() > MAX_HTTP_FIELDS {
+        return Err(format!(
+            "\"fields\" debe tener entre 1 y {MAX_HTTP_FIELDS} campos"
+        ));
+    }
+    let fields = fields
+        .iter()
+        .map(|(name, spec)| parse_http_field(name, spec).map_err(|e| format!("fields.{name}: {e}")))
+        .collect::<Result<_, _>>()?;
+    Ok(HttpSpec {
+        url: url.to_owned(),
+        host,
+        fields,
+    })
+}
+
+/// Un campo: `"ruta"` o `{ "path": "ruta", "decimals": 0, "percent": true,
+/// "map": { "0": "Despejado" } }`.
+fn parse_http_field(name: &str, spec: &Value) -> Result<HttpField, String> {
+    if name.is_empty() || name.contains(['.', '{', '}']) {
+        return Err("el nombre no puede estar vacío ni llevar «.», «{» o «}»".into());
+    }
+    let (path, obj) = match spec {
+        Value::String(p) => (p.as_str(), None),
+        Value::Object(o) => (
+            o.get("path")
+                .and_then(Value::as_str)
+                .ok_or("falta \"path\"")?,
+            Some(o),
+        ),
+        _ => return Err("debe ser una ruta (texto) o un objeto con \"path\"".into()),
+    };
+    let parts: Vec<String> = path.split('.').map(str::to_owned).collect();
+    if path.is_empty() || parts.iter().any(String::is_empty) || parts.len() > MAX_PATH_PARTS {
+        return Err(format!(
+            "\"{path}\": la ruta son claves separadas por puntos (hasta {MAX_PATH_PARTS}), p. ej. \"current.temperature_2m\""
+        ));
+    }
+    let mut field = HttpField {
+        name: name.to_owned(),
+        path: parts,
+        decimals: None,
+        percent: false,
+        map: Vec::new(),
+    };
+    let Some(o) = obj else {
+        return Ok(field);
+    };
+    if let Some(d) = o.get("decimals") {
+        let d = d
+            .as_u64()
+            .filter(|d| *d <= MAX_DECIMALS)
+            .ok_or_else(|| format!("\"decimals\" debe ser un entero de 0 a {MAX_DECIMALS}"))?;
+        field.decimals = Some(d as u8);
+    }
+    if let Some(p) = o.get("percent") {
+        field.percent = p.as_bool().ok_or("\"percent\" debe ser true o false")?;
+    }
+    if let Some(m) = o.get("map") {
+        let m = m
+            .as_object()
+            .ok_or("\"map\" debe ser un objeto de textos")?;
+        if m.len() > MAX_MAP {
+            return Err(format!("\"map\" admite como mucho {MAX_MAP} entradas"));
+        }
+        for (k, v) in m {
+            let v = v
+                .as_str()
+                .filter(|v| v.chars().count() <= MAX_MAP_TEXT && k.chars().count() <= MAX_MAP_TEXT)
+                .ok_or_else(|| {
+                    format!("\"map\": cada entrada es un texto de hasta {MAX_MAP_TEXT} caracteres")
+                })?;
+            field.map.push((k.clone(), v.to_owned()));
+        }
+    }
+    Ok(field)
 }
 
 /// `"action": { "hotkey": "Alt+Shift+Space", "web": "https://…{query}" }`.
@@ -619,13 +893,13 @@ fn parse_num(v: Option<&Value>, sources: &mut [Source]) -> Result<Num, String> {
             .ok_or_else(|| RANGE.into()),
         Some(Value::String(s)) => match *parse_template(s.trim(), sources)?.as_slice() {
             [Seg::Var { src, field }] => {
-                if sources[src].provider.is_percent(field) {
+                if sources[src].is_percent(field) {
                     Ok(Num::Var { src, field })
                 } else {
                     Err(format!(
                         "\"{}.{}\" no es un porcentaje (0–100)",
                         sources[src].name,
-                        sources[src].provider.fields()[field]
+                        sources[src].field_name(field)
                     ))
                 }
             }
@@ -654,10 +928,7 @@ fn parse_template(s: &str, sources: &mut [Source]) -> Result<Vec<Seg>, String> {
             .position(|d| d.name == src_name)
             .ok_or_else(|| format!("fuente de datos \"{src_name}\" no declarada en \"data\""))?;
         let field = sources[src]
-            .provider
-            .fields()
-            .iter()
-            .position(|f| *f == field_name)
+            .field_index(field_name)
             .ok_or_else(|| format!("\"{src_name}\" no tiene el campo \"{field_name}\""))?;
         sources[src].used = true;
         out.push(Seg::Var { src, field });
@@ -994,6 +1265,140 @@ mod tests {
         for s in ["title", "body"] {
             assert!(load(&BASE.replace("\"caption\"", &format!("\"{s}\""))).is_ok());
         }
+    }
+
+    const WEATHER: &str = include_str!("../examples/weather/widget.json");
+
+    #[test]
+    fn loads_weather_example() {
+        let w = load(WEATHER).unwrap();
+        assert_eq!(w.network, ["api.open-meteo.com"]);
+        let s = &w.sources[0];
+        assert_eq!(
+            (s.provider, s.every_ms, s.used),
+            (Provider::HttpJson, 900_000, true)
+        );
+        let http = s.http.as_ref().unwrap();
+        assert_eq!(http.host, "api.open-meteo.com");
+        let sky = http.fields.iter().find(|f| f.name == "sky").unwrap();
+        assert_eq!(sky.path, ["current", "weather_code"]);
+        assert!(sky.map.iter().any(|(k, v)| k == "3" && v == "Nublado"));
+        // `humidity` es un porcentaje: alimenta el anillo.
+        let hum = http
+            .fields
+            .iter()
+            .position(|f| f.name == "humidity")
+            .unwrap();
+        assert!(s.is_percent(hum));
+        assert!(w.nodes.iter().any(
+            |n| matches!(n, Node::Ring { value: Num::Var { field, .. }, .. } if *field == hum)
+        ));
+    }
+
+    #[test]
+    fn network_permissions() {
+        let net = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let allowed = net(&["api.ejemplo.com", "*.datos.org"]);
+        for (host, ok) in [
+            ("api.ejemplo.com", true),
+            ("ejemplo.com", false),
+            ("x.api.ejemplo.com", false),
+            ("a.datos.org", true),
+            ("a.b.datos.org", true),
+            ("datos.org", false),
+            ("maldatos.org", false),
+            ("xdatos.org", false),
+        ] {
+            assert_eq!(host_allowed(host, &allowed), ok, "{host}");
+        }
+        for (url, host) in [
+            ("https://API.Ejemplo.com/v1?a=1", Some("api.ejemplo.com")),
+            ("https://api.ejemplo.com", Some("api.ejemplo.com")),
+            ("https://api.ejemplo.com?q=1", Some("api.ejemplo.com")),
+            ("http://api.ejemplo.com/", None),
+            ("https://api.ejemplo.com:8443/", None),
+            ("https://usuario@api.ejemplo.com/", None),
+            ("https://api.ejemplo.com/a b", None),
+            ("https://api.ejemplo.com/#x", None),
+            ("https://[::1]/", None),
+            ("https:///x", None),
+            ("https://-mal.com/", None),
+        ] {
+            assert_eq!(url_host(url).as_deref(), host, "{url}");
+        }
+        assert!(url_host(&format!("https://a.com/{}", "x".repeat(MAX_HTTP_URL))).is_none());
+
+        let bad = [
+            // Dominio fuera de la lista, o sin lista.
+            (
+                WEATHER.replace("[\"api.open-meteo.com\"]", "[\"otro.com\"]"),
+                "permissions.network",
+            ),
+            (
+                WEATHER.replace("\"network\": [\"api.open-meteo.com\"]", ""),
+                "permissions.network",
+            ),
+            // Comodines demasiado amplios y dominios mal escritos.
+            (
+                WEATHER.replace("[\"api.open-meteo.com\"]", "[\"*\"]"),
+                "dominio",
+            ),
+            (
+                WEATHER.replace("[\"api.open-meteo.com\"]", "[\"*.com\"]"),
+                "dominio",
+            ),
+            (
+                WEATHER.replace("[\"api.open-meteo.com\"]", "[\"api.open-meteo.com:443\"]"),
+                "dominio",
+            ),
+            (
+                WEATHER.replace("[\"api.open-meteo.com\"]", "\"api.open-meteo.com\""),
+                "lista",
+            ),
+            // URL, intervalo y campos.
+            (
+                WEATHER.replace("https://api.open-meteo", "http://api.open-meteo"),
+                "https://",
+            ),
+            (WEATHER.replace("\"15m\"", "\"1m\""), "5 min"),
+            (
+                WEATHER.replace(
+                    "\"path\": \"current.temperature_2m\"",
+                    "\"path\": \"current..t\"",
+                ),
+                "ruta",
+            ),
+            (
+                WEATHER.replace(
+                    "\"decimals\": 0 },\n        \"humidity\"",
+                    "\"decimals\": 9 },\n        \"humidity\"",
+                ),
+                "decimals",
+            ),
+            (WEATHER.replace("{{wx.temp}}", "{{wx.nope}}"), "campo"),
+            (
+                WEATHER.replace(
+                    "\"value\": \"{{wx.humidity}}\"",
+                    "\"value\": \"{{wx.temp}}\"",
+                ),
+                "porcentaje",
+            ),
+        ];
+        for (src, why) in bad {
+            let src = src.replace("\r\n", "\n");
+            let err = load(&src).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+        }
+        // Un comodín que cubre el dominio también vale.
+        let wild = WEATHER.replace("[\"api.open-meteo.com\"]", "[\"*.open-meteo.com\"]");
+        assert!(load(&wild).is_ok());
+        // Como mucho MAX_HTTP_SOURCES fuentes de red.
+        let mut v: Value = serde_json::from_str(WEATHER).unwrap();
+        let src = v["data"]["wx"].clone();
+        for i in 0..MAX_HTTP_SOURCES {
+            v["data"][format!("wx{i}")] = src.clone();
+        }
+        assert!(load(&v.to_string()).unwrap_err().contains("fuentes"));
     }
 
     #[test]
