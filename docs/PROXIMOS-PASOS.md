@@ -105,7 +105,17 @@ Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, 
    - recargar solo el widget cuyo `widget.json` cambia al guardarlo (vigilando la carpeta con un aviso del sistema, sin sondear);
    - errores con la línea y la columna;
    - una guía corta, «Tu primer widget».
-4. **Galería para compartir widgets** (la de la fase 3): necesita antes el 2 y el 3.
+4. **«Explorar»: widgets de la comunidad** (antes «Galería para compartir»; decidido con el usuario el 20-12-2026). La idea del usuario: algo como un *workshop* de juegos, pero para widgets y a nuestro modo.
+   - **Cuentas** (decisión del usuario): Harusaka no tiene cuentas propias, ni para usarlo ni para guardar la configuración. Para subir un widget, la cuenta de GitHub del autor, que se usa en la web de GitHub: **nunca se conecta una cuenta a Harusaka** (no se guarda ningún token en el equipo). Explorar, instalar y actualizar son descargas anónimas. La configuración se llevará a otro equipo con exportar e importar un archivo, más adelante.
+   - **Nombres** (decisión del usuario): la sección de la comunidad en Studio se llama «Explorar». La «Galería» de ahora (los widgets instalados) pasa a llamarse «Instalados».
+   - **Cómo** (decisiones técnicas): un repositorio de GitHub con el catálogo. Cada widget llega como propuesta de cambio; una comprobación automática lo valida con el mismo lector del formato que usa Harusaka y una persona lo revisa antes de publicarlo. La comprobación genera un índice que Studio descarga. Coste: 0 €; en el residente, nada (todo en Studio y en procesos hijo).
+   - **Fases, en orden:**
+     1. El repositorio del catálogo, con la validación y el índice. **En curso (20-12-2026):** repositorio `darieeldl/harusaka-widgets`, con los cuatro widgets oficiales de escritorio como semilla (clock, system, weather, world-clock). Harusaka gana el proceso hijo `--check <paquete>` (ver CLAUDE.md), que valida un paquete con el mismo `unpack` que la instalación, en una carpeta temporal propia que borra al acabar, y escribe el resultado en JSON. El residente no cambia (solo reconoce un argumento más), así que no se mide. En el catálogo: `herramientas/validar.ps1` (reglas del catálogo, empaqueta y llama a `--check`) y `herramientas/publicar.ps1` (sube solo las versiones nuevas a la publicación `catalogo` y rehace `indice.json`, con URL, SHA-256 y tamaño de cada paquete). Reglas del catálogo, además del formato: carpeta = `id`; `description`, `author` y `license` obligatorios; subir `version` para cambiar algo publicado; los `id` `dev.harusaka.` son de los oficiales; una propuesta de otro usuario solo toca `widgets/`.
+     2. En Studio, «Explorar»: ver e instalar con un clic, con el instalador de siempre y su confirmación de permisos.
+     3. Avisos de actualización de los widgets instalados (comparando `version`).
+     4. Comentarios y valoraciones con GitHub Discussions: Studio abre la página del widget en el navegador.
+   - Categorías y búsqueda: una clave opcional nueva, `tags`, añadida al formato 1 (§8). Descargas: el contador de GitHub de cada archivo, que no es telemetría nuestra.
+   - No se hará: votar sin salir de la app ni contar cuántos tienen puesto cada widget (sería telemetría).
 5. **Varios monitores**: glass y escalado fuera del monitor principal. Necesita un equipo con dos monitores (ver «Medidas que necesitan otro equipo»).
 
 Además:
