@@ -26,7 +26,9 @@ mi-widget.hwidget
 - Las rutas a recursos son relativas al paquete y deben empezar por `assets/`.
   No se admiten `..`, rutas absolutas ni enlaces.
 - Durante el desarrollo el motor también acepta una carpeta descomprimida con
-  la misma estructura (así se carga `examples/clock`).
+  la misma estructura (así se carga `examples/clock`). Al guardar su
+  `widget.json`, el motor lo vuelve a cargar, y un error dice la línea y la
+  columna (ver `docs/primer-widget.md`).
 - `preview.png` es una imagen PNG de hasta 1 MB, idealmente una captura del
   widget a su tamaño en 96 ppp.
 

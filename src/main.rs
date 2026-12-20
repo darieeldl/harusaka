@@ -31,6 +31,7 @@ mod autostart;
 mod backdrop;
 mod desk;
 mod icons;
+mod jsonpos;
 mod library;
 mod net;
 mod package;
@@ -70,6 +71,10 @@ use view::Gfx;
 const HOST_CLASS: PCWSTR = w!("HarusakaHost");
 /// Petición de recargar los widgets (la envía el proceso que instala uno).
 const RELOAD_MSG: u32 = WM_APP + 2;
+/// Tras un aviso de cambio en la carpeta de widgets, se espera este tiempo
+/// sin más avisos y se recarga si cambió algún `widget.json` (ver `run`).
+const WATCH_TIMER_ID: usize = 7;
+const WATCH_DELAY_MS: u32 = 300;
 /// Orden del menú de un widget: `wp` es la orden y `lp` la copia. Se atiende
 /// fuera del procedimiento del widget, porque puede destruir su ventana.
 const COPY_MSG: u32 = WM_APP + 3;
@@ -114,6 +119,8 @@ thread_local! {
     /// Órdenes de Studio que se ejecutan fuera de `WM_COPYDATA`: pueden
     /// recargar o avisar, y Studio espera la respuesta de ese mensaje.
     static STUDIO_QUEUE: RefCell<Vec<studio::Command>> = const { RefCell::new(Vec::new()) };
+    /// Huella de los `widget.json` en la última recarga (ver `library::stamps`).
+    static STAMPS: RefCell<library::Stamps> = const { RefCell::new(Vec::new()) };
 }
 
 fn main() {
@@ -276,17 +283,36 @@ fn run(dir: PathBuf) -> Result<()> {
         // Como `GetMessage`, pero despierta también con el aviso del registro
         // (el proceso sigue dormido mientras no pase nada). Un aviso durante
         // un menú o un cuadro de diálogo queda pendiente en el evento.
-        let events: Vec<HANDLE> = watch.iter().map(|w| w.event()).collect();
+        // Lo mismo con la carpeta de widgets: al guardar un `widget.json`, se
+        // recarga (ver `WATCH_TIMER_ID`).
+        let folder = HOST
+            .with(|h| h.borrow().as_ref().map(|h| h.dir.clone()))
+            .and_then(|d| library::FolderWatch::new(&d));
+        let desktop_at = watch.as_ref().map(|_| 0);
+        let folder_at = folder.as_ref().map(|_| desktop_at.map_or(0, |_| 1));
+        let events: Vec<HANDLE> = watch
+            .iter()
+            .map(|w| w.event())
+            .chain(folder.iter().map(|f| f.event()))
+            .collect();
         let events = (!events.is_empty()).then_some(events.as_slice());
         let mut msg = MSG::default();
         'run: loop {
             let woke =
                 MsgWaitForMultipleObjectsEx(events, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if events.is_some() && woke == WAIT_OBJECT_0 {
+            let fired = woke.0.checked_sub(WAIT_OBJECT_0.0).map(|k| k as usize);
+            if fired.is_some() && fired == desktop_at {
                 if let Some(w) = &watch {
                     w.arm();
                 }
                 schedule_backdrop(host);
+            }
+            if fired.is_some() && fired == folder_at {
+                if let Some(f) = &folder {
+                    f.arm();
+                }
+                // Un editor guarda en varios pasos: se espera a que acabe.
+                SetTimer(Some(host), WATCH_TIMER_ID, WATCH_DELAY_MS, None);
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -296,6 +322,7 @@ fn run(dir: PathBuf) -> Result<()> {
                 DispatchMessageW(&msg);
             }
         }
+        drop(folder);
         drop(watch);
         // Fuera del préstamo: `DestroyWindow` vuelve a entrar en `wndproc`.
         let app = APP.with(|a| a.borrow_mut().take());
@@ -312,6 +339,8 @@ fn reload() {
     let Some(dir) = HOST.with(|h| h.borrow().as_ref().map(|h| h.dir.clone())) else {
         return;
     };
+    // Antes de leer: un cambio a medio leer se verá en el aviso siguiente.
+    STAMPS.with(|s| *s.borrow_mut() = library::stamps(&dir));
     let entries = match library::scan(&dir) {
         Ok(e) => e,
         Err(e) => return warn(&format!("No se pudo leer la carpeta de widgets.\n\n{e}")),
@@ -331,6 +360,16 @@ fn reload() {
     if let Some(msg) = load_message(&errors, &notices) {
         warn(&msg);
     }
+}
+
+/// Si algún `widget.json` cambió, apareció o desapareció desde la última
+/// recarga. Guardar `escritorio.json` (al mover un widget) no cuenta.
+fn folder_changed() -> bool {
+    let Some(dir) = HOST.with(|h| h.borrow().as_ref().map(|h| h.dir.clone())) else {
+        return false;
+    };
+    let now = library::stamps(&dir);
+    STAMPS.with(|s| *s.borrow() != now)
 }
 
 /// Ejecuta las órdenes de Studio pendientes (ver `studio`).
@@ -1034,6 +1073,17 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             UPDATE_MSG => {
                 update_checked(wp.0);
+                LRESULT(0)
+            }
+            // Algo cambió en la carpeta de widgets y ya pasó `WATCH_DELAY_MS`.
+            WM_TIMER if wp.0 == WATCH_TIMER_ID => {
+                let _ = KillTimer(Some(hwnd), WATCH_TIMER_ID);
+                if BUSY.get() {
+                    // Con un menú o un aviso abierto, se mira al cerrarlo.
+                    SetTimer(Some(hwnd), WATCH_TIMER_ID, 1000, None);
+                } else if folder_changed() {
+                    reload();
+                }
                 LRESULT(0)
             }
             // Un widget recién instalado (ver `package`).
