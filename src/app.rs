@@ -459,7 +459,19 @@ impl App {
             .filter(|p| p.4.is_none())
             .map(|p| p.3)
             .collect();
-        let mut stacked = self.stack(&free).into_iter();
+        let taken: Vec<RECT> = placed
+            .iter()
+            .filter_map(|p| {
+                let pos = p.4?;
+                Some(RECT {
+                    left: pos.x,
+                    top: pos.y,
+                    right: pos.x + p.3.cx,
+                    bottom: pos.y + p.3.cy,
+                })
+            })
+            .collect();
+        let mut stacked = self.stack(&free, &taken).into_iter();
         for (copy, path, widget, size, pos) in placed {
             let pos = pos.or_else(|| stacked.next()).unwrap_or_default();
             match self.create_window(widget, size, pos) {
@@ -815,7 +827,7 @@ impl App {
     }
 
     /// Posiciones de la pila de la derecha para ventanas de los tamaños dados.
-    fn stack(&self, sizes: &[SIZE]) -> Vec<POINT> {
+    fn stack(&self, sizes: &[SIZE], taken: &[RECT]) -> Vec<POINT> {
         let mut work = RECT::default();
         unsafe {
             // Si falla, (0, 0, 0, 0): los widgets quedarían fuera de la vista,
@@ -828,7 +840,7 @@ impl App {
             );
         }
         let px = |dip: f32| (dip * self.gfx.scale()).round() as i32;
-        library::stack(sizes, work, px(MARGIN), px(GAP))
+        library::stack(sizes, work, px(MARGIN), px(GAP), taken)
     }
 
     /// Recoloca las copias apiladas (las nunca movidas) que no estén en su
@@ -845,7 +857,12 @@ impl App {
             .iter()
             .map(|&k| self.items[k].win.view.size())
             .collect();
-        for (k, pos) in free.into_iter().zip(self.stack(&sizes)) {
+        // Las copias colocadas a mano, para no pisarlas.
+        let taken: Vec<RECT> = (0..self.items.len())
+            .filter(|k| !free.contains(k))
+            .map(|k| item_rect(&self.items[k]))
+            .collect();
+        for (k, pos) in free.into_iter().zip(self.stack(&sizes, &taken)) {
             let item = &mut self.items[k];
             if item.win.view.pos() == pos {
                 continue;
@@ -1790,6 +1807,17 @@ fn folder(path: &Path) -> String {
 
 /// Una ventana en `pos` se ve: su centro cae en algún monitor (p. ej. no si
 /// se guardó en uno que ya no está conectado).
+/// Rectángulo en pantalla de la ventana de una copia.
+fn item_rect(item: &Instance) -> RECT {
+    let (p, s) = (item.win.view.pos(), item.win.view.size());
+    RECT {
+        left: p.x,
+        top: p.y,
+        right: p.x + s.cx,
+        bottom: p.y + s.cy,
+    }
+}
+
 fn on_screen(pos: POINT, size: SIZE) -> bool {
     let center = POINT {
         x: pos.x + size.cx / 2,
