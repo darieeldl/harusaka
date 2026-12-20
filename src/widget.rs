@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::settings::{self, Setting, Val};
 use crate::{sys, time};
 
 /// Límites que impone el motor, sea cual sea el widget.
@@ -48,6 +49,8 @@ pub struct Widget {
     pub h: f32,
     pub surface: Surface,
     pub sources: Vec<Source>,
+    /// Lo que cada copia puede ajustar (ver `settings`).
+    pub settings: Vec<Setting>,
     /// Árbol en un vector; la raíz es el nodo 0.
     pub nodes: Vec<Node>,
     /// Solo en los widgets de acción (buscador): no van al escritorio, sino
@@ -120,11 +123,16 @@ impl Source {
 /// Una fuente `http-json`: la URL y los campos que se sacan de la respuesta.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HttpSpec {
-    /// `https://`, ya comprobada contra `permissions.network`.
+    /// `https://`, ya comprobada contra `permissions.network`. En la fuente
+    /// tal como se declara puede llevar `{{settings.…}}` (ver `tpl`); en la
+    /// de una copia ([`Widget::http_for`]) ya va con sus valores.
     pub url: String,
-    /// Dominio de la URL, en minúsculas.
+    /// Dominio de la URL, en minúsculas. Los ajustes nunca lo cambian: solo
+    /// pueden ir detrás de él.
     pub host: String,
     pub fields: Vec<HttpField>,
+    /// La `url` en partes, si lleva ajustes; vacía si no (o ya resuelta).
+    pub tpl: Vec<Seg>,
 }
 
 /// Un campo de `http-json`: dónde está en el JSON y cómo se escribe.
@@ -199,10 +207,18 @@ pub enum Style {
     Caption,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Seg {
     Lit(String),
-    Var { src: usize, field: usize },
+    Var {
+        src: usize,
+        field: usize,
+    },
+    /// `{{settings.<ajuste>.<campo>}}`: depende de la copia.
+    Set {
+        setting: usize,
+        field: usize,
+    },
 }
 
 /// Valor numérico de `bar` y `ring`: fijo o un campo porcentual.
@@ -293,11 +309,21 @@ pub fn load(src: &str) -> Result<Widget, String> {
 
     let action = root.get("action").map(parse_action).transpose()?;
     let network = parse_permissions(root.get("permissions"))?;
+    let settings = settings::parse(root.get("settings"))?;
+    if action.is_some() && !settings.is_empty() {
+        return Err("\"settings\" aún no está disponible en widgets de acción".into());
+    }
 
     let mut sources = Vec::new();
     if let Some(data) = root.get("data") {
         let data = data.as_object().ok_or("\"data\" debe ser un objeto")?;
         for (name, def) in data {
+            if name == "settings" {
+                return Err(
+                    "data.settings: «settings» está reservado para los ajustes; usa otro nombre"
+                        .into(),
+                );
+            }
             let p = def
                 .get("provider")
                 .and_then(Value::as_str)
@@ -335,9 +361,10 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 ));
             }
             let http = match provider {
-                Provider::HttpJson => {
-                    Some(parse_http(def, &network).map_err(|e| format!("data.{name}: {e}"))?)
-                }
+                Provider::HttpJson => Some(
+                    parse_http(def, &network, &settings)
+                        .map_err(|e| format!("data.{name}: {e}"))?,
+                ),
                 _ => None,
             };
             sources.push(Source {
@@ -360,6 +387,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
     let ctx = Ctx {
         action: action.is_some(),
         in_row: false,
+        settings: &settings,
     };
     build(req("ui")?, &mut sources, &mut nodes, "ui", 1, ctx)?;
     if action.is_some() {
@@ -373,10 +401,46 @@ pub fn load(src: &str) -> Result<Widget, String> {
         h,
         surface,
         sources,
+        settings,
         nodes,
         action,
         network,
     })
+}
+
+impl Widget {
+    /// La fuente `http-json` número `src` para una copia con los ajustes
+    /// `vals`: la URL con los valores puestos (codificados), comprobada otra
+    /// vez. `None` si la fuente no es `http-json` o el resultado no vale
+    /// (p. ej. supera la longitud máxima).
+    pub fn http_for(&self, src: usize, vals: &[Val]) -> Option<HttpSpec> {
+        let spec = self.sources.get(src)?.http.as_ref()?;
+        if spec.tpl.is_empty() {
+            return Some(spec.clone());
+        }
+        let mut url = String::new();
+        for seg in &spec.tpl {
+            match seg {
+                Seg::Lit(s) => url.push_str(s),
+                Seg::Set { setting, field } => {
+                    let s = &self.settings[*setting];
+                    url.push_str(&settings::url_encode(&s.text(vals.get(*setting)?, *field)));
+                }
+                Seg::Var { .. } => return None,
+            }
+        }
+        if url_host(&url).as_deref() != Some(spec.host.as_str())
+            || !host_allowed(&spec.host, &self.network)
+        {
+            return None;
+        }
+        Some(HttpSpec {
+            url,
+            host: spec.host.clone(),
+            fields: spec.fields.clone(),
+            tpl: Vec::new(),
+        })
+    }
 }
 
 /// `"permissions": { "network": ["api.ejemplo.com", "*.ejemplo.org"] }`.
@@ -464,14 +528,43 @@ pub fn url_host(url: &str) -> Option<String> {
 }
 
 /// El resto de una fuente `http-json`: `url` y `fields`.
-fn parse_http(def: &Value, network: &[String]) -> Result<HttpSpec, String> {
+fn parse_http(def: &Value, network: &[String], settings: &[Setting]) -> Result<HttpSpec, String> {
     let url = def
         .get("url")
         .and_then(Value::as_str)
         .ok_or("falta \"url\"")?;
-    let host = url_host(url).ok_or_else(|| {
+    // Con ajustes, la URL es una plantilla que solo admite `{{settings.…}}`.
+    // Su forma se comprueba con un valor cualquiera en cada hueco.
+    let tpl = if url.contains("{{") {
+        parse_template(url, &mut [], settings)?
+    } else {
+        Vec::new()
+    };
+    let probe: String = if tpl.is_empty() {
+        url.to_owned()
+    } else {
+        tpl.iter()
+            .map(|s| match s {
+                Seg::Lit(l) => l.as_str(),
+                _ => "x",
+            })
+            .collect()
+    };
+    let host = url_host(&probe).ok_or_else(|| {
         format!("\"url\" debe ser una dirección https:// de hasta {MAX_HTTP_URL} caracteres, sin espacios, puerto ni usuario")
     })?;
+    // Los ajustes, nunca antes del final del dominio: el dominio es fijo.
+    let head = format!("https://{host}");
+    let after = url.get(head.len()..);
+    let fixed_host = url
+        .get(..head.len())
+        .is_some_and(|h| h.eq_ignore_ascii_case(&head))
+        && after.is_some_and(|a| a.is_empty() || a.starts_with(['/', '?']));
+    if !fixed_host {
+        return Err(
+            "\"url\": los ajustes ({{settings.…}}) solo pueden ir después del dominio".into(),
+        );
+    }
     if !host_allowed(&host, network) {
         return Err(format!(
             "el dominio «{host}» no está en permissions.network"
@@ -494,6 +587,7 @@ fn parse_http(def: &Value, network: &[String]) -> Result<HttpSpec, String> {
         url: url.to_owned(),
         host,
         fields,
+        tpl,
     })
 }
 
@@ -692,9 +786,10 @@ fn check_action_ui(nodes: &[Node]) -> Result<(), String> {
 
 /// Contexto de `build` que se hereda hacia abajo.
 #[derive(Clone, Copy)]
-struct Ctx {
+struct Ctx<'a> {
     action: bool,
     in_row: bool,
+    settings: &'a [Setting],
 }
 
 /// Comprueba el peso total de `assets/` (si existe). Los enlaces simbólicos y
@@ -805,7 +900,8 @@ fn build(
                 Some(s) => return Err(format!("{path}: estilo \"{s}\" desconocido")),
                 None => return Err(format!("{path}: falta \"style\"")),
             };
-            let tpl = parse_template(value, sources).map_err(|e| format!("{path}: {e}"))?;
+            let tpl =
+                parse_template(value, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
             Node::Text { tpl, style }
         }
         "bar" => {
@@ -814,17 +910,21 @@ fn build(
                     "{path}: \"bar\" ocupa todo el ancho y no puede ir dentro de \"row\""
                 ));
             }
-            Node::Bar(parse_num(v.get("value"), sources).map_err(|e| format!("{path}: {e}"))?)
+            Node::Bar(
+                parse_num(v.get("value"), sources, ctx.settings)
+                    .map_err(|e| format!("{path}: {e}"))?,
+            )
         }
         "ring" => {
-            let value = parse_num(v.get("value"), sources).map_err(|e| format!("{path}: {e}"))?;
+            let value = parse_num(v.get("value"), sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
             let label = match v.get("label") {
                 None => Vec::new(),
                 Some(l) => {
                     let l = l
                         .as_str()
                         .ok_or_else(|| format!("{path}: \"label\" debe ser texto"))?;
-                    parse_template(l, sources).map_err(|e| format!("{path}: {e}"))?
+                    parse_template(l, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?
                 }
             };
             Node::Ring { value, label }
@@ -882,7 +982,11 @@ fn build(
 
 /// `value` de `bar` y `ring`: un número de 0 a 100 o exactamente
 /// `"{{fuente.campo}}"` con un campo porcentual.
-fn parse_num(v: Option<&Value>, sources: &mut [Source]) -> Result<Num, String> {
+fn parse_num(
+    v: Option<&Value>,
+    sources: &mut [Source],
+    settings: &[Setting],
+) -> Result<Num, String> {
     const RANGE: &str = "\"value\" debe ser un número de 0 a 100 o \"{{fuente.campo}}\"";
     match v {
         None => Err("falta \"value\"".into()),
@@ -891,7 +995,7 @@ fn parse_num(v: Option<&Value>, sources: &mut [Source]) -> Result<Num, String> {
             .filter(|x| (0.0..=100.0).contains(x))
             .map(|x| Num::Const(x as f32))
             .ok_or_else(|| RANGE.into()),
-        Some(Value::String(s)) => match *parse_template(s.trim(), sources)?.as_slice() {
+        Some(Value::String(s)) => match *parse_template(s.trim(), sources, settings)?.as_slice() {
             [Seg::Var { src, field }] => {
                 if sources[src].is_percent(field) {
                     Ok(Num::Var { src, field })
@@ -910,7 +1014,12 @@ fn parse_num(v: Option<&Value>, sources: &mut [Source]) -> Result<Num, String> {
 }
 
 /// Parte "a{{src.campo}}b" en segmentos y marca la fuente como usada.
-fn parse_template(s: &str, sources: &mut [Source]) -> Result<Vec<Seg>, String> {
+/// `{{settings.ajuste.campo}}` es un ajuste de la copia.
+fn parse_template(
+    s: &str,
+    sources: &mut [Source],
+    settings: &[Setting],
+) -> Result<Vec<Seg>, String> {
     let mut out = Vec::new();
     let mut rest = s;
     while let Some(open) = rest.find("{{") {
@@ -923,6 +1032,21 @@ fn parse_template(s: &str, sources: &mut [Source]) -> Result<Vec<Seg>, String> {
         let (src_name, field_name) = expr
             .split_once('.')
             .ok_or_else(|| format!("\"{{{{{expr}}}}}\": usa {{{{fuente.campo}}}}"))?;
+        if src_name == "settings" {
+            let (set_name, field_name) = field_name
+                .split_once('.')
+                .ok_or_else(|| format!("\"{{{{{expr}}}}}\": usa {{{{settings.ajuste.campo}}}}"))?;
+            let setting = settings
+                .iter()
+                .position(|s| s.name == set_name)
+                .ok_or_else(|| format!("ajuste \"{set_name}\" no declarado en \"settings\""))?;
+            let field = settings[setting].field_index(field_name).ok_or_else(|| {
+                format!("el ajuste \"{set_name}\" no tiene el campo \"{field_name}\"")
+            })?;
+            out.push(Seg::Set { setting, field });
+            rest = &after[close + 2..];
+            continue;
+        }
         let src = sources
             .iter()
             .position(|d| d.name == src_name)
@@ -1296,6 +1420,82 @@ mod tests {
     }
 
     #[test]
+    fn settings_per_copy() {
+        let w = load(WEATHER).unwrap();
+        assert_eq!(w.settings.len(), 2);
+        // Por defecto: Madrid, métrico.
+        let def = settings::values(&w.settings, &serde_json::Map::new());
+        let url = w.http_for(0, &def).unwrap().url;
+        assert!(url.contains("latitude=40.4168&longitude=-3.7038"), "{url}");
+        assert!(
+            url.contains("temperature_unit=celsius&wind_speed_unit=kmh"),
+            "{url}"
+        );
+        // Otra copia: Lima, imperial. Otra URL, mismo dominio.
+        let saved: serde_json::Map<String, Value> = serde_json::from_str(
+            r#"{"city": {"name": "Lima", "lat": -12.0464, "lon": -77.0428}, "units": "imperial"}"#,
+        )
+        .unwrap();
+        let lima = w
+            .http_for(0, &settings::values(&w.settings, &saved))
+            .unwrap();
+        assert!(lima.url.contains("latitude=-12.0464&longitude=-77.0428"));
+        assert!(
+            lima.url
+                .contains("temperature_unit=fahrenheit&wind_speed_unit=mph")
+        );
+        assert_eq!(lima.host, "api.open-meteo.com");
+        assert!(lima.tpl.is_empty());
+        // El nombre de la ciudad sale en el primer texto.
+        let Node::Text { tpl, .. } = &w.nodes[1] else {
+            panic!()
+        };
+        assert!(matches!(tpl[..], [Seg::Set { .. }]));
+
+        let bad = [
+            // Un ajuste no puede ir en el dominio.
+            (
+                WEATHER.replace(
+                    "https://api.open-meteo.com/v1",
+                    "https://{{settings.units.temp}}.open-meteo.com/v1",
+                ),
+                "después del dominio",
+            ),
+            (
+                WEATHER.replace(
+                    "api.open-meteo.com/v1",
+                    "api.open-meteo.com{{settings.units.temp}}/v1",
+                ),
+                "después del dominio",
+            ),
+            // En la URL solo caben ajustes, no campos de fuentes.
+            (
+                WEATHER.replace("{{settings.city.lat}}", "{{wx.temp}}"),
+                "no declarada",
+            ),
+            // Ajustes y campos que no existen.
+            (
+                WEATHER.replace("{{settings.city.name}}", "{{settings.town.name}}"),
+                "no declarado",
+            ),
+            (
+                WEATHER.replace("{{settings.city.name}}", "{{settings.city.zip}}"),
+                "campo",
+            ),
+            (
+                WEATHER.replace("{{settings.city.name}}", "{{settings.city}}"),
+                "settings.ajuste.campo",
+            ),
+            // «settings» está reservado.
+            (WEATHER.replace("\"wx\": {", "\"settings\": {"), "reservado"),
+        ];
+        for (src, why) in bad {
+            let err = load(&src).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
+        }
+    }
+
+    #[test]
     fn network_permissions() {
         let net = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let allowed = net(&["api.ejemplo.com", "*.datos.org"]);
@@ -1370,8 +1570,8 @@ mod tests {
             ),
             (
                 WEATHER.replace(
-                    "\"decimals\": 0 },\n        \"humidity\"",
-                    "\"decimals\": 9 },\n        \"humidity\"",
+                    "\"current.temperature_2m\", \"decimals\": 0",
+                    "\"current.temperature_2m\", \"decimals\": 9",
                 ),
                 "decimals",
             ),

@@ -11,10 +11,12 @@
 //! superior izquierda en píxeles de pantalla. Una copia sin posición (nunca
 //! movida) se apila sola a la derecha, como antes de existir este archivo.
 //! `bloqueado` (opcional) impide mover los widgets arrastrándolos.
+//! `ajustes` (opcional) son los ajustes de esa copia (ver `settings`), p. ej.
+//! `{"city": {"name": "Lima", "lat": -12.0464, "lon": -77.0428}, "units": "metric"}`.
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use windows::Win32::Foundation::RECT;
 
 use crate::library::MAX_WIDGETS;
@@ -39,6 +41,9 @@ pub struct Placement {
     pub widget: String,
     /// Esquina superior izquierda, o `None` si se apila sola.
     pub pos: Option<(i32, i32)>,
+    /// Sus ajustes (`"ajustes"`), tal como están guardados: se validan al
+    /// usarlos (ver `settings`). Vacío: los de por defecto.
+    pub settings: Map<String, Value>,
 }
 
 /// Lee el archivo. `Ok(None)` si no existe; las copias mal escritas se
@@ -76,9 +81,15 @@ fn parse(src: &str) -> Result<Saved, String> {
                 return None;
             }
             let pos = coord(c, "x").zip(coord(c, "y"));
+            let settings = c
+                .get("ajustes")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
             Some(Placement {
                 widget: widget.to_owned(),
                 pos,
+                settings,
             })
         })
         .take(MAX_WIDGETS)
@@ -91,9 +102,16 @@ fn parse(src: &str) -> Result<Saved, String> {
 pub fn write(path: &Path, copies: &[Placement], locked: bool) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
-        .map(|c| match c.pos {
-            Some((x, y)) => json!({ "widget": c.widget, "x": x, "y": y }),
-            None => json!({ "widget": c.widget }),
+        .map(|c| {
+            let mut o = json!({ "widget": c.widget });
+            if let Some((x, y)) = c.pos {
+                o["x"] = json!(x);
+                o["y"] = json!(y);
+            }
+            if !c.settings.is_empty() {
+                o["ajustes"] = Value::Object(c.settings.clone());
+            }
+            o
         })
         .collect();
     // `bloqueado` solo se escribe si está puesto: sin él, el archivo es
@@ -129,6 +147,7 @@ pub fn plan(saved: Option<&[Placement]>, widgets: &[&str]) -> Vec<Placement> {
             out.push(Placement {
                 widget: (*w).to_owned(),
                 pos: None,
+                settings: Map::new(),
             });
         }
     }
@@ -194,6 +213,7 @@ mod tests {
         Placement {
             widget: widget.into(),
             pos,
+            settings: Map::new(),
         }
     }
 
@@ -303,7 +323,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(FILE);
         assert_eq!(read(&path).unwrap(), None);
-        let copies = vec![p("clock", Some((-5, 7))), p("system", None)];
+        let mut weather = p("weather", Some((1, 2)));
+        weather.settings = serde_json::from_str(
+            r#"{"city": {"name": "Lima", "lat": -12.0464, "lon": -77.0428}, "units": "imperial"}"#,
+        )
+        .unwrap();
+        let copies = vec![p("clock", Some((-5, 7))), p("system", None), weather];
         for locked in [false, true] {
             write(&path, &copies, locked).unwrap();
             let saved = read(&path).unwrap().unwrap();

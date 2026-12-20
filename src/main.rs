@@ -33,8 +33,10 @@ mod icons;
 mod library;
 mod net;
 mod package;
+mod place;
 mod sched;
 mod search;
+mod settings;
 mod sys;
 mod time;
 mod tray;
@@ -113,10 +115,19 @@ fn main() {
         if flag == package::INSTALL_FLAG {
             return package::install_ui(raw.map(PathBuf::from));
         }
+        if flag == place::PICK_FLAG {
+            let rest: Vec<String> = std::iter::once(raw)
+                .flatten()
+                .chain(args)
+                .filter_map(|a| a.into_string().ok())
+                .collect();
+            return place::pick_here(&rest);
+        }
         if flag == net::FETCH_FLAG {
             let source = args.next().and_then(|s| s.into_string().ok());
+            let settings = args.next().and_then(|s| s.into_string().ok());
             if let (Some(dir), Some(source)) = (raw, source) {
-                net::fetch_here(Path::new(&dir), &source);
+                net::fetch_here(Path::new(&dir), &source, settings.as_deref());
             }
             return;
         }
@@ -386,6 +397,13 @@ fn copy_command(cmd: u32, copy: usize) {
     match action {
         Some(CopyAction::Reload) => reload(),
         Some(CopyAction::Uninstall(r)) => uninstall(&r),
+        Some(CopyAction::PickPlace {
+            widget,
+            copy,
+            setting,
+            title,
+            current,
+        }) => place::spawn(&widget, copy, &setting, &title, &current),
         Some(CopyAction::None) | None => {}
     }
 }
@@ -668,6 +686,25 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             ICONS_MSG => {
                 with_app(App::icons_ready);
                 LRESULT(0)
+            }
+            // Un lugar elegido en el proceso hijo `--pick-place`.
+            WM_COPYDATA => {
+                let cds = &*(lp.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
+                if cds.dwData == place::COPY_PLACE
+                    && (cds.cbData as usize) <= place::MAX_MESSAGE
+                    && !cds.lpData.is_null()
+                {
+                    let data =
+                        std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize);
+                    let changed = place::parse_message(data).and_then(|p| {
+                        APP.with(|a| Some(a.try_borrow_mut().ok()?.as_mut()?.set_place(&p)))
+                    });
+                    // La recarga, fuera de este mensaje: el hijo espera la respuesta.
+                    if changed == Some(true) {
+                        let _ = PostMessageW(Some(hwnd), RELOAD_MSG, WPARAM(0), LPARAM(0));
+                    }
+                }
+                LRESULT(1)
             }
             NET_MSG => {
                 with_app(App::net_ready);
