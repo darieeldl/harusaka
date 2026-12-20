@@ -140,6 +140,9 @@ fn main() {
         if flag == package::INSTALL_FLAG {
             return package::install_ui(raw.map(PathBuf::from));
         }
+        if flag == package::CHECK_FLAG {
+            return package::check_here(raw.map(PathBuf::from));
+        }
         if flag == place::PICK_FLAG {
             let rest: Vec<String> = std::iter::once(raw)
                 .flatten()

@@ -271,6 +271,51 @@ fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
 
 /// Argumento del proceso hijo que instala un paquete.
 pub const INSTALL_FLAG: &str = "--install";
+/// Valida un paquete sin instalarlo, para el catálogo de «Explorar».
+pub const CHECK_FLAG: &str = "--check";
+
+/// Proceso hijo `--check <paquete>`: comprueba el paquete exactamente como al
+/// instalarlo (descomprimiéndolo en una carpeta temporal propia, que borra al
+/// acabar) y escribe el resultado en la salida estándar, en JSON. Sale con 0
+/// si el paquete es válido y con 1 si no. No toca la carpeta de widgets.
+pub fn check_here(pkg: Option<PathBuf>) {
+    use std::io::Write;
+    let res = match pkg {
+        Some(pkg) => check(&pkg),
+        None => Err("falta la ruta del paquete".into()),
+    };
+    let ok = res.is_ok();
+    let out = match res {
+        Ok(v) => v,
+        Err(e) => serde_json::json!({ "ok": false, "error": e }),
+    };
+    let mut stdout = std::io::stdout();
+    let _ = writeln!(stdout, "{out}");
+    let _ = stdout.flush();
+    std::process::exit(if ok { 0 } else { 1 });
+}
+
+/// Lo que `--check` cuenta de un paquete válido.
+fn check(pkg: &Path) -> Result<serde_json::Value, String> {
+    let dest = std::env::temp_dir().join(format!("harusaka-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dest);
+    let res = unpack(pkg, &dest);
+    let _ = std::fs::remove_dir_all(&dest);
+    let w = res?;
+    Ok(serde_json::json!({
+        "ok": true,
+        "id": w.id,
+        "name": w.name,
+        "version": w.version,
+        "description": w.description,
+        "author": w.author,
+        "license": w.license,
+        "homepage": w.homepage,
+        "size": { "w": w.w, "h": w.h },
+        "action": w.action.is_some(),
+        "network": w.network,
+    }))
+}
 
 /// Lanza el proceso hijo que instala (con el diálogo para elegir el archivo).
 pub fn spawn_install() {
@@ -581,6 +626,40 @@ mod tests {
         assert!(unpack(&pkg, &dest).unwrap_err().contains("límite"));
         let written = std::fs::metadata(dest.join("assets/ceros.bin")).map_or(0, |m| m.len());
         assert!(written <= widget::MAX_ASSETS_BYTES, "{written}");
+    }
+
+    /// `--check` cuenta lo mismo que validaría la instalación y no deja nada.
+    #[test]
+    fn check_reports_without_installing() {
+        let t = Tmp::new("check");
+        let pkg = t.0.join("reloj.hwidget");
+        make(&pkg, &good());
+        let v = check(&pkg).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["id"], "dev.harusaka.clock");
+        assert_eq!(v["author"], "Harusaka");
+        assert_eq!(v["network"], serde_json::json!([]));
+
+        let broken = CLOCK.replacen("\"surface\": \"glass\",", "\"surface\": \"glass\"", 1);
+        make(
+            &pkg,
+            &[("widget.json", broken.as_bytes()), ("preview.png", PNG)],
+        );
+        let e = check(&pkg).unwrap_err();
+        assert!(e.contains("línea ") && e.contains("\",\""), "{e}");
+        make(
+            &pkg,
+            &[("widget.json", CLOCK.as_bytes()), ("otro.exe", b"MZ")],
+        );
+        assert!(check(&pkg).is_err());
+
+        let leftovers = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                e.file_name().to_string_lossy() == format!("harusaka-check-{}", std::process::id())
+            });
+        assert!(!leftovers);
     }
 
     #[test]
