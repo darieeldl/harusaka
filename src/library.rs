@@ -85,6 +85,79 @@ pub fn scan(dir: &Path) -> Result<Vec<Entry>, String> {
         .collect())
 }
 
+/// Huella de los `widget.json` de `dir` (los mismos que lee `scan`): ruta,
+/// fecha de modificación y tamaño. Si cambia, hay que recargar. Solo mira
+/// los metadatos: no abre ningún archivo.
+pub type Stamps = Vec<(PathBuf, Option<std::time::SystemTime>, u64)>;
+
+pub fn stamps(dir: &Path) -> Stamps {
+    let stamp = |json: PathBuf| {
+        let meta = std::fs::metadata(&json).ok()?;
+        Some((json, meta.modified().ok(), meta.len()))
+    };
+    let single = dir.join("widget.json");
+    if single.is_file() {
+        return stamp(single).into_iter().collect();
+    }
+    let mut out: Stamps = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| stamp(e.path().join("widget.json")))
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Aviso de Windows cuando algo cambia en la carpeta de widgets (o dentro de
+/// sus subcarpetas): para recargar al guardar un `widget.json`, sin sondear.
+/// El proceso sigue dormido mientras nadie toque la carpeta.
+pub struct FolderWatch(windows::Win32::Foundation::HANDLE);
+
+impl FolderWatch {
+    /// `None` si Windows no puede vigilar la carpeta: entonces solo se
+    /// recarga a mano («Recargar widgets»), como antes.
+    pub fn new(dir: &Path) -> Option<Self> {
+        use windows::Win32::Storage::FileSystem::{
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+            FILE_NOTIFY_CHANGE_LAST_WRITE, FindFirstChangeNotificationW,
+        };
+        let path = windows::core::HSTRING::from(dir.as_os_str());
+        let h = unsafe {
+            FindFirstChangeNotificationW(
+                &path,
+                true,
+                FILE_NOTIFY_CHANGE_FILE_NAME
+                    | FILE_NOTIFY_CHANGE_DIR_NAME
+                    | FILE_NOTIFY_CHANGE_LAST_WRITE,
+            )
+        }
+        .ok()?;
+        Some(Self(h))
+    }
+
+    /// Se activa con el próximo cambio.
+    pub fn event(&self) -> windows::Win32::Foundation::HANDLE {
+        self.0
+    }
+
+    /// Pide el aviso siguiente (tras atender uno).
+    pub fn arm(&self) {
+        unsafe {
+            let _ = windows::Win32::Storage::FileSystem::FindNextChangeNotification(self.0);
+        }
+    }
+}
+
+impl Drop for FolderWatch {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Storage::FileSystem::FindCloseChangeNotification(self.0);
+        }
+    }
+}
+
 pub fn read_widget(path: &Path) -> Result<Widget, String> {
     let ctx = |e: String| format!("{}:\n{e}", path.display());
     let meta = std::fs::metadata(path).map_err(|e| ctx(e.to_string()))?;
@@ -95,7 +168,14 @@ pub fn read_widget(path: &Path) -> Result<Widget, String> {
         )));
     }
     let src = std::fs::read_to_string(path).map_err(|e| ctx(e.to_string()))?;
-    let w = widget::load(&src).map_err(ctx)?;
+    // La línea y la columna, junto al archivo: quien lo edita va directo.
+    let w = widget::load(&src).map_err(|e| {
+        let text = src.strip_prefix('\u{feff}').unwrap_or(&src);
+        match crate::jsonpos::locate(text, &e) {
+            Some((line, col)) => format!("{}, línea {line}, columna {col}:\n{e}", path.display()),
+            None => ctx(e),
+        }
+    })?;
     if let Some(dir) = path.parent() {
         widget::check_assets(&dir.join("assets")).map_err(ctx)?;
     }
@@ -254,6 +334,65 @@ mod tests {
         assert!(scan(&dir.0.join("nope")).is_err());
     }
 
+    /// La huella cambia con los `widget.json` y no con lo demás.
+    #[test]
+    fn stamps_follow_widget_json_only() {
+        let dir = TempDir::new("stamps");
+        dir.put("a", CLOCK_JSON);
+        let before = stamps(&dir.0);
+        assert_eq!(before.len(), 1);
+        // Lo que escribe Harusaka al mover un widget, y carpetas sin widget.
+        std::fs::write(dir.0.join("escritorio.json"), "{}").unwrap();
+        std::fs::create_dir_all(dir.0.join("vacia")).unwrap();
+        std::fs::write(dir.0.join("a").join("preview.png"), b"x").unwrap();
+        assert_eq!(stamps(&dir.0), before);
+        // Guardar con otro tamaño, añadir y quitar sí cambian la huella.
+        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj"));
+        let edited = stamps(&dir.0);
+        assert_ne!(edited, before);
+        dir.put("b", CLOCK_JSON);
+        assert_eq!(stamps(&dir.0).len(), 2);
+        std::fs::remove_file(dir.0.join("b").join("widget.json")).unwrap();
+        assert_eq!(stamps(&dir.0), edited);
+        // La carpeta de un solo widget (desarrollo).
+        assert_eq!(stamps(&dir.0.join("a")), edited);
+    }
+
+    /// Windows avisa al guardar dentro de una subcarpeta, y no antes.
+    #[test]
+    fn folder_watch_wakes_on_save() {
+        use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        let dir = TempDir::new("watch");
+        dir.put("a", CLOCK_JSON);
+        let watch = FolderWatch::new(&dir.0).expect("vigilar la carpeta");
+        assert_eq!(
+            unsafe { WaitForSingleObject(watch.event(), 0) },
+            WAIT_TIMEOUT
+        );
+        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj"));
+        assert_eq!(
+            unsafe { WaitForSingleObject(watch.event(), 2000) },
+            WAIT_OBJECT_0
+        );
+        // Un guardado llega como varios avisos (por eso `run` espera un poco):
+        // atendidos todos, queda dormido hasta el próximo cambio.
+        let mut quiet = false;
+        for _ in 0..20 {
+            watch.arm();
+            if unsafe { WaitForSingleObject(watch.event(), 200) } == WAIT_TIMEOUT {
+                quiet = true;
+                break;
+            }
+        }
+        assert!(quiet);
+        std::fs::write(dir.0.join("a").join("widget.json"), CLOCK_JSON).unwrap();
+        assert_eq!(
+            unsafe { WaitForSingleObject(watch.event(), 2000) },
+            WAIT_OBJECT_0
+        );
+    }
+
     /// Los errores que «Recargar» muestra llevan la ruta y el motivo.
     #[test]
     fn read_errors_explain_why() {
@@ -270,6 +409,18 @@ mod tests {
         let syntax = read_widget(&json).unwrap_err();
         assert!(syntax.contains(&json.display().to_string()), "{syntax}");
         assert!(syntax.lines().count() >= 2, "{syntax}");
+        assert!(syntax.contains(", línea 1, columna 14:\n"), "{syntax}");
+
+        // Un error de contenido también dice dónde está.
+        let huge = CLOCK_JSON.replacen("\"caption\"", "\"huge\"", 1);
+        let line = huge.lines().position(|l| l.contains("huge")).unwrap() + 1;
+        std::fs::write(&json, &huge).unwrap();
+        let content = read_widget(&json).unwrap_err();
+        assert!(
+            content.contains(&format!(", línea {line}, columna ")),
+            "{content}"
+        );
+        assert!(content.contains("estilo \"huge\""), "{content}");
 
         let big = " ".repeat(widget::MAX_JSON_BYTES as usize + 1);
         std::fs::write(&json, big).unwrap();

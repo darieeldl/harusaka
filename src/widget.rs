@@ -126,6 +126,14 @@ impl Source {
         }
     }
 
+    /// Los nombres de sus campos, para los avisos.
+    fn field_names(&self) -> Vec<&str> {
+        match &self.http {
+            Some(h) => h.fields.iter().map(|f| f.name.as_str()).collect(),
+            None => self.provider.fields().to_vec(),
+        }
+    }
+
     fn field_index(&self, name: &str) -> Option<usize> {
         match &self.http {
             Some(h) => h.fields.iter().position(|f| f.name == name),
@@ -288,7 +296,8 @@ pub fn load(src: &str) -> Result<Widget, String> {
     }
     // Algunos editores de Windows escriben BOM; serde_json no lo admite.
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-    let root: Value = serde_json::from_str(src).map_err(|e| format!("JSON no válido: {e}"))?;
+    let root: Value =
+        serde_json::from_str(src).map_err(|e| crate::jsonpos::syntax_message(&e, src))?;
     let req = |k: &str| root.get(k).ok_or_else(|| format!("falta \"{k}\""));
     let req_str = |k: &str| {
         req(k)?
@@ -1183,9 +1192,15 @@ fn parse_template(
             .iter()
             .position(|d| d.name == src_name)
             .ok_or_else(|| format!("fuente de datos \"{src_name}\" no declarada en \"data\""))?;
-        let field = sources[src]
-            .field_index(field_name)
-            .ok_or_else(|| format!("\"{src_name}\" no tiene el campo \"{field_name}\""))?;
+        let field = sources[src].field_index(field_name).ok_or_else(|| {
+            let names = sources[src].field_names();
+            let has = if names.is_empty() {
+                String::new()
+            } else {
+                format!(" (tiene: {})", names.join(", "))
+            };
+            format!("\"{src_name}\" no tiene el campo \"{field_name}\"{has}")
+        })?;
         sources[src].used = true;
         out.push(Seg::Var { src, field });
         rest = &after[close + 2..];
@@ -1333,6 +1348,52 @@ mod tests {
             let err = with(from, to).unwrap_err();
             assert!(err.contains("actualiza Harusaka"), "{to}: {err}");
         }
+    }
+
+    /// La guía «Tu primer widget» funciona tal como está escrita: su widget
+    /// carga, con los cambios que propone, y el error del campo mal escrito
+    /// dice qué campos hay.
+    #[test]
+    fn first_widget_guide() {
+        let doc = include_str!("../docs/primer-widget.md");
+        let first = doc
+            .split("```json\n")
+            .nth(1)
+            .unwrap()
+            .split("```")
+            .next()
+            .unwrap();
+        let w = load(first).unwrap();
+        assert_eq!(w.id, "dev.tunombre.mi-reloj");
+
+        let row = doc
+            .split("```json\n")
+            .nth(2)
+            .unwrap()
+            .split("```")
+            .next()
+            .unwrap();
+        let with_row = first.replace("\"1m\"", "\"1s\"").replace(
+            "{ \"type\": \"text\", \"value\": \"{{now.hh}}:{{now.mm}}\", \"style\": \"display\" },",
+            &format!("{},", row.trim()),
+        );
+        assert!(with_row.contains("\"row\"") && with_row.contains("\"1s\""));
+        assert!(load(&with_row).is_ok(), "{with_row}");
+
+        let system = first
+            .replace(
+                "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }",
+                "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }, \"sys\": { \"provider\": \"system\", \"every\": \"2s\" }",
+            )
+            .replace(
+                "\"style\": \"caption\" }",
+                "\"style\": \"caption\" }, { \"type\": \"bar\", \"value\": \"{{sys.cpu}}\" }, { \"type\": \"ring\", \"value\": \"{{sys.mem}}\", \"label\": \"{{sys.mem}}%\" }",
+            );
+        assert!(system.contains("\"sys\"") && system.contains("\"ring\""));
+        assert!(load(&system).is_ok(), "{system}");
+
+        let err = load(&first.replace("{{now.mm}}", "{{now.minutos}}")).unwrap_err();
+        assert!(err.contains("\"minutos\" (tiene: hh, mm, ss"), "{err}");
     }
 
     #[test]

@@ -56,6 +56,10 @@ Un widget es un archivo `.hwidget`: un zip con un `widget.json` que describe
 qué datos usa y cómo se dibujan, más sus imágenes. No ejecuta código, y solo
 puede conectarse a los dominios que declara.
 
+- Para empezar: [docs/primer-widget.md](docs/primer-widget.md), «Tu primer
+  widget», un reloj en unos minutos. Harusaka recarga el widget cada vez que
+  guardas su `widget.json`, y si algo está mal lo avisa con la línea y la
+  columna.
 - El formato, versión 1: [docs/hwidget-v1.md](docs/hwidget-v1.md). Es
   estable: las versiones futuras de Harusaka seguirán leyendo los widgets del
   formato 1.
