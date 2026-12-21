@@ -134,6 +134,23 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
   - Arreglos tras publicar la 0.10.0 (PR #46, sin publicar): con «Sincronizar», un widget recién instalado toma el fondo de los demás; la barra de «Fondo» de Studio ya no se queda «arrastrándose».
 - **Prueba de esfuerzo del fondo y el color (21-12-2026, 0.10.0 + arreglos):** miles de órdenes seguidas a un residente con 2 relojes y 1 monitor. Handles (200), GDI (19) y USER (11) no se mueven. Los bytes privados suben a escalones y se estancan: unos +1,9 MB tras 10.000 cambios de fondo (quietos desde los 7.000), +1 MB más tras 5.000 colores; alternando el fondo entre 0 y 100 suben y bajan (8,9 → 9,0 → 8,6 → 9,2 MB), así que no es una fuga por orden sino el montón (cada cambio reserva y suelta la capa desenfocada, ~125 KB). Solo guardar `escritorio.json` (1.000 × «bloquear»): +70 KB por tanda, cada vez menos. Con un uso normal (decenas de cambios) no se nota; si algún día importa, reutilizar el búfer de la capa en `View::set_backdrop` en lugar de reservar uno nuevo.
 
+## Dirección: clases de widgets (decidido con el usuario el 21-12-2026)
+Harusaka base sigue siendo la idea original: instalas y hay widgets ligeros y seguros. Quien quiera ir más allá, puede, por clases. **Nadie tiene que demostrar que su widget no hace nada raro: Harusaka limita lo que procesa según la clase.**
+
+| Clase | Qué puede usar |
+|---|---|
+| **0 · Sistema** | Los oficiales de Harusaka (`dev.harusaka.`). |
+| **1 · Básicos** | Solo dibujar: textos, barras, anillos (y lo que se añada: imágenes del propio paquete, colores…), hora y datos del sistema. Sin red ni nada del equipo. |
+| **2 · Conectados** | Lo de la 1 y red a los dominios declarados (lo de hoy: confirmación con la lista al instalar). |
+| **3 · Locales** | Lo de la 2 y datos del equipo: scripts del usuario, archivos, música… |
+| **4 · Sin límites** | Código propio en un proceso aparte, con un lienzo; aislado, con límites, y Harusaka enseña cuánto gasta y deja cerrarlo. |
+
+- **Por defecto, Harusaka llega limitado a las clases 0, 1 y 2.** Las 3 y 4 solo se habilitan si el usuario las activa (Studio > Ajustes), y cada widget pide su permiso.
+- **La clase la calcula el motor** a partir de lo que usa el `widget.json`; el autor no la declara, así que no puede mentir sobre ella.
+- **En Explorar e Instalados se ve la clase de cada widget**, con filtro. Los de clase 3 y 4 no se enseñan como bloqueados: se sabe que piden permisos más delicados o gastan más. Al instalar uno sin la clase habilitada, Harusaka explica qué pide y ofrece habilitarla.
+- En las clases 0 a 2 la seguridad la garantiza el motor; en la 3 y la 4, el permiso explícito del usuario (como al instalar cualquier programa). El aislamiento de la 4 protege a Harusaka y su ligereza, no es una garantía total.
+- Orden: (1) etiquetar las clases 0–2, que son lo que ya existe; (2) ampliar la 1 y la 2 con piezas nuevas (imágenes, colores por elemento, condiciones sencillas); (3) las clases 3 y 4 más adelante. La 4 cambia una regla de `CLAUDE.md` (procesos que quedan en marcha aparte de `harusaka.exe`): se cambia cuando se empiece, no antes.
+
 ## Siguiente (opciones para elegir)
 - **Más widgets** (paso grande A), propuesto en este orden (20-12-2026); el aspecto ya está decidido:
    1. **Notas rápidas**: widget de acción como el buscador (atajo, campo de texto, guardado en disco). Decisiones del usuario pendientes: el atajo (propuesto Alt+N), una nota o varias, y si además puede quedarse en el escritorio como un pósit.
