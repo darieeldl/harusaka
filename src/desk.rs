@@ -25,6 +25,8 @@
 //! (solo el contenido) a 100 (el panel entero, como sin el ajuste).
 //! `fondo_igual` (opcional): `true` si cambiar el fondo de una copia lo cambia
 //! en todas («Sincronizar» en Studio).
+//! `color` (opcional): el color de Harusaka, `"#RRGGBB"` (ver `view::accent`);
+//! sin él, el de por defecto.
 
 use std::path::Path;
 
@@ -47,6 +49,32 @@ pub struct Saved {
     pub no_updates: bool,
     /// El fondo de todas las copias cambia a la vez (`"fondo_igual"`).
     pub same_opacity: bool,
+    /// El color de Harusaka (`"color"`, 0xRRGGBB), si se eligió uno.
+    pub color: Option<u32>,
+}
+
+/// Lo que se guarda aparte de las copias, los atajos y la escala.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Prefs {
+    pub locked: bool,
+    pub no_updates: bool,
+    pub same_opacity: bool,
+    /// El color de Harusaka; no se escribe si es el de por defecto.
+    pub color: u32,
+}
+
+/// Un color `"#RRGGBB"` (de un archivo o de Studio) como 0xRRGGBB.
+pub fn parse_color(s: &str) -> Option<u32> {
+    let hex = s.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// 0xRRGGBB como `"#RRGGBB"`.
+pub fn color_text(rgb: u32) -> String {
+    format!("#{:06X}", rgb & 0xFF_FFFF)
 }
 
 impl Saved {
@@ -174,6 +202,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         .unwrap_or_default();
     let no_updates = v.get("versiones").and_then(Value::as_bool) == Some(false);
     let same_opacity = v.get("fondo_igual").and_then(Value::as_bool) == Some(true);
+    let color = v.get("color").and_then(Value::as_str).and_then(parse_color);
     let scale = v
         .get("escala")
         .and_then(Value::as_f64)
@@ -186,6 +215,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         scale,
         no_updates,
         same_opacity,
+        color,
     })
 }
 
@@ -194,11 +224,9 @@ fn parse(src: &str) -> Result<Saved, String> {
 pub fn write(
     path: &Path,
     copies: &[Placement],
-    locked: bool,
     hotkeys: &Map<String, Value>,
     scale: f32,
-    no_updates: bool,
-    same_opacity: bool,
+    prefs: Prefs,
 ) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
@@ -217,20 +245,23 @@ pub fn write(
             o
         })
         .collect();
-    // `bloqueado`, `atajos`, `versiones`, `fondo` y `fondo_igual` solo se
-    // escriben si hacen falta: sin ellos, el archivo es igual que antes.
+    // `bloqueado`, `atajos`, `versiones`, `fondo`, `fondo_igual` y `color`
+    // solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
-    if locked {
+    if prefs.locked {
         doc["bloqueado"] = json!(true);
     }
     if !hotkeys.is_empty() {
         doc["atajos"] = Value::Object(hotkeys.clone());
     }
-    if no_updates {
+    if prefs.no_updates {
         doc["versiones"] = json!(false);
     }
-    if same_opacity {
+    if prefs.same_opacity {
         doc["fondo_igual"] = json!(true);
+    }
+    if prefs.color != crate::view::DEFAULT_ACCENT {
+        doc["color"] = json!(color_text(prefs.color));
     }
     let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
@@ -434,6 +465,24 @@ mod tests {
     }
 
     #[test]
+    fn reads_colors() {
+        assert_eq!(parse_color("#E0709A"), Some(0xE0709A));
+        assert_eq!(parse_color("#4db2ec"), Some(0x4DB2EC));
+        for bad in [
+            "E0709A", "#E0709", "#E0709AA", "#GG0000", "#+12345", "", "#",
+        ] {
+            assert_eq!(parse_color(bad), None, "{bad}");
+        }
+        assert_eq!(color_text(0x0A0B0C), "#0A0B0C");
+        let saved = parse(r##"{"copias": [], "color": "#9B8CF2"}"##).unwrap();
+        assert_eq!(saved.color, Some(0x9B8CF2));
+        assert_eq!(
+            parse(r#"{"copias": [], "color": "rojo"}"#).unwrap().color,
+            None
+        );
+    }
+
+    #[test]
     fn reads_opacity() {
         let saved = parse(
             r#"{"fondo_igual": true, "copias": [
@@ -469,7 +518,17 @@ mod tests {
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
         for (on, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
-            write(&path, &copies, on, &hotkeys, 1.25, on, on).unwrap();
+            let prefs = Prefs {
+                locked: on,
+                no_updates: on,
+                same_opacity: on,
+                color: if on {
+                    0x4DB2EC
+                } else {
+                    crate::view::DEFAULT_ACCENT
+                },
+            };
+            write(&path, &copies, &hotkeys, 1.25, prefs).unwrap();
             let saved = read(&path).unwrap().unwrap();
             assert_eq!(saved.scale, Some(1.25));
             assert_eq!(saved.copies, copies);
@@ -477,20 +536,16 @@ mod tests {
             assert_eq!(saved.hotkeys, hotkeys);
             assert_eq!(saved.no_updates, on);
             assert_eq!(saved.same_opacity, on);
+            assert_eq!(saved.color, on.then_some(0x4DB2EC));
         }
         // Con el panel entero, `fondo` no se escribe.
-        write(
-            &path,
-            &[p("clock", None)],
-            false,
-            &Map::new(),
-            1.0,
-            false,
-            false,
-        )
-        .unwrap();
+        let prefs = Prefs {
+            color: crate::view::DEFAULT_ACCENT,
+            ..Prefs::default()
+        };
+        write(&path, &[p("clock", None)], &Map::new(), 1.0, prefs).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("fondo"), "{text}");
+        assert!(!text.contains("fondo") && !text.contains("color"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

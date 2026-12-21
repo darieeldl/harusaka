@@ -17,6 +17,8 @@
 //! El ajuste `fondo` de cada copia (ver `desk`) rebaja el tinte, el borde y
 //! el fondo desenfocado a la vez; el contenido siempre se pinta entero.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -53,9 +55,33 @@ const BAR_PAD: f32 = 6.0;
 /// Anillos: diámetro exterior y grosor del trazo.
 const RING_D: f32 = 64.0;
 const RING_STROKE: f32 = 6.0;
-/// Fondo de barras y anillos, y relleno (el rosa cerezo del icono).
+/// Fondo de barras y anillos.
 const TRACK: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.14);
-const ACCENT: D2D1_COLOR_F = rgba(0.91, 0.38, 0.55, 1.0);
+
+/// El color de Harusaka por defecto (Sakura, el del logo), 0xRRGGBB.
+pub const DEFAULT_ACCENT: u32 = 0xE0709A;
+/// El color de Harusaka: rellena barras y anillos, y en el buscador el
+/// cursor y la selección. Lo elige el usuario en Studio (`color` en
+/// `escritorio.json`); lo comparten todas las ventanas.
+static ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
+
+/// El color de Harusaka (0xRRGGBB).
+pub fn accent_rgb() -> u32 {
+    ACCENT.load(Ordering::Relaxed)
+}
+
+/// Cambia el color de Harusaka. Las ventanas que ya existen lo toman con
+/// [`View::refresh_accent`].
+pub fn set_accent_rgb(rgb: u32) {
+    ACCENT.store(rgb & 0xFF_FFFF, Ordering::Relaxed);
+}
+
+/// El color de Harusaka con alfa `a`.
+pub(crate) fn accent(a: f32) -> D2D1_COLOR_F {
+    let rgb = accent_rgb();
+    let ch = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
+    rgba(ch(16), ch(8), ch(0), a)
+}
 
 struct StyleDef {
     family: PCWSTR,
@@ -149,7 +175,7 @@ impl Target {
                 bg: brush(&GLASS_BG)?,
                 edge: brush(&GLASS_EDGE)?,
                 track: brush(&TRACK)?,
-                accent: brush(&ACCENT)?,
+                accent: brush(&accent(1.0))?,
                 brushes: [
                     brush(&STYLES[0].color)?,
                     brush(&STYLES[1].color)?,
@@ -447,6 +473,11 @@ impl View {
                 panel_cover(x, y, w, h, r) * o
             })
         });
+    }
+
+    /// Toma el color de Harusaka actual (ver [`set_accent_rgb`]). No repinta.
+    pub fn refresh_accent(&self) {
+        unsafe { self.c.t.accent.SetColor(&accent(1.0)) };
     }
 
     /// Cambia cuánto se ve el panel (de 0 a 100) y rehace su capa de fondo.

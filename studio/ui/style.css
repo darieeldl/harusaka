@@ -10,7 +10,7 @@
   --text: #f3f3f5;
   --soft: #c9c9cf;
   --muted: #a6a6ad;
-  --accent: #ec6b96;
+  --accent: #e0709a;
   --accent-ink: #1a1a1e;
   --danger: #ff9db8;
 }
@@ -54,7 +54,7 @@ h1 { margin: 0; font-size: 28px; font-weight: 600; flex: 1 1 auto; }
 .btn:hover { background: #3a3a42; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn.primary { border: 0; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.btn.primary:hover { background: #f27ea4; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 85%, white); }
 .btn.danger { border-color: #5a2f3c; background: transparent; color: var(--danger); }
 .btn.danger:hover { background: #3a252c; }
 .btn.small { min-height: 32px; padding: 0 12px; font-size: 13px; }
@@ -193,3 +193,9 @@ select.input { appearance: auto; }
 .modal h2 { margin: 0 0 10px; font-size: 20px; font-weight: 600; }
 .modal p { margin: 0 0 22px; color: var(--soft); line-height: 1.55; white-space: pre-line; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.color-row > div:first-child { display: flex; flex-direction: column; gap: 0; }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.swatch { --c: #888; width: 30px; height: 30px; padding: 0; border-radius: 50%; border: 2px solid transparent; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.swatch[aria-pressed="true"] { border-color: var(--card); box-shadow: 0 0 0 2px var(--c); }
+.btn.custom { margin-left: 6px; }
+.btn.custom[aria-pressed="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--c); }

@@ -468,6 +468,10 @@ fn studio_commands() {
                     a.set_opacity(copy, &widget, value, all);
                     CopyAction::None
                 }
+                Command::Color(rgb) => {
+                    a.set_color(rgb);
+                    CopyAction::None
+                }
                 Command::SameOpacity { on, copy, widget } => {
                     a.set_same_opacity(on, copy, &widget);
                     CopyAction::None

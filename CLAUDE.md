@@ -171,4 +171,8 @@ Transparencia del fondo (`fondo` por copia en `escritorio.json`, «Aplicar a tod
 - Binario: 911.360 B (+3 KB). Sin dependencias nuevas.
 - Lección: un píxel con alfa 0 de una ventana con capas no recibe clics. Con el fondo a 0, el tinte se queda en un alfa de 2/255: no se ve y el widget se sigue pudiendo arrastrar y abrir su menú.
 
+Color de Harusaka (`color` en `escritorio.json`, gama de 8 y personalizado en Studio > Ajustes), build release, 96 ppp, Windows 11, 21-12-2026. Tanda alterna 0.9.0 instalada / rama (con la transparencia), con los widgets del usuario, conjunto de trabajo privado a los 60 s:
+- 0.9.0: 5.640 y 5.800 KB; rama: 5.888 y 5.748 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): 0.9.0 2,01 y 1,85 M ciclos/s; rama 1,97 y 2,11 M.
+- Cambiar el color cambia el pincel de cada ventana (`SetColor`) y las repinta, sin recargar. Binario: 912.896 B (+1,5 KB sobre la transparencia). Sin dependencias nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

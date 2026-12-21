@@ -345,6 +345,7 @@ impl App {
                 scale: Some(self.desk_scale),
                 no_updates: !crate::update::auto(),
                 same_opacity: self.same_opacity,
+                color: Some(crate::view::accent_rgb()),
             }),
         };
         // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
@@ -432,6 +433,12 @@ impl App {
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
         self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
+        crate::view::set_accent_rgb(
+            saved
+                .as_ref()
+                .and_then(|s| s.color)
+                .unwrap_or(crate::view::DEFAULT_ACCENT),
+        );
         self.desk_path = desk_path;
         if no_scale || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
@@ -963,6 +970,20 @@ impl App {
         }
     }
 
+    /// Orden de Studio: el color de Harusaka (0xRRGGBB). Repinta todos los
+    /// widgets y guarda; el buscador lo toma al abrirse.
+    pub fn set_color(&mut self, rgb: u32) {
+        if rgb == crate::view::accent_rgb() {
+            return;
+        }
+        crate::view::set_accent_rgb(rgb);
+        for k in 0..self.items.len() {
+            self.items[k].win.view.refresh_accent();
+            let _ = self.update_item(k, true);
+        }
+        self.save_desk();
+    }
+
     /// Orden de Studio: «Sincronizar» el fondo. Al encenderlo, todas las
     /// copias toman el de la copia `copy`, la que se está viendo.
     pub fn set_same_opacity(&mut self, on: bool, copy: usize, widget: &str) {
@@ -1153,6 +1174,8 @@ impl App {
             "dir": self.desk_path.as_deref().and_then(Path::parent),
             "locked": locked(),
             "same_opacity": self.same_opacity,
+            "color": desk::color_text(crate::view::accent_rgb()),
+            "default_color": desk::color_text(crate::view::DEFAULT_ACCENT),
             "game": GAME.load(Ordering::Relaxed),
             "autostart": crate::autostart::enabled(),
             "update": crate::update::state(),
@@ -1168,15 +1191,13 @@ impl App {
     /// salir: no merece un aviso cada vez que se mueve un widget.
     fn save_desk(&self) {
         if let Some(p) = &self.desk_path {
-            let _ = desk::write(
-                p,
-                &self.desk,
-                locked(),
-                &self.hotkeys,
-                self.desk_scale,
-                !crate::update::auto(),
-                self.same_opacity,
-            );
+            let prefs = desk::Prefs {
+                locked: locked(),
+                no_updates: !crate::update::auto(),
+                same_opacity: self.same_opacity,
+                color: crate::view::accent_rgb(),
+            };
+            let _ = desk::write(p, &self.desk, &self.hotkeys, self.desk_scale, prefs);
         }
         crate::studio::notify();
     }
