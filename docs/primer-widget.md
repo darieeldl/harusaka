@@ -73,6 +73,13 @@ Cada vez que guardas, Harusaka recarga el widget. Prueba:
   de 0 a 100). `ring` dibuja un anillo con un texto en el centro:
   `{ "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%" }`.
 
+- Darle color: añade `"color"` a un texto, una barra o un anillo, con un
+  nombre (`"accent"`, `"good"`, `"warn"`, `"bad"` o `"muted"`; el tono lo
+  pone Harusaka, así combina con todo). O que cambie según el dato: con
+  `"color": { "when": [ { "above": 90, "color": "bad" } ] }` la barra de la CPU
+  se pone roja si pasa del 90 %. Detalles en el
+  [§3 del formato](hwidget-v1.md#color-colores-con-nombre-y-condiciones).
+
 Los campos de cada proveedor están en el [§4 del formato](hwidget-v1.md#4-datos).
 
 ### Si algo está mal

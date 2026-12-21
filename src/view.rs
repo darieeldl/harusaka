@@ -31,7 +31,7 @@ use windows::core::*;
 use windows_numerics::Vector2;
 
 use crate::backdrop::{self, Backdrop};
-use crate::widget::{Node, Style, Surface, Widget};
+use crate::widget::{Ink, Node, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
 
@@ -57,6 +57,27 @@ const RING_D: f32 = 64.0;
 const RING_STROKE: f32 = 6.0;
 /// Fondo de barras y anillos.
 const TRACK: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.14);
+/// Colores con nombre de `color` (ver `widget::Ink`): `good`, `warn` y
+/// `bad`. `accent` es el color de Harusaka, y `muted`, el del estilo
+/// `caption`. Los tres, legibles sobre el panel oscuro.
+const GOOD: D2D1_COLOR_F = rgba(
+    0x4F as f32 / 255.0,
+    0xC9 as f32 / 255.0,
+    0xA4 as f32 / 255.0,
+    1.0,
+);
+const WARN: D2D1_COLOR_F = rgba(
+    0xE9 as f32 / 255.0,
+    0xB4 as f32 / 255.0,
+    0x4C as f32 / 255.0,
+    1.0,
+);
+const BAD: D2D1_COLOR_F = rgba(
+    0xF2 as f32 / 255.0,
+    0x66 as f32 / 255.0,
+    0x5E as f32 / 255.0,
+    1.0,
+);
 
 /// El color de Harusaka por defecto (Sakura, el del logo), 0xRRGGBB.
 pub const DEFAULT_ACCENT: u32 = 0xE0709A;
@@ -144,6 +165,8 @@ pub(crate) struct Target {
     track: ID2D1SolidColorBrush,
     pub(crate) accent: ID2D1SolidColorBrush,
     pub(crate) brushes: [ID2D1SolidColorBrush; 4],
+    /// `good`, `warn` y `bad`.
+    status: [ID2D1SolidColorBrush; 3],
 }
 
 impl Target {
@@ -182,6 +205,7 @@ impl Target {
                     brush(&STYLES[2].color)?,
                     brush(&STYLES[3].color)?,
                 ],
+                status: [brush(&GOOD)?, brush(&WARN)?, brush(&BAD)?],
                 rt,
             })
         }
@@ -428,6 +452,8 @@ pub struct View {
     texts: Vec<Option<TextCache>>,
     /// Valor (0–100) de barras y anillos, por nodo. NaN = sin dibujar aún.
     values: Vec<f32>,
+    /// Color de cada nodo (`color`), ya resuelto con su condición.
+    inks: Vec<Ink>,
 }
 
 impl View {
@@ -456,6 +482,7 @@ impl View {
             wide: Vec::new(),
             texts: (0..n).map(|_| None).collect(),
             values: vec![f32::NAN; n],
+            inks: vec![Ink::Default; n],
         };
         view.set_backdrop(backdrop);
         Ok(view)
@@ -560,6 +587,37 @@ impl View {
         }
         self.values[node] = v;
         true
+    }
+
+    /// Cambia el color de un nodo. Devuelve `true` si era distinto.
+    pub fn set_ink(&mut self, node: usize, ink: Ink) -> bool {
+        if self.inks[node] == ink {
+            return false;
+        }
+        self.inks[node] = ink;
+        true
+    }
+
+    /// Pincel del texto de un nodo: el de su estilo, o el de su `color`.
+    fn text_brush(&self, ink: Ink, style: Style) -> &ID2D1SolidColorBrush {
+        let t = &self.c.t;
+        match ink {
+            Ink::Default => &t.brushes[style as usize],
+            Ink::Accent => &t.accent,
+            Ink::Good => &t.status[0],
+            Ink::Warn => &t.status[1],
+            Ink::Bad => &t.status[2],
+            Ink::Muted => &t.brushes[Style::Caption as usize],
+        }
+    }
+
+    /// Pincel del relleno de una barra o un anillo: el color de Harusaka,
+    /// o el de su `color`.
+    fn shape_brush(&self, ink: Ink) -> &ID2D1SolidColorBrush {
+        match ink {
+            Ink::Default | Ink::Accent => &self.c.t.accent,
+            other => self.text_brush(other, Style::Body),
+        }
     }
 
     /// Recalcula el layout, y repinta y presenta solo lo que cambió: los
@@ -782,22 +840,32 @@ impl View {
                     _ => continue,
                 }
                 match node {
-                    Node::Bar(_) => self.draw_bar(gfx, f, self.values[i]),
+                    Node::Bar(_) => {
+                        self.draw_bar(gfx, f, self.values[i], self.shape_brush(self.inks[i]))
+                    }
                     Node::Ring { .. } => {
-                        if let Err(e) = self.draw_ring(gfx, f, self.values[i]) {
+                        if let Err(e) =
+                            self.draw_ring(gfx, f, self.values[i], self.shape_brush(self.inks[i]))
+                        {
                             res = Err(e);
                         }
                     }
                     _ => {}
                 }
                 if let Some(t) = &self.texts[i] {
+                    // La etiqueta de un anillo sigue con su estilo: `color`
+                    // pinta el arco.
+                    let ink = match node {
+                        Node::Ring { .. } => Ink::Default,
+                        _ => self.inks[i],
+                    };
                     rt.DrawTextLayout(
                         Vector2 {
                             x: f.x + f.tx,
                             y: f.y + f.ty,
                         },
                         &t.layout,
-                        &tg.brushes[t.style as usize],
+                        self.text_brush(ink, t.style),
                         D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
                 }
@@ -827,7 +895,7 @@ impl View {
         self.c.present(dirty.map(|_| rect))
     }
 
-    fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32) {
+    fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32, fill_brush: &ID2D1SolidColorBrush) {
         let h = gfx.px(BAR_H);
         let top = f.y + gfx.px(BAR_PAD);
         let pill = |w: f32| D2D1_ROUNDED_RECT {
@@ -847,15 +915,18 @@ impl View {
                 .rt
                 .FillRoundedRectangle(&pill(f.w), &self.c.t.track);
             if fill > 0.0 {
-                self.c
-                    .t
-                    .rt
-                    .FillRoundedRectangle(&pill(fill), &self.c.t.accent);
+                self.c.t.rt.FillRoundedRectangle(&pill(fill), fill_brush);
             }
         }
     }
 
-    fn draw_ring(&self, gfx: &Gfx, f: &Frame, v: f32) -> Result<()> {
+    fn draw_ring(
+        &self,
+        gfx: &Gfx,
+        f: &Frame,
+        v: f32,
+        fill_brush: &ID2D1SolidColorBrush,
+    ) -> Result<()> {
         let stroke = gfx.px(RING_STROKE);
         let r = (f.w - stroke) / 2.0;
         let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
@@ -871,11 +942,7 @@ impl View {
                 .DrawEllipse(&circle, &self.c.t.track, stroke, None);
             match ring_arc(v) {
                 Arc::None => {}
-                Arc::Full => self
-                    .c
-                    .t
-                    .rt
-                    .DrawEllipse(&circle, &self.c.t.accent, stroke, None),
+                Arc::Full => self.c.t.rt.DrawEllipse(&circle, fill_brush, stroke, None),
                 Arc::Part { sin, cos, large } => {
                     let path = gfx.d2d.CreatePathGeometry()?;
                     let sink = path.Open()?;
@@ -902,7 +969,7 @@ impl View {
                     self.c
                         .t
                         .rt
-                        .DrawGeometry(&path, &self.c.t.accent, stroke, &gfx.round);
+                        .DrawGeometry(&path, fill_brush, stroke, &gfx.round);
                 }
             }
         }
@@ -1031,6 +1098,55 @@ mod tests {
             assert!(text >= 240, "texto con {o}: {text}");
         }
         assert_eq!(panel_opacity(255), 1.0);
+    }
+
+    /// Una barra con `color` se rellena con ese color, y sin él, con el
+    /// color de Harusaka.
+    #[test]
+    fn named_colors() {
+        let src = r#"{"format":1,"id":"dev.prueba.colores","name":"Colores","version":"1.0.0",
+            "size":{"w":200,"h":40},"ui":{"type":"column","children":[{"type":"bar","value":100}]}}"#;
+        let widget = crate::widget::load(src).unwrap();
+        let gfx = Gfx::new(1.0).unwrap();
+        let size = SIZE { cx: 200, cy: 40 };
+        let fill = |ink: Ink| -> u32 {
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    size.cx,
+                    size.cy,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let mut view =
+                    View::new(&gfx, hwnd, &widget, size, POINT::default(), None, 100).unwrap();
+                view.set_value(1, 100.0);
+                view.set_ink(1, ink);
+                view.update(&gfx, &widget, &[], true).unwrap();
+                let px = std::slice::from_raw_parts(view.c.bits, (size.cx * size.cy) as usize);
+                // El centro de la barra: la fila más opaca de la columna del medio.
+                let mid = (0..size.cy as usize)
+                    .map(|y| px[y * size.cx as usize + size.cx as usize / 2])
+                    .max_by_key(|p| p >> 24)
+                    .unwrap();
+                drop(view);
+                let _ = DestroyWindow(hwnd);
+                mid & 0xFF_FFFF
+            }
+        };
+        assert_eq!(fill(Ink::Default), DEFAULT_ACCENT);
+        assert_eq!(fill(Ink::Accent), DEFAULT_ACCENT);
+        assert_eq!(fill(Ink::Bad), 0xF2665E);
+        assert_eq!(fill(Ink::Good), 0x4FC9A4);
+        assert_eq!(fill(Ink::Warn), 0xE9B44C);
     }
 
     #[test]
