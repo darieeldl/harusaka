@@ -8,7 +8,9 @@
 //! - El proceso hijo `--list-apps` extrae los iconos, después de entregar la
 //!   lista y con prioridad de segundo plano, y los guarda en una caché en
 //!   `%LOCALAPPDATA%\Harusaka\iconos-<px>.bin`. Solo la rehace si falta o
-//!   sobra alguna aplicación, o si tiene más de una semana.
+//!   sobra alguna aplicación, si un programa cambió después de crearla (su
+//!   `.exe` o su acceso directo: al actualizarse puede traer otro icono) o si
+//!   tiene más de una semana (las de la Store, que no tienen archivo propio).
 //! - El residente abre la caché al mostrar el buscador, lee solo los iconos
 //!   de las filas que se ven (unos 2 KB cada uno a 24 px) y los compone a mano
 //!   en la DIB, como el fondo de los paneles glass.
@@ -198,20 +200,21 @@ pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)],
     let Some(path) = cache_path(px) else {
         return false;
     };
-    let fresh = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < MAX_AGE));
+    let made = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let fresh = made.is_some_and(|t| t.elapsed().is_ok_and(|e| e < MAX_AGE));
     let mut old = if fresh {
         Cache::open_at(&path, px)
     } else {
         None
     };
     let targets: HashSet<&str> = apps.iter().map(|(_, t, _)| t.as_str()).collect();
+    let changed = made.map(|t| changed_since(&targets, t)).unwrap_or_default();
     if let Some(c) = &old
+        && changed.is_empty()
         && c.index.len() == targets.len()
         && targets.iter().all(|t| c.index.contains_key(*t))
     {
-        return false; // ya están todas
+        return false; // ya están todas, y al día
     }
     unsafe {
         let _ = SetPriorityClass(GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN);
@@ -224,6 +227,7 @@ pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)],
         }
         let pixels = old
             .as_mut()
+            .filter(|_| !changed.contains(target.as_str()))
             .and_then(|c| c.read(target))
             .or_else(|| unsafe { extract(item, px) });
         if let Some(p) = pixels {
@@ -232,6 +236,23 @@ pub fn refresh(apps: &[(String, String, windows::Win32::UI::Shell::IShellItem)],
     }
     drop(old);
     write(&path, px, &entries).is_ok()
+}
+
+/// Los destinos que son un archivo (un `.exe` o un acceso directo) y
+/// cambiaron después de `since`: al actualizarse, un programa puede traer otro
+/// icono con la misma ruta. Los de la Store (un identificador, no una ruta)
+/// nunca están aquí.
+fn changed_since<'a>(targets: &HashSet<&'a str>, since: std::time::SystemTime) -> HashSet<&'a str> {
+    targets
+        .iter()
+        .copied()
+        .filter(|t| Path::new(t).is_absolute())
+        .filter(|t| {
+            std::fs::metadata(t)
+                .and_then(|m| m.modified())
+                .is_ok_and(|m| m > since)
+        })
+        .collect()
 }
 
 fn write(path: &Path, px: u32, entries: &[(&str, Vec<u32>)]) -> std::io::Result<()> {
@@ -336,6 +357,29 @@ mod tests {
         std::fs::write(&path, &bytes[..bytes.len() - 10]).unwrap();
         assert!(Cache::open_at(&path, 8).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changed_programs() {
+        let dir = std::env::temp_dir().join(format!("harusaka-iconos-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("programa.exe");
+        std::fs::write(&exe, b"1").unwrap();
+        let exe_s = exe.to_str().unwrap();
+        let targets: HashSet<&str> = [
+            exe_s,
+            "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+            "C:\\no\\existe.exe",
+        ]
+        .into_iter()
+        .collect();
+        let modified = std::fs::metadata(&exe).unwrap().modified().unwrap();
+        // La caché es de después del programa: nada cambió.
+        assert!(changed_since(&targets, modified + Duration::from_secs(1)).is_empty());
+        // El programa es de después de la caché (se actualizó).
+        let got = changed_since(&targets, modified - Duration::from_secs(1));
+        assert_eq!(got, [exe_s].into_iter().collect());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
