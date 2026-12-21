@@ -1017,6 +1017,22 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 with_app(App::invalidate);
                 LRESULT(0)
             }
+            // Cambió el modo claro u oscuro de Windows: el icono de la
+            // bandeja tiene colores para cada uno.
+            WM_SETTINGCHANGE
+                if lp.0 != 0
+                    && PCWSTR(lp.0 as *const u16).as_wide()
+                        == w!("ImmersiveColorSet").as_wide() =>
+            {
+                HOST.with(|h| {
+                    if let Ok(mut h) = h.try_borrow_mut()
+                        && let Some(h) = h.as_mut()
+                    {
+                        h.tray.theme_changed();
+                    }
+                });
+                LRESULT(0)
+            }
             // Cambió el fondo (con la API antigua; Configuración avisa por
             // el registro, ver el bucle de `run`) o los monitores.
             WM_SETTINGCHANGE if wp.0 == SPI_SETDESKWALLPAPER.0 as usize => {

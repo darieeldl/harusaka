@@ -32,7 +32,7 @@ button { cursor: pointer; }
 /* Menú lateral */
 .side { flex: 0 0 240px; padding: 20px 12px; background: var(--side); display: flex; flex-direction: column; gap: 4px; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 6px 12px 22px; }
-.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.logo { width: 28px; height: 28px; display: block; }
 .brand-name { font-size: 15px; font-weight: 600; }
 .nav-item { position: relative; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 6px; color: var(--soft); text-decoration: none; }
 .nav-item:hover { background: #26262b; }

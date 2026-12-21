@@ -1,4 +1,9 @@
-# Harusaka
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logotipo-oscuro.svg">
+    <img src="assets/logo/logotipo-claro.svg" alt="Harusaka" width="278" height="60">
+  </picture>
+</h1>
 
 Widgets de escritorio para Windows 11, bonitos y casi gratis en recursos.
 
@@ -92,3 +97,5 @@ en Harusaka Studio > Ajustes.
 
 - Harusaka y Harusaka Studio: [GPL-3.0](LICENSE).
 - El formato `.hwidget` y los ejemplos: [Apache-2.0](examples/LICENSE).
+- El logo: puedes usarlo para hablar de Harusaka, pero no en otros programas
+  ni en versiones modificadas (ver [assets/logo/LICENSE](assets/logo/LICENSE)).
