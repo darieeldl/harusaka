@@ -1,9 +1,11 @@
 //! Icono de la bandeja del sistema y su menú.
 //!
-//! El icono se dibuja una sola vez al tamaño exacto que pide el sistema (sin
-//! recursos ni archivos), y el menú se crea al abrirlo y se destruye al
-//! cerrarlo. En reposo no hay temporizadores ni animaciones: la bandeja solo
-//! despierta al proceso cuando el usuario interactúa con el icono.
+//! El icono (el logo, ver [`glyph`]) se dibuja al tamaño exacto que pide el
+//! sistema (sin recursos ni archivos), al arrancar, al cambiar la escala y al
+//! pasar Windows de modo claro a oscuro o al revés. El menú se crea al
+//! abrirlo y se destruye al cerrarlo. En reposo no hay temporizadores ni
+//! animaciones: la bandeja solo despierta al proceso cuando el usuario
+//! interactúa con el icono.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -29,19 +31,31 @@ pub const CMD_WIDGETS: u32 = 7;
 /// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
 pub const CMD_REMOVE: u32 = 100;
 
-/// Color del disco (rosa cerezo), visible sobre barras claras y oscuras.
-const DISC: [f32; 3] = [232.0, 97.0, 140.0];
+/// Colores de los pétalos (arriba, derecha, abajo, izquierda), como en
+/// `assets/logo/harusaka.svg`.
+const PETALS: [u32; 4] = [0xE0709A, 0xC94A7C, 0xF09AB9, 0xF7C1D5];
+/// Los mismos, más profundos, para la barra de tareas clara (ver
+/// `assets/logo/harusaka-claro.svg`): el pétalo claro se perdía en ella.
+const PETALS_LIGHT: [u32; 4] = [0xC24F7E, 0x9C2F5B, 0xD2648F, 0xDE86A8];
 
 pub struct Tray {
     hwnd: HWND,
     icon: HICON,
+    size: u32,
+    light: bool,
 }
 
 impl Tray {
     pub fn new(hwnd: HWND, dpi: u32) -> Result<Self> {
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
-        let icon = make_icon(size)?;
-        let tray = Self { hwnd, icon };
+        let light = light_taskbar();
+        let icon = make_icon(size, light)?;
+        let tray = Self {
+            hwnd,
+            icon,
+            size,
+            light,
+        };
         // Si el Explorador aún no está listo, el icono se añadirá al recibir
         // `TaskbarCreated`; no es un error fatal.
         tray.add();
@@ -65,8 +79,22 @@ impl Tray {
 
     /// Cambió la escala: rehace el icono a su tamaño nuevo (nítido).
     pub fn set_dpi(&mut self, dpi: u32) {
-        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
-        let Ok(icon) = make_icon(size) else {
+        self.size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(16) as u32;
+        self.redraw();
+    }
+
+    /// Windows avisó de un cambio de tema: si la barra de tareas pasó de
+    /// clara a oscura o al revés, rehace el icono con sus colores.
+    pub fn theme_changed(&mut self) {
+        let light = light_taskbar();
+        if light != self.light {
+            self.light = light;
+            self.redraw();
+        }
+    }
+
+    fn redraw(&mut self) {
+        let Ok(icon) = make_icon(self.size, self.light) else {
             return;
         };
         let mut d = self.data();
@@ -217,9 +245,30 @@ impl Drop for Tray {
     }
 }
 
+/// ¿La barra de tareas está en modo claro? (`SystemUsesLightTheme`, el tema
+/// de Windows, no el de las aplicaciones). Sin el valor, oscura: la de
+/// Windows 11 por defecto.
+fn light_taskbar() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut v = 0u32;
+    let mut len = size_of::<u32>() as u32;
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut v as *mut u32).cast()),
+            Some(&mut len),
+        )
+    };
+    r.is_ok() && v != 0
+}
+
 /// Crea un icono de `size`×`size` a partir de [`glyph`].
-fn make_icon(size: u32) -> Result<HICON> {
-    let px = glyph(size);
+fn make_icon(size: u32, light: bool) -> Result<HICON> {
+    let px = glyph(size, light);
     let s = size as i32;
     unsafe {
         let bmi = BITMAPINFO {
@@ -254,38 +303,97 @@ fn make_icon(size: u32) -> Result<HICON> {
     }
 }
 
-/// Píxeles del icono (0xAARRGGBB, alfa directo, de arriba abajo): un disco
-/// con dos agujas blancas, suavizado por distancia. Escala a cualquier ppp.
-pub fn glyph(size: u32) -> Vec<u32> {
-    let n = size as f32;
-    let c = n / 2.0;
-    let r = n * 0.47;
-    let hand_w = (n / 9.0).max(1.6);
-    // Agujas: a las 12 y hacia las 4, desde el centro.
-    let hands = [(0.0, -0.62 * r), (0.5 * r, 0.30 * r)];
-    let cover = |d: f32| (d + 0.5).clamp(0.0, 1.0);
+/// Píxeles del logo (0xAARRGGBB, alfa directo, de arriba abajo): cuatro
+/// pétalos, cuadrados redondeados girados 45°, como en
+/// `assets/logo/harusaka.svg`. Hasta 24 px se usa la variante de
+/// `harusaka-pequeno.svg`, con el hueco entre pétalos más ancho (si no, se
+/// difumina). `light`: los colores para la barra de tareas clara. Escala a
+/// cualquier ppp; cada píxel promedia 4 × 4 muestras.
+pub fn glyph(size: u32, light: bool) -> Vec<u32> {
+    // Mitad del lado del dibujo (`viewBox`) y el pétalo de arriba antes de
+    // girar: de `lo` a `hi` en x e y.
+    let (half, lo, hi) = if size <= 24 {
+        (47.0, -32.0, -4.0)
+    } else {
+        (45.0, -30.0, -2.0)
+    };
+    let colors = if light { PETALS_LIGHT } else { PETALS };
+    const N: u32 = 4;
+    let step = 2.0 * half / size as f32;
+    let k = std::f32::consts::FRAC_1_SQRT_2;
     let mut out = Vec::with_capacity((size * size) as usize);
     for y in 0..size {
         for x in 0..size {
-            let (px, py) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
-            let disc = cover(r - (px * px + py * py).sqrt());
-            let hand = hands
-                .iter()
-                .map(|&(hx, hy)| cover(hand_w / 2.0 - seg_dist(px, py, hx, hy)))
-                .fold(0.0, f32::max);
-            let ch = |i: usize| (DISC[i] + (255.0 - DISC[i]) * hand).round() as u32;
-            let a = (disc * 255.0).round() as u32;
-            out.push(a << 24 | ch(0) << 16 | ch(1) << 8 | ch(2));
+            let mut hits = [0u32; 4];
+            for sy in 0..N {
+                for sx in 0..N {
+                    let u = (x as f32 + (sx as f32 + 0.5) / N as f32) * step - half;
+                    let v = (y as f32 + (sy as f32 + 0.5) / N as f32) * step - half;
+                    // Deshace el giro de 45° del grupo (en pantalla, y hacia
+                    // abajo: `rotate(45)` de SVG).
+                    let (gx, gy) = (k * (u + v), k * (v - u));
+                    if let Some(i) = petal(gx, gy, lo, hi) {
+                        hits[i] += 1;
+                    }
+                }
+            }
+            let total: u32 = hits.iter().sum();
+            if total == 0 {
+                out.push(0);
+                continue;
+            }
+            // El color, del pétalo (o pétalos, en el borde) que cubre el
+            // píxel; el alfa, de cuánto lo cubre.
+            let ch = |shift: u32| {
+                let sum: u32 = (0..4).map(|i| hits[i] * (colors[i] >> shift & 0xFF)).sum();
+                (sum + total / 2) / total
+            };
+            let a = (total * 255 + N * N / 2) / (N * N);
+            out.push(a << 24 | ch(16) << 16 | ch(8) << 8 | ch(0));
         }
     }
     out
 }
 
-/// Distancia de `(px, py)` al segmento que va del origen a `(hx, hy)`.
-fn seg_dist(px: f32, py: f32, hx: f32, hy: f32) -> f32 {
-    let t = ((px * hx + py * hy) / (hx * hx + hy * hy)).clamp(0.0, 1.0);
-    let (dx, dy) = (px - hx * t, py - hy * t);
-    (dx * dx + dy * dy).sqrt()
+/// En qué pétalo cae el punto `(x, y)` (sin el giro del grupo): 0 arriba, 1
+/// derecha, 2 abajo, 3 izquierda, como `rotate(90 · i)` en el SVG.
+fn petal(x: f32, y: f32, lo: f32, hi: f32) -> Option<usize> {
+    // Cada pétalo es el de arriba girado 90° · i: se deshace el giro.
+    let mut p = (x, y);
+    for i in 0..4 {
+        if in_petal(p.0, p.1, lo, hi) {
+            return Some(i);
+        }
+        // Girar −90° (y hacia abajo): (x, y) → (y, −x).
+        p = (p.1, -p.0);
+    }
+    None
+}
+
+/// El pétalo de arriba: un cuadrado de `lo` a `hi` con las esquinas
+/// redondeadas (9) salvo la de fuera, la más alejada del centro (3).
+fn in_petal(x: f32, y: f32, lo: f32, hi: f32) -> bool {
+    if x < lo || x > hi || y < lo || y > hi {
+        return false;
+    }
+    let corner = |cx: f32, cy: f32, r: f32| {
+        let (dx, dy) = (x - cx, y - cy);
+        dx * dx + dy * dy <= r * r
+    };
+    let (big, small) = (9.0, 3.0);
+    if x < lo + small && y < lo + small {
+        return corner(lo + small, lo + small, small);
+    }
+    if x > hi - big && y < lo + big {
+        return corner(hi - big, lo + big, big);
+    }
+    if x < lo + big && y > hi - big {
+        return corner(lo + big, hi - big, big);
+    }
+    if x > hi - big && y > hi - big {
+        return corner(hi - big, hi - big, big);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -298,35 +406,74 @@ mod tests {
 
     #[test]
     fn glyph_shape() {
-        for size in [16, 20, 24, 32, 48] {
-            let px = glyph(size);
-            assert_eq!(px.len(), (size * size) as usize);
-            // Esquinas transparentes; centro opaco y blanco (cruce de agujas).
-            for (x, y) in [(0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1)] {
-                assert_eq!(at(&px, size, x, y) >> 24, 0, "esquina {size}");
+        for light in [false, true] {
+            let colors = if light { PETALS_LIGHT } else { PETALS };
+            for size in [16, 20, 24, 32, 48, 256] {
+                let px = glyph(size, light);
+                assert_eq!(px.len(), (size * size) as usize);
+                // Esquinas y centro transparentes (el hueco entre pétalos).
+                for (x, y) in [
+                    (0, 0),
+                    (size - 1, 0),
+                    (0, size - 1),
+                    (size - 1, size - 1),
+                    (size / 2, size / 2),
+                ] {
+                    assert_eq!(at(&px, size, x, y) >> 24, 0, "hueco {size} ({x}, {y})");
+                }
+                // Cada pétalo, opaco y de su color: arriba, derecha, abajo,
+                // izquierda.
+                let (near, far) = (size * 22 / 100, size - 1 - size * 22 / 100);
+                let spots = [
+                    (size / 2, near),
+                    (far, size / 2),
+                    (size / 2, far),
+                    (near, size / 2),
+                ];
+                for (i, (x, y)) in spots.into_iter().enumerate() {
+                    assert_eq!(
+                        at(&px, size, x, y),
+                        0xFF00_0000 | colors[i],
+                        "pétalo {i}, {size} px, claro {light}"
+                    );
+                }
             }
-            let mid = at(&px, size, size / 2, size / 2);
-            assert_eq!(mid, 0xFFFF_FFFF, "centro {size}");
-            // Lado izquierdo del disco: rosa opaco.
-            let left = at(&px, size, size / 5, size / 2);
-            assert_eq!(left, 0xFFE8_618C, "disco {size}");
         }
     }
 
+    #[test]
+    fn petals_do_not_overlap() {
+        let mut n = 0;
+        for y in -45..45 {
+            for x in -45..45 {
+                let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                if petal(x, y, -30.0, -2.0).is_some() {
+                    n += 1;
+                }
+            }
+        }
+        // Cuatro cuadrados de 28 × 28 menos lo que quitan las esquinas.
+        assert!(n > 4 * 28 * 28 * 9 / 10 && n < 4 * 28 * 28, "{n}");
+    }
+
     /// Escribe `assets/harusaka.ico` con el mismo dibujo que el icono de la
-    /// bandeja (el de los ejecutables, el instalador y los `.hwidget`). No es
-    /// una prueba: se ejecuta a mano tras cambiar el dibujo, con
-    /// `cargo test --release write_icon -- --ignored`.
+    /// bandeja (el de los ejecutables, el instalador y los `.hwidget`) y las
+    /// imágenes del instalador. No es una prueba: se ejecuta a mano tras
+    /// cambiar el dibujo, con `cargo test --release write_icon -- --ignored`.
     #[test]
     #[ignore]
     fn write_icon() {
-        // Tamaños que pide Windows (Explorador, menú Inicio, Configuración).
-        // Sin 256: en BMP ocuparía 256 KB en cada ejecutable.
-        let sizes = [16u32, 20, 24, 32, 40, 48, 64];
+        // Tamaños que pide Windows (Explorador, menú Inicio, Configuración),
+        // en BMP; 256, para los iconos grandes del Explorador, en PNG (en BMP
+        // ocuparía 256 KB en cada ejecutable).
+        let sizes = [16u32, 20, 24, 32, 40, 48, 64, 256];
         let images: Vec<Vec<u8>> = sizes
             .iter()
             .map(|&s| {
-                let px = glyph(s);
+                let px = glyph(s, false);
+                if s == 256 {
+                    return png(&px, s);
+                }
                 let mut b = Vec::new();
                 // BITMAPINFOHEADER, con el doble de alto (color + máscara).
                 for v in [40u32, s, s * 2] {
@@ -354,6 +501,7 @@ mod tests {
         );
         let mut offset = 6 + 16 * sizes.len() as u32;
         for (&s, img) in sizes.iter().zip(&images) {
+            // 256 se escribe como 0.
             ico.extend([s as u8, s as u8, 0, 0]);
             ico.extend(1u16.to_le_bytes());
             ico.extend(32u16.to_le_bytes());
@@ -372,7 +520,7 @@ mod tests {
         // La imagen pequeña del instalador (Inno Setup, `WizardSmallImageFile`):
         // BMP de 32 bits con alfa, a 100 % y 200 %.
         for s in [55u32, 110] {
-            let px = glyph(s);
+            let px = glyph(s, false);
             let data = s * s * 4;
             let mut b = Vec::new();
             b.extend(b"BM");
@@ -396,11 +544,35 @@ mod tests {
         }
     }
 
-    #[test]
-    fn segment_distance() {
-        assert_eq!(seg_dist(0.0, 0.0, 0.0, -5.0), 0.0);
-        assert_eq!(seg_dist(3.0, -2.0, 0.0, -5.0), 3.0);
-        assert_eq!(seg_dist(0.0, 4.0, 0.0, -5.0), 4.0);
-        assert_eq!(seg_dist(0.0, -9.0, 0.0, -5.0), 4.0);
+    /// Un PNG RGBA de 8 bits sin filtros, comprimido con `flate2` (ya es
+    /// dependencia del instalador de paquetes). Solo para `write_icon`.
+    fn png(px: &[u32], size: u32) -> Vec<u8> {
+        use std::io::Write;
+        let mut raw = Vec::with_capacity((size * (size * 4 + 1)) as usize);
+        for y in 0..size {
+            raw.push(0); // sin filtro
+            for x in 0..size {
+                let p = px[(y * size + x) as usize];
+                raw.extend([(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8]);
+            }
+        }
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(&raw).unwrap();
+        let idat = z.finish().unwrap();
+        let mut ihdr = Vec::new();
+        ihdr.extend(size.to_be_bytes());
+        ihdr.extend(size.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]); // 8 bits, RGBA
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [(b"IHDR", &ihdr), (b"IDAT", &idat), (b"IEND", &Vec::new())] {
+            out.extend((data.len() as u32).to_be_bytes());
+            let mut crc = flate2::Crc::new();
+            crc.update(kind);
+            crc.update(data);
+            out.extend(kind);
+            out.extend(data);
+            out.extend(crc.sum().to_be_bytes());
+        }
+        out
     }
 }

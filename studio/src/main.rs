@@ -80,6 +80,8 @@ const ORIGIN: &str = "http://harusaka.localhost/";
 const INDEX: &str = include_str!("../ui/index.html");
 const STYLE: &str = include_str!("../ui/style.css");
 const SCRIPT: &str = include_str!("../ui/app.js");
+/// El logo del menú lateral: el mismo archivo que el del proyecto.
+const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 
 /// Lo que se sabe del último estado, para lo que se pide fuera de la página:
 /// las carpetas de los widgets (vistas previas) y la carpeta de widgets.
@@ -635,6 +637,7 @@ fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
             "text/javascript; charset=utf-8",
             Cow::Borrowed(SCRIPT.as_bytes()),
         )),
+        "/harusaka.svg" => Some(("image/svg+xml", Cow::Borrowed(LOGO.as_bytes()))),
         p => p
             .strip_prefix("/preview/")
             .and_then(percent_decode)

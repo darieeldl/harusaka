@@ -1,0 +1,39 @@
+Logo de Harusaka
+================
+
+Los archivos de esta carpeta (el logo de Harusaka, sus variantes y el logo
+con el nombre) no están bajo la GPL-3.0 del programa ni bajo la Apache-2.0 del
+formato. Son la marca del proyecto, y se rigen por estas condiciones:
+
+Puedes, sin pedir permiso:
+- Usar el logo, sin modificarlo, para hablar de Harusaka o enlazarlo: en
+  artículos, vídeos, tutoriales, reseñas, listas de programas o la página de
+  un widget hecho para Harusaka.
+- Cambiar su tamaño, y elegir entre las variantes que hay aquí (normal, para
+  tamaños pequeños, para fondos claros, con baldosa y con el nombre).
+
+No puedes:
+- Usarlo como logo o icono de otro programa, servicio o widget.
+- Usarlo en una versión modificada de Harusaka (un fork) que se distribuya a
+  otras personas, ni de ninguna forma que dé a entender que algo es la versión
+  oficial de Harusaka o que el proyecto lo respalda cuando no es así. Un fork
+  publicado debe llevar otro nombre y otro logo.
+- Modificarlo (colores, forma, proporciones) para presentarlo como el logo de
+  Harusaka.
+
+El código de Harusaka sigue siendo libre: estas condiciones solo afectan al
+nombre y al logo, para que nadie pueda hacerse pasar por el proyecto.
+
+----------------------------------------------------------------------------
+
+Harusaka logo (English summary)
+
+The files in this folder are the Harusaka trademark and are not covered by
+the GPL-3.0 or Apache-2.0 licenses of the code. You may use them unmodified to
+refer to Harusaka (articles, videos, tutorials, reviews, widgets made for
+Harusaka). You may not use them as the logo of another product, in a modified
+version of Harusaka distributed to others, or in any way that suggests
+something is the official Harusaka or endorsed by the project.
+
+The wordmark's lettering is drawn from the Inter typeface (© The Inter
+Project Authors, SIL Open Font License 1.1), converted to outlines.

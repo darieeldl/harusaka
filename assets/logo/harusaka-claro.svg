@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 -45 90 90" width="256" height="256">
+  <title>Harusaka</title>
+  <!-- Para fondos claros (la barra de tareas en modo claro): tonos más profundos. -->
+  <g transform="rotate(45)">
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#C24F7E"/>
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#9C2F5B" transform="rotate(90)"/>
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#D2648F" transform="rotate(180)"/>
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#DE86A8" transform="rotate(270)"/>
+  </g>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-47 -47 94 94" width="256" height="256">
+  <title>Harusaka</title>
+  <!-- Para 16, 20 y 24 px: el hueco entre pétalos, el doble de ancho. -->
+  <g transform="rotate(45)">
+    <path d="M-29,-32H-13Q-4,-32 -4,-23V-13Q-4,-4 -13,-4H-23Q-32,-4 -32,-13V-29Q-32,-32 -29,-32Z" fill="#E0709A"/>
+    <path d="M-29,-32H-13Q-4,-32 -4,-23V-13Q-4,-4 -13,-4H-23Q-32,-4 -32,-13V-29Q-32,-32 -29,-32Z" fill="#C94A7C" transform="rotate(90)"/>
+    <path d="M-29,-32H-13Q-4,-32 -4,-23V-13Q-4,-4 -13,-4H-23Q-32,-4 -32,-13V-29Q-32,-32 -29,-32Z" fill="#F09AB9" transform="rotate(180)"/>
+    <path d="M-29,-32H-13Q-4,-32 -4,-23V-13Q-4,-4 -13,-4H-23Q-32,-4 -32,-13V-29Q-32,-32 -29,-32Z" fill="#F7C1D5" transform="rotate(270)"/>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 -45 90 90" width="256" height="256">
+  <title>Harusaka</title>
+  <g transform="rotate(45)">
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#E0709A"/>
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#C94A7C" transform="rotate(90)"/>
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#F09AB9" transform="rotate(180)"/>
+    <path d="M-27,-30H-11Q-2,-30 -2,-21V-11Q-2,-2 -11,-2H-21Q-30,-2 -30,-11V-27Q-30,-30 -27,-30Z" fill="#F7C1D5" transform="rotate(270)"/>
+  </g>
+</svg>
