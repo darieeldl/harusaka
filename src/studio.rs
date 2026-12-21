@@ -87,6 +87,21 @@ pub enum Command {
     CheckUpdate,
     /// Buscar versiones nuevas solo, una vez al día.
     AutoUpdate(bool),
+    /// Cuánto se ve el panel de una copia (0–100); con `all`, de todas
+    /// («Aplicar a todos»).
+    Opacity {
+        copy: usize,
+        widget: String,
+        value: u8,
+        all: bool,
+    },
+    /// «Sincronizar» el fondo de todas las copias; al encenderlo, con el de
+    /// la copia `copy`.
+    SameOpacity {
+        on: bool,
+        copy: usize,
+        widget: String,
+    },
 }
 
 pub fn parse_command(data: &[u8]) -> Option<Command> {
@@ -131,6 +146,20 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
             },
         },
         "uninstall" => Command::Uninstall {
+            widget: text("widget")?,
+        },
+        "opacity" => Command::Opacity {
+            copy: index("copy")?,
+            widget: text("widget")?,
+            value: crate::desk::opacity(v.get("value")?)?,
+            all: match v.get("all") {
+                None => false,
+                Some(a) => a.as_bool()?,
+            },
+        },
+        "same-opacity" => Command::SameOpacity {
+            on: v.get("on")?.as_bool()?,
+            copy: index("copy")?,
             widget: text("widget")?,
         },
         _ => return None,
@@ -287,7 +316,37 @@ mod tests {
                 keys: None
             })
         );
+        assert_eq!(
+            p(r#"{"cmd": "opacity", "copy": 2, "widget": "clock", "value": 40}"#),
+            Some(Command::Opacity {
+                copy: 2,
+                widget: "clock".into(),
+                value: 40,
+                all: false
+            })
+        );
+        assert_eq!(
+            p(r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 0, "all": true}"#),
+            Some(Command::Opacity {
+                copy: 0,
+                widget: "clock".into(),
+                value: 0,
+                all: true
+            })
+        );
+        assert_eq!(
+            p(r#"{"cmd": "same-opacity", "on": true, "copy": 1, "widget": "system"}"#),
+            Some(Command::SameOpacity {
+                on: true,
+                copy: 1,
+                widget: "system".into()
+            })
+        );
         for bad in [
+            r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 101}"#,
+            r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 4.5}"#,
+            r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 40, "all": 1}"#,
+            r#"{"cmd": "same-opacity", "on": true}"#,
             r#"{"cmd": "nope"}"#,
             r#"{"cmd": "hotkey", "widget": "search"}"#,
             r#"{"cmd": "hotkey", "widget": "search", "keys": 3}"#,

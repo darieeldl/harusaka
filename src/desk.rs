@@ -21,6 +21,10 @@
 //! al usarlos; sin uno, vale el `action.hotkey` del widget.
 //! `versiones` (opcional): `false` apaga la búsqueda diaria de versiones nuevas
 //! de Harusaka (ver `update`).
+//! `fondo` (opcional, en cada copia): cuánto se ve el panel del widget, de 0
+//! (solo el contenido) a 100 (el panel entero, como sin el ajuste).
+//! `fondo_igual` (opcional): `true` si cambiar el fondo de una copia lo cambia
+//! en todas («Sincronizar» en Studio).
 
 use std::path::Path;
 
@@ -41,6 +45,8 @@ pub struct Saved {
     pub scale: Option<f32>,
     /// No buscar versiones nuevas solo (`"versiones": false`).
     pub no_updates: bool,
+    /// El fondo de todas las copias cambia a la vez (`"fondo_igual"`).
+    pub same_opacity: bool,
 }
 
 impl Saved {
@@ -84,6 +90,9 @@ pub const FILE: &str = "escritorio.json";
 /// Un archivo mayor no es nuestro (32 copias caben en unos 2 KB).
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
+/// El panel entero: el valor de `fondo` si no está.
+pub const OPAQUE: u8 = 100;
+
 /// Una copia de un widget en el escritorio.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placement {
@@ -94,6 +103,13 @@ pub struct Placement {
     /// Sus ajustes (`"ajustes"`), tal como están guardados: se validan al
     /// usarlos (ver `settings`). Vacío: los de por defecto.
     pub settings: Map<String, Value>,
+    /// Cuánto se ve el panel (`"fondo"`), de 0 a [`OPAQUE`].
+    pub opacity: u8,
+}
+
+/// Un valor de `fondo` leído de un archivo o de Studio: de 0 a [`OPAQUE`].
+pub fn opacity(v: &Value) -> Option<u8> {
+    v.as_u64().filter(|&o| o <= OPAQUE as u64).map(|o| o as u8)
 }
 
 /// Lee el archivo. `Ok(None)` si no existe; las copias mal escritas se
@@ -140,6 +156,7 @@ fn parse(src: &str) -> Result<Saved, String> {
                 widget: widget.to_owned(),
                 pos,
                 settings,
+                opacity: c.get("fondo").and_then(opacity).unwrap_or(OPAQUE),
             })
         })
         .take(MAX_WIDGETS)
@@ -156,6 +173,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         })
         .unwrap_or_default();
     let no_updates = v.get("versiones").and_then(Value::as_bool) == Some(false);
+    let same_opacity = v.get("fondo_igual").and_then(Value::as_bool) == Some(true);
     let scale = v
         .get("escala")
         .and_then(Value::as_f64)
@@ -167,6 +185,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         hotkeys,
         scale,
         no_updates,
+        same_opacity,
     })
 }
 
@@ -179,6 +198,7 @@ pub fn write(
     hotkeys: &Map<String, Value>,
     scale: f32,
     no_updates: bool,
+    same_opacity: bool,
 ) -> std::io::Result<()> {
     let list: Vec<Value> = copies
         .iter()
@@ -191,11 +211,14 @@ pub fn write(
             if !c.settings.is_empty() {
                 o["ajustes"] = Value::Object(c.settings.clone());
             }
+            if c.opacity != OPAQUE {
+                o["fondo"] = json!(c.opacity);
+            }
             o
         })
         .collect();
-    // `bloqueado`, `atajos` y `versiones` solo se escriben si hacen falta: sin ellos, el
-    // archivo es igual que antes.
+    // `bloqueado`, `atajos`, `versiones`, `fondo` y `fondo_igual` solo se
+    // escriben si hacen falta: sin ellos, el archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if locked {
         doc["bloqueado"] = json!(true);
@@ -205,6 +228,9 @@ pub fn write(
     }
     if no_updates {
         doc["versiones"] = json!(false);
+    }
+    if same_opacity {
+        doc["fondo_igual"] = json!(true);
     }
     let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
@@ -233,6 +259,7 @@ pub fn plan(saved: Option<&[Placement]>, widgets: &[&str]) -> Vec<Placement> {
                 widget: (*w).to_owned(),
                 pos: None,
                 settings: Map::new(),
+                opacity: OPAQUE,
             });
         }
     }
@@ -299,6 +326,7 @@ mod tests {
             widget: widget.into(),
             pos,
             settings: Map::new(),
+            opacity: OPAQUE,
         }
     }
 
@@ -406,6 +434,23 @@ mod tests {
     }
 
     #[test]
+    fn reads_opacity() {
+        let saved = parse(
+            r#"{"fondo_igual": true, "copias": [
+                {"widget": "a", "fondo": 0}, {"widget": "b", "fondo": 60},
+                {"widget": "c", "fondo": 101}, {"widget": "d", "fondo": -5},
+                {"widget": "e", "fondo": 50.5}, {"widget": "f", "fondo": "40"},
+                {"widget": "g"}
+            ]}"#,
+        )
+        .unwrap();
+        let got: Vec<u8> = saved.copies.iter().map(|c| c.opacity).collect();
+        assert_eq!(got, [0, 60, 100, 100, 100, 100, 100]);
+        assert!(saved.same_opacity);
+        assert!(!parse(r#"{"copias": []}"#).unwrap().same_opacity);
+    }
+
+    #[test]
     fn writes_and_reads_back() {
         let dir = std::env::temp_dir().join(format!("harusaka-desk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -416,18 +461,36 @@ mod tests {
             r#"{"city": {"name": "Lima", "lat": -12.0464, "lon": -77.0428}, "units": "imperial"}"#,
         )
         .unwrap();
-        let copies = vec![p("clock", Some((-5, 7))), p("system", None), weather];
+        let mut clock = p("clock", Some((-5, 7)));
+        clock.opacity = 0;
+        let mut system = p("system", None);
+        system.opacity = 45;
+        let copies = vec![clock, system, weather];
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
-        for (locked, hotkeys, no_updates) in [(false, Map::new(), false), (true, hotkeys, true)] {
-            write(&path, &copies, locked, &hotkeys, 1.25, no_updates).unwrap();
+        for (on, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
+            write(&path, &copies, on, &hotkeys, 1.25, on, on).unwrap();
             let saved = read(&path).unwrap().unwrap();
             assert_eq!(saved.scale, Some(1.25));
             assert_eq!(saved.copies, copies);
-            assert_eq!(saved.locked, locked);
+            assert_eq!(saved.locked, on);
             assert_eq!(saved.hotkeys, hotkeys);
-            assert_eq!(saved.no_updates, no_updates);
+            assert_eq!(saved.no_updates, on);
+            assert_eq!(saved.same_opacity, on);
         }
+        // Con el panel entero, `fondo` no se escribe.
+        write(
+            &path,
+            &[p("clock", None)],
+            false,
+            &Map::new(),
+            1.0,
+            false,
+            false,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("fondo"), "{text}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

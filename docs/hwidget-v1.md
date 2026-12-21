@@ -101,8 +101,12 @@ esté vacía) no la toca.
 
   `widget` es el nombre de la subcarpeta; `x` e `y`, la esquina superior
   izquierda en píxeles de pantalla (sin ellas, la copia va en la pila).
-  `bloqueado` (opcional, `false` si falta) impide moverlos arrastrando. Un
-  widget sin ninguna copia es uno recién instalado y recibe una al final; las
+  `bloqueado` (opcional, `false` si falta) impide moverlos arrastrando. `fondo`
+  (opcional, en cada copia, de 0 a 100; 100 si falta) es cuánto se ve el panel
+  de esa copia: el tinte, el borde y el fondo desenfocado; el contenido se pinta
+  siempre entero. `fondo_igual` (opcional) hace que cambiarlo en una copia lo
+  cambie en todas. Un widget sin ninguna copia es uno recién instalado y
+  recibe una al final; las
   copias de un widget que ya no está se descartan; las de uno que no se pudo
   leer se conservan. Hasta 32 copias en total (§7). Si el archivo no existe,
   una copia de cada widget; si está roto, se avisa y se empieza de nuevo. Con

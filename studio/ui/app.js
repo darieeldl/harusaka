@@ -431,9 +431,13 @@ function renderMine() {
   }
   renderDesk();
   renderChips();
-  // Sin rehacer el panel mientras se escribe en él.
-  if (!$("panel").contains(document.activeElement) || document.activeElement.tagName !== "INPUT") {
+  // Sin rehacer el panel mientras se escribe en él o se arrastra el fondo.
+  const a = document.activeElement;
+  const typing = $("panel").contains(a) && a.tagName === "INPUT" && a.type !== "range" && a.type !== "checkbox";
+  if (!typing && !sliding) {
+    const focused = $("panel").contains(a) ? a.id : null;
     renderPanel();
+    if (focused) $(focused)?.focus();
   }
 }
 
@@ -587,6 +591,8 @@ function renderPanel() {
     else if (s.type === "zone") panel.append(zoneField(c, s, value));
   }
 
+  panel.append(opacityField(c));
+
   let note = "No se conecta a internet.";
   if (w.network.length) {
     note = "Se conecta solo a " + w.network.join(", ");
@@ -610,6 +616,62 @@ function renderPanel() {
   if (ask && ask.copy === c.copy && ask.widget === c.widget) {
     panel.querySelector(".city")?.focus();
   }
+}
+
+// Cuánto se ve el panel de la copia (0–100). Mientras se arrastra, Harusaka
+// repinta el widget a la vez (como mucho una orden cada OPACITY_MS).
+const OPACITY_MS = 80;
+let sliding = false;
+let opacityTimer = null;
+let opacityLast = 0;
+
+function opacityField(c) {
+  const copies = state.copies.length;
+  const value = c.opacity ?? 100;
+  const shown = el("span", { class: "field-value", text: `${value} %` });
+  const sendNow = (v) => {
+    opacityLast = Date.now();
+    send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: v });
+  };
+  const range = el("input", {
+    type: "range", id: "opacity", class: "range", min: "0", max: "100", step: "5", value: String(value),
+    "aria-label": "Fondo del widget",
+    oninput: (e) => {
+      const v = Number(e.target.value);
+      shown.textContent = `${v} %`;
+      range.style.setProperty("--fill", `${v}%`);
+      clearTimeout(opacityTimer);
+      const wait = OPACITY_MS - (Date.now() - opacityLast);
+      if (wait <= 0) sendNow(v);
+      else opacityTimer = setTimeout(() => sendNow(v), wait);
+    },
+    onpointerdown: () => { sliding = true; },
+    onpointerup: () => { sliding = false; },
+    onchange: (e) => { sliding = false; clearTimeout(opacityTimer); sendNow(Number(e.target.value)); },
+  });
+  range.style.setProperty("--fill", `${value}%`);
+  const sync = el("input", {
+    type: "checkbox", id: "same-opacity", checked: !!state.same_opacity,
+    onchange: (e) => send({ cmd: "same-opacity", on: e.target.checked, copy: c.copy, widget: c.widget }),
+  });
+  const help = state.same_opacity
+    ? "Igual en todos los widgets: al cambiarlo aquí, cambia en todos."
+    : "Solo el panel: el texto y el contenido se ven siempre nítidos.";
+  return el("div", { class: "field" },
+    el("div", { class: "field-head" }, el("label", { class: "field-label", for: "opacity", text: "Fondo" }), shown),
+    range,
+    el("div", { class: "field-help muted", text: help }),
+    el("div", { class: "opacity-actions" },
+      el("button", {
+        class: "btn small",
+        text: "Aplicar a todos",
+        disabled: copies < 2 || state.same_opacity,
+        title: state.same_opacity ? "Ya están sincronizados" : copies < 2 ? "Solo hay un widget en el escritorio" : "Pone este fondo a todos los widgets del escritorio",
+        onclick: () => send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: Number(range.value), all: true }),
+      }),
+      el("label", { class: "sync" },
+        el("span", { class: "switch" }, sync, el("span", { class: "sr", text: "Sincronizar" }), el("span", { class: "track" })),
+        el("span", { text: "Sincronizar" }))));
 }
 
 function choiceField(c, s, value) {
