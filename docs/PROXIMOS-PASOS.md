@@ -119,6 +119,13 @@ Maqueta con lo elegido: https://claude.ai/artifact/BGb5EFUkea9MWh1sAPr243 (color
 
 Orden: primero lo que no añade ajustes (rápido y de poco riesgo); el logo antes que el color, porque fija el rosa predeterminado; la transparencia y el color juntos, porque los dos son ajustes nuevos entre Studio y el residente.
 
+## Ideas para proponer al usuario (21-12-2026, sin decidir)
+
+- **«Fondo» en el menú del widget** (clic derecho): un submenú con 100, 75, 50, 25 y 0 %, para cambiarlo sin abrir Studio. Reutiliza la orden de la transparencia.
+- **Panel claro** por copia («Tono: oscuro / claro»): sobre fondos de escritorio claros, un panel blanco translúcido con texto oscuro se lee mejor que el oscuro casi transparente. Es otra superficie del dibujo, sin coste en reposo.
+- **El escritorio en miniatura de Studio** dibuja cada widget con su fondo y su color, para ver el resultado sin mirar el escritorio.
+- **Exportar e importar el escritorio** (copias, posiciones, fondos, color): para pasar la configuración a otro equipo o compartir un «tema» junto con los widgets.
+
 ## Siguiente, en orden (anterior)
 Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, en este orden:
 1. **Avisar de versiones nuevas** (hecho, versión 0.2.0): Harusaka mira en GitHub una vez al día si hay una versión nueva y lo avisa. Lo hace un proceso hijo de corta vida, como el del clima, así que no queda nada residente.
@@ -155,6 +162,7 @@ Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, 
 
 Además:
 - **Prueba de memoria de unas 3 h** (se lanza cuando el usuario deje la PC): 2 relojes + 1 monitor + buscador cerrado, una muestra cada 15 min. 8 h es más de lo necesario: basta ver si los bytes privados siguen quietos tras los escalones o siguen subiendo. Resuelve la pregunta abierta de la prueba de 1 h (18-12-2026, ver `CLAUDE.md`, P5): los bytes privados subieron +812 KB a escalones y se quedaron quietos los últimos 15 min, sin que creciera el conjunto de trabajo privado. Si se estabilizan, es el montón; si siguen subiendo, es una fuga, y entonces se busca la causa con UMDH (herramientas de depuración de Windows: dos instantáneas del montón separadas 1 h dicen qué pila reservó lo que sobra).
+- **Prueba de esfuerzo del fondo y el color (21-12-2026, 0.10.0 + arreglos):** miles de órdenes seguidas a un residente con 2 relojes y 1 monitor. Handles (200), GDI (19) y USER (11) no se mueven. Los bytes privados suben a escalones y se estancan: unos +1,9 MB tras 10.000 cambios de fondo (quietos desde los 7.000), +1 MB más tras 5.000 colores; alternando el fondo entre 0 y 100 suben y bajan (8,9 → 9,0 → 8,6 → 9,2 MB), así que no es una fuga por orden sino el montón (cada cambio reserva y suelta la capa desenfocada, ~125 KB). Solo guardar `escritorio.json` (1.000 × «bloquear»): +70 KB por tanda, cada vez menos. Con un uso normal (decenas de cambios) no se nota; si algún día importa, reutilizar el búfer de la capa en `View::set_backdrop` en lugar de reservar uno nuevo.
 - **Más widgets** (paso grande A), propuesto en este orden (20-12-2026). **En pausa hasta que el usuario decida el aspecto**:
    1. **Notas rápidas**: widget de acción como el buscador (atajo, campo de texto, guardado en disco). Decisiones del usuario pendientes: el atajo (propuesto Alt+N), una nota o varias, y si además puede quedarse en el escritorio como un pósit.
    2. **Calendario**: el mes en cuadrícula con el día de hoy; necesita un componente `grid` y usa el proveedor `time`. Los eventos (Outlook, Google) necesitan cuentas e internet: más adelante.
