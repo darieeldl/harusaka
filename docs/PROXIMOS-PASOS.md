@@ -3,11 +3,10 @@
 ## Dónde lo dejamos (21-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Hecho hoy:** fase 4 de «Explorar» (opiniones con GitHub Discussions; PR #34 aquí y #2 en el catálogo, aceptados). Los 4 widgets oficiales ya tienen su hilo (discusiones 3 a 6 de `harusaka-widgets`, categoría «Widgets») y su URL en el índice. «Opiniones» en Studio se publica con la **0.7.0**.
-- **Última versión publicada:** 0.9.0 («Detalles»: menú oscuro, vistas previas sin esquinas negras y el logo), instalada en el equipo del usuario. Avatar e imagen social: instrucciones dadas al usuario (Descargas\harusaka-*.png); el avatar es opcional, porque la cuenta es personal.
+- **Última versión publicada:** 0.10.0 («Personalización»: transparencia del fondo por widget, «Aplicar a todos», «Sincronizar» y color de Harusaka). **No se instaló** en el equipo del usuario, a propósito: tiene la 0.9.0 para probar el aviso de actualización de Harusaka con una versión nueva. Pendiente: que confirme si el aviso y la actualización funcionaron. Avatar e imagen social: instrucciones dadas (Descargas\harusaka-*.png); el avatar es opcional, porque la cuenta es personal.
 - **Hecho también:** votos en Explorar (fase 5, opción C elegida por el usuario). Sigue sin confirmar que probó «Actualizar todos» de la 0.6.0 y si le gusta su aspecto.
-- **Siguiente:** la 0.10.0, «Personalización» (abajo): paso 4, transparencia del fondo; paso 5, color de Harusaka.
-- **Otras opciones ya anotadas abajo:** varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
-- **Limpieza menor:** queda una rama local antigua, `studio`, ya fusionada y que no está en GitHub. Se puede borrar si el usuario quiere.
+- **Siguiente:** «Aspecto y personalización» está terminado. El usuario elige lo siguiente entre las opciones de abajo.
+- **Otras opciones ya anotadas abajo:** varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (el aspecto ya está decidido), y lo de «Fuera del código» (firma, marca, idioma).
 
 ## Hecho
 - Prototipo 0: reloj en una ventana con capas, Direct2D por software.
