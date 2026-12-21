@@ -175,4 +175,9 @@ Color de Harusaka (`color` en `escritorio.json`, gama de 8 y personalizado en St
 - 0.9.0: 5.640 y 5.800 KB; rama: 5.888 y 5.748 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): 0.9.0 2,01 y 1,85 M ciclos/s; rama 1,97 y 2,11 M.
 - Cambiar el color cambia el pincel de cada ventana (`SetColor`) y las repinta, sin recargar. Binario: 912.896 B (+1,5 KB sobre la transparencia). Sin dependencias nuevas.
 
+Colores con nombre y condiciones (`color` en `text`, `bar` y `ring`: `accent`, `good`, `warn`, `bad`, `muted`, o reglas `above`/`below` sobre un campo), build release, 96 ppp, Windows 11, 21-12-2026. Tanda alterna main (`1c8169e`) / rama, con los widgets del usuario, conjunto de trabajo privado a los 60 s:
+- main: 5.852 y 5.816 KB; rama: 5.868 y 5.956 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): main 2,79 y 2,83 M ciclos/s; rama 2,77 y 2,81 M.
+- Cada ventana crea 3 pinceles más (`good`, `warn`, `bad`); el color de un nodo se recalcula solo cuando cambia el campo que mira. Binario: 921.088 B (+7 KB). Sin dependencias nuevas.
+- Lección: para medir, cada binario va en su carpeta con el nombre `harusaka.exe`. Con otro nombre (`harusaka-main.exe`), el script de medición no lo cierra entre tandas y la copia siguiente se queda en el aviso de segunda copia (1,5 MB, 35 módulos): cifras falsas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
