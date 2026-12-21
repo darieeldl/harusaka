@@ -347,7 +347,7 @@ mod tests {
         std::fs::write(dir.0.join("a").join("preview.png"), b"x").unwrap();
         assert_eq!(stamps(&dir.0), before);
         // Guardar con otro tamaño, añadir y quitar sí cambian la huella.
-        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj"));
+        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj grande"));
         let edited = stamps(&dir.0);
         assert_ne!(edited, before);
         dir.put("b", CLOCK_JSON);
@@ -370,7 +370,7 @@ mod tests {
             unsafe { WaitForSingleObject(watch.event(), 0) },
             WAIT_TIMEOUT
         );
-        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj"));
+        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj grande"));
         assert_eq!(
             unsafe { WaitForSingleObject(watch.event(), 2000) },
             WAIT_OBJECT_0
