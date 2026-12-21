@@ -3,8 +3,8 @@
 ## Dónde lo dejamos (21-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Hecho hoy:** fase 4 de «Explorar» (opiniones con GitHub Discussions; PR #34 aquí y #2 en el catálogo, aceptados). Los 4 widgets oficiales ya tienen su hilo (discusiones 3 a 6 de `harusaka-widgets`, categoría «Widgets») y su URL en el índice. «Opiniones» en Studio se publica con la **0.7.0**.
-- **Última versión publicada:** 0.7.0 (trae «Opiniones»), instalada en el equipo del usuario.
-- **Pendiente:** votos en Explorar (fase 5, abajo); antes, una maqueta para que el usuario elija el aspecto. Sigue sin confirmar que probó «Actualizar todos» de la 0.6.0 y si le gusta su aspecto.
+- **Última versión publicada:** 0.8.0 (votos en Explorar y «Más votados»; la 0.7.0 trajo «Opiniones»), instalada en el equipo del usuario.
+- **Hecho también:** votos en Explorar (fase 5, opción C elegida por el usuario). Sigue sin confirmar que probó «Actualizar todos» de la 0.6.0 y si le gusta su aspecto.
 - **Otras opciones ya anotadas abajo:** varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
 - **Limpieza menor:** queda una rama local antigua, `studio`, ya fusionada y que no está en GitHub. Se puede borrar si el usuario quiere.
 
@@ -131,7 +131,7 @@ Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, 
         - Catálogo: Discussions activado en `darieeldl/harusaka-widgets`. Un hilo por widget en la categoría «Widgets» (slug `widgets`, formato de discusión abierta). GitHub no deja crear categorías desde la API: la crea el usuario en la web. `publicar.ps1` abre el hilo la primera vez que publica un widget (título: el `name`; texto: descripción, autor, licencia, enlace al catálogo y cómo votar), con una marca invisible `<!-- harusaka-widget: <id> -->`, y pone su URL en el índice (`discussion`). Para no dejar que nadie suplante el hilo de otro widget, solo cuentan los que abrió el dueño del repositorio o la integración continua. Sin la categoría, avisa y publica sin hilos. La integración gana el permiso `discussions: write` (solo publica lo que entra en `main`).
         - Studio: «Opiniones» en la tarjeta de Explorar, que abre el hilo en el navegador. Solo acepta `<repo del catálogo>/discussions/<número>`. Valoraciones: los votos (⬆) y reacciones de GitHub; Studio no los muestra ni cuenta nada (la API de Discussions pide una cuenta, y no se conecta ninguna).
         - El residente no cambia: no se mide.
-     5. **Votos en Explorar** (hecho en código, 21-12-2026; llega a Studio con la 0.8.0). Aspecto elegido por el usuario entre tres maquetas: **opción C**, el número en rosa (acento) con un triángulo, junto al nombre; sin votos no se enseña nada (ni «0»); al pasar el ratón, «N votos en GitHub». Además, el filtro «Más votados» (todos, de más a menos votos).
+     5. **Votos en Explorar** (hecho, PR #36 y catálogo #7, 21-12-2026; publicado con Harusaka 0.8.0). Aspecto elegido por el usuario entre tres maquetas: **opción C**, el número en rosa (acento) con un triángulo, junto al nombre; sin votos no se enseña nada (ni «0»); al pasar el ratón, «N votos en GitHub». Además, el filtro «Más votados» (todos, de más a menos votos).
         - Catálogo: la integración se lanza también una vez al día (`schedule`, 06:17 UTC) y `publicar.ps1` copia a `indice.json` el `upvoteCount` de cada hilo (`votes`). Solo cuentan los votos con la flecha ⬆, no las reacciones: el texto de los hilos lo dice.
         - Studio: acepta `votes` entre 0 y 10 millones, y solo si el widget tiene un hilo válido. En el equipo no se conecta ninguna cuenta y el residente no cambia: no se mide.
         - Probado: la página con datos de ejemplo en Edge sin ventana (número junto al nombre, nombre largo cortado con «…», orden de «Más votados»).
