@@ -728,12 +728,14 @@ impl App {
             ..
         } = self;
         let Instance {
+            path,
             widget,
             slot_of,
             vals,
             win,
             ..
         } = &mut items[k];
+        let dir = path.parent().unwrap_or(Path::new("."));
         let touched =
             |src: usize, field: usize| slot_of[src].is_some_and(|s| masks[s] & (1 << field) != 0);
         // Los ajustes no cambian sin recargar: solo cuentan al repintar entero.
@@ -777,6 +779,15 @@ impl App {
             let mut ch = false;
             match node {
                 Node::Column(_) | Node::Row(_) | Node::Input { .. } | Node::List { .. } => {}
+                Node::Image { src, w, h } => {
+                    if full || tpl_touched(src) {
+                        fill(buf, src);
+                        // Una ruta que no cumple las reglas (p. ej. un campo
+                        // de internet con «..») no se lee: hueco vacío.
+                        let file = crate::widget::valid_asset(buf).then(|| dir.join(&*buf));
+                        ch = win.view.set_image(gfx, i, file.as_deref(), *w, *h);
+                    }
+                }
                 Node::Text { tpl, style } => {
                     if full || tpl_touched(tpl) {
                         fill(buf, tpl);

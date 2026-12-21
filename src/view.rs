@@ -17,6 +17,7 @@
 //! El ajuste `fondo` de cada copia (ver `desk`) rebaja el tinte, el borde y
 //! el fondo desenfocado a la vez; el contenido siempre se pinta entero.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::Foundation::*;
@@ -31,6 +32,7 @@ use windows::core::*;
 use windows_numerics::Vector2;
 
 use crate::backdrop::{self, Backdrop};
+use crate::image::Image;
 use crate::widget::{Ink, Node, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
@@ -454,6 +456,10 @@ pub struct View {
     values: Vec<f32>,
     /// Color de cada nodo (`color`), ya resuelto con su condición.
     inks: Vec<Ink>,
+    /// Imagen de cada nodo `image`, ya al tamaño final, y de qué archivo y a
+    /// qué tamaño se leyó (para no leerla otra vez si no cambia).
+    images: Vec<Option<Image>>,
+    image_keys: Vec<Option<(PathBuf, u32, u32)>>,
 }
 
 impl View {
@@ -483,6 +489,8 @@ impl View {
             texts: (0..n).map(|_| None).collect(),
             values: vec![f32::NAN; n],
             inks: vec![Ink::Default; n],
+            images: (0..n).map(|_| None).collect(),
+            image_keys: vec![None; n],
         };
         view.set_backdrop(backdrop);
         Ok(view)
@@ -589,6 +597,28 @@ impl View {
         true
     }
 
+    /// Cambia la imagen de un nodo `image` (`None`: ninguna, p. ej. una ruta
+    /// no válida). La lee y la reduce a su caja (`w × h` DIP) solo si cambió
+    /// el archivo o la escala. Una imagen que no se puede leer deja el hueco
+    /// vacío. Devuelve `true` si cambió.
+    pub fn set_image(
+        &mut self,
+        gfx: &Gfx,
+        node: usize,
+        file: Option<&Path>,
+        w: f32,
+        h: f32,
+    ) -> bool {
+        let (bw, bh) = (gfx.px(w).round() as u32, gfx.px(h).round() as u32);
+        let key = file.map(|f| (f.to_path_buf(), bw, bh));
+        if self.image_keys[node] == key {
+            return false;
+        }
+        self.images[node] = file.and_then(|f| crate::image::load(f, bw, bh).ok());
+        self.image_keys[node] = key;
+        true
+    }
+
     /// Cambia el color de un nodo. Devuelve `true` si era distinto.
     pub fn set_ink(&mut self, node: usize, ink: Ink) -> bool {
         if self.inks[node] == ink {
@@ -609,6 +639,23 @@ impl View {
             Ink::Bad => &t.status[2],
             Ink::Muted => &t.brushes[Style::Caption as usize],
         }
+    }
+
+    /// Tinte de una imagen con `color` (`0xRRGGBB` y opacidad), o `None`:
+    /// sin `color`, la imagen sale con sus colores.
+    fn image_tint(&self, ink: Ink) -> Option<(u32, f32)> {
+        let rgb = |c: D2D1_COLOR_F| {
+            let ch = |v: f32| (v * 255.0).round() as u32;
+            ((ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b), c.a)
+        };
+        Some(match ink {
+            Ink::Default => return None,
+            Ink::Accent => (accent_rgb(), 1.0),
+            Ink::Good => rgb(GOOD),
+            Ink::Warn => rgb(WARN),
+            Ink::Bad => rgb(BAD),
+            Ink::Muted => rgb(STYLES[Style::Caption as usize].color),
+        })
     }
 
     /// Pincel del relleno de una barra o un anillo: el color de Harusaka,
@@ -674,6 +721,11 @@ impl View {
                 None => Frame::default(),
             },
             Node::Input { .. } | Node::List { .. } => Frame::default(),
+            Node::Image { w, h, .. } => Frame {
+                w: gfx.px(*w).round(),
+                h: gfx.px(*h).round(),
+                ..Default::default()
+            },
             Node::Bar(_) => Frame {
                 w: self.max_text_w.floor(),
                 h: gfx.px(BAR_H) + 2.0 * gfx.px(BAR_PAD),
@@ -752,6 +804,7 @@ impl View {
             Node::Text { .. }
             | Node::Bar(_)
             | Node::Ring { .. }
+            | Node::Image { .. }
             | Node::Input { .. }
             | Node::List { .. } => {}
             Node::Column(kids) => {
@@ -790,7 +843,7 @@ impl View {
         let shape = [f.x, f.y, f.x + f.w, f.y + f.h];
         let [l, t, r, b] = match node {
             Node::Text { .. } => text?,
-            Node::Bar(_) => shape,
+            Node::Bar(_) | Node::Image { .. } => shape,
             Node::Ring { .. } => match text {
                 Some(s) => [
                     s[0].min(shape[0]),
@@ -880,12 +933,49 @@ impl View {
             right: clip.right as i32,
             bottom: clip.bottom as i32,
         };
-        // Direct2D dibuja directamente en la DIB: el fondo se compone debajo,
-        // solo en lo repintado (fuera, la DIB conserva la composición anterior).
-        if let Some(glass) = &self.glass {
-            let n = self.c.size.cx as usize * self.c.size.cy as usize;
+        // Direct2D dibuja directamente en la DIB. Encima, las imágenes, a mano;
+        // debajo, el fondo. Las dos cosas, solo en lo repintado (fuera, la DIB
+        // conserva la composición anterior).
+        let n = self.c.size.cx as usize * self.c.size.cy as usize;
+        let clip_px = [rect.left, rect.top, rect.right, rect.bottom];
+        let mut flushed = false;
+        for (i, img) in self.images.iter().enumerate() {
+            let Some(img) = img else { continue };
+            let f = &self.frames[i];
+            let r = [f.x, f.y, f.x + f.w, f.y + f.h];
+            if r[2] <= clip.left || r[0] >= clip.right || r[3] <= clip.top || r[1] >= clip.bottom {
+                continue;
+            }
+            // Centrada en su caja.
+            let x = (f.x + (f.w - img.w as f32) / 2.0).round() as i32;
+            let y = (f.y + (f.h - img.h as f32) / 2.0).round() as i32;
+            let tinted = self
+                .image_tint(self.inks[i])
+                .map(|(rgb, a)| crate::image::tint(img, rgb, a));
             unsafe {
-                let _ = GdiFlush();
+                if !flushed {
+                    let _ = GdiFlush();
+                    flushed = true;
+                }
+                // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
+                // como la vista; nadie más la toca mientras tanto.
+                let dst = std::slice::from_raw_parts_mut(self.c.bits, n);
+                crate::image::blend(
+                    dst,
+                    self.c.size.cx as usize,
+                    x,
+                    y,
+                    tinted.as_deref().unwrap_or(&img.px),
+                    img.w,
+                    clip_px,
+                );
+            }
+        }
+        if let Some(glass) = &self.glass {
+            unsafe {
+                if !flushed {
+                    let _ = GdiFlush();
+                }
                 // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
                 // como la vista; nadie más la toca mientras tanto.
                 let dst = std::slice::from_raw_parts_mut(self.c.bits, n);

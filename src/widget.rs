@@ -51,6 +51,11 @@ pub const MAX_MAP_TEXT: usize = 64;
 pub const MAX_DOMAINS: usize = 16;
 /// Decimales de `decimals`, como máximo.
 pub const MAX_DECIMALS: u64 = 6;
+/// Lado de la caja de `image`, en DIP.
+pub const MIN_IMAGE: f64 = 8.0;
+pub const MAX_IMAGE: f64 = 256.0;
+/// Ruta de una imagen (`assets/…`), como mucho.
+const MAX_ASSET_PATH: usize = 200;
 /// Reglas de un `color` con condiciones, como mucho.
 pub const MAX_RULES: usize = 8;
 /// Umbral de una regla de color, en valor absoluto.
@@ -341,6 +346,14 @@ pub enum Node {
     Input {
         placeholder: String,
     },
+    /// Imagen PNG de `assets/`, dentro de una caja de `w × h` DIP y sin
+    /// deformarse. `src` puede llevar campos y ajustes (el icono del clima):
+    /// la ruta se comprueba con [`valid_asset`] cada vez que cambia.
+    Image {
+        src: Vec<Seg>,
+        w: f32,
+        h: f32,
+    },
     /// Resultados de la fuente `apps` que nombra `items`: `max` filas como mucho,
     /// sin contar la fila de búsqueda web.
     List {
@@ -577,6 +590,20 @@ pub fn load(src: &str) -> Result<Widget, String> {
 }
 
 impl Widget {
+    /// Comprueba que las imágenes de ruta fija existen y se pueden usar, para
+    /// avisar al cargar el widget en vez de dejar un hueco. Las que llevan
+    /// campos se comprueban al dibujarlas.
+    pub fn check_images(&self, dir: &Path) -> Result<(), String> {
+        for node in &self.nodes {
+            if let Node::Image { src, .. } = node
+                && let [Seg::Lit(p)] = src.as_slice()
+            {
+                crate::image::check(&dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// La fuente `http-json` número `src` para una copia con los ajustes
     /// `vals`: la URL con los valores puestos (codificados), comprobada otra
     /// vez. `None` si la fuente no es `http-json` o el resultado no vale
@@ -976,6 +1003,34 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// Nombres de dispositivo de Windows (sin la extensión).
+const ASSET_RULE: &str =
+    "una imagen .png dentro de assets/, con nombres de letras y cifras ASCII, «.», «-» y «_»";
+
+/// Ruta de una imagen: `assets/` y de 1 a 4 nombres que cumplen la lista
+/// blanca de los paquetes (§1), acabada en `.png`. Sin `..`, rutas absolutas
+/// ni otras carpetas: un campo de internet no puede sacar la imagen de
+/// `assets/`.
+pub fn valid_asset(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("assets/") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    path.len() <= MAX_ASSET_PATH
+        && (1..=4).contains(&parts.len())
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 64
+                && !p.starts_with('.')
+                && !p.ends_with('.')
+                && p.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                && !is_device_name(p.split('.').next().unwrap_or(p))
+        })
+        && parts
+            .last()
+            .is_some_and(|l| l.to_ascii_lowercase().ends_with(".png"))
+}
+
 pub fn is_device_name(stem: &str) -> bool {
     let s = stem.to_ascii_lowercase();
     matches!(
@@ -1160,6 +1215,39 @@ fn build(
             paints[idx] = parse_paint(color, Some(value), sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
             Node::Ring { value, label }
+        }
+        "image" => {
+            let src = v.get("src").and_then(Value::as_str).ok_or_else(|| {
+                format!("{path}: \"image\" necesita \"src\" (p. ej. \"assets/icono.png\")")
+            })?;
+            let tpl =
+                parse_template(src, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
+            match tpl.first() {
+                Some(Seg::Lit(l)) if l.starts_with("assets/") => {}
+                _ => {
+                    return Err(format!(
+                        "{path}: \"src\" debe empezar por \"assets/\" (las imágenes van en la carpeta assets del widget)"
+                    ));
+                }
+            }
+            if let [Seg::Lit(l)] = tpl.as_slice()
+                && !valid_asset(l)
+            {
+                return Err(format!("{path}: \"src\": {ASSET_RULE}"));
+            }
+            let side = |k: &str| {
+                v.get(k)
+                    .and_then(Value::as_f64)
+                    .filter(|n| (MIN_IMAGE..=MAX_IMAGE).contains(n))
+                    .map(|n| n as f32)
+                    .ok_or_else(|| {
+                        format!("{path}: \"image\" necesita \"{k}\", un número de {MIN_IMAGE} a {MAX_IMAGE}")
+                    })
+            };
+            let (w, h) = (side("w")?, side("h")?);
+            paints[idx] = parse_paint(color, None, sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            Node::Image { src: tpl, w, h }
         }
         "input" | "list" if !ctx.action => {
             return Err(format!(
@@ -1687,6 +1775,83 @@ mod tests {
             [r#"{"above":1,"color":"bad"}"#; MAX_RULES + 1].join(",")
         );
         assert!(load(&with_ui(&nine)).unwrap_err().contains("1 a 8"));
+    }
+
+    #[test]
+    fn images() {
+        let with_ui = |ui: &str| {
+            let start = SYSTEM.find("\"ui\"").unwrap();
+            format!("{}\"ui\": {ui}\n}}", &SYSTEM[..start])
+        };
+        // Rutas: dentro de assets/, nombres de la lista blanca, .png.
+        for ok in [
+            "assets/sol.png",
+            "assets/clima/lluvia-2.PNG",
+            "assets/a_b.c.png",
+        ] {
+            assert!(valid_asset(ok), "{ok}");
+        }
+        for bad in [
+            "sol.png",
+            "assets/",
+            "assets/../widget.json",
+            "assets/../../x.png",
+            "assets//sol.png",
+            "assets/.oculto.png",
+            "assets/sol.jpg",
+            "assets/C:/x.png",
+            "assets/a\\b.png",
+            "assets/con.png",
+            "assets/sol png.png",
+            "assets/a/b/c/d/e.png",
+        ] {
+            assert!(!valid_asset(bad), "{bad}");
+        }
+        let w = load(&with_ui(
+            r#"{"type":"row","children":[{"type":"image","src":"assets/{{sys.cpu}}.png","w":48,"h":32,"color":"accent"}]}"#,
+        ))
+        .unwrap();
+        assert!(matches!(&w.nodes[1], Node::Image { src, w: 48.0, h: 32.0 } if src.len() == 3));
+        assert_eq!(w.paints[1].base, Ink::Accent);
+        let bad = [
+            (r#"{"type":"image","w":8,"h":8}"#, "src"),
+            (r#"{"type":"image","src":"sol.png","w":8,"h":8}"#, "assets/"),
+            (
+                r#"{"type":"image","src":"{{sys.cpu}}.png","w":8,"h":8}"#,
+                "assets/",
+            ),
+            (
+                r#"{"type":"image","src":"assets/../x.png","w":8,"h":8}"#,
+                "png",
+            ),
+            (r#"{"type":"image","src":"assets/x.png","h":8}"#, "\"w\""),
+            (
+                r#"{"type":"image","src":"assets/x.png","w":4,"h":8}"#,
+                "\"w\"",
+            ),
+            (
+                r#"{"type":"image","src":"assets/x.png","w":8,"h":300}"#,
+                "\"h\"",
+            ),
+        ];
+        for (ui, msg) in bad {
+            let e = load(&with_ui(ui)).unwrap_err();
+            assert!(e.contains(msg), "{ui}: {e}");
+        }
+        // Al cargar desde una carpeta, una imagen fija que falta se avisa.
+        let fixed = load(&with_ui(
+            r#"{"type":"image","src":"assets/x.png","w":8,"h":8}"#,
+        ))
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("harusaka-imgs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(
+            fixed
+                .check_images(&dir)
+                .unwrap_err()
+                .contains("assets/x.png")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -178,6 +178,7 @@ pub fn read_widget(path: &Path) -> Result<Widget, String> {
     })?;
     if let Some(dir) = path.parent() {
         widget::check_assets(&dir.join("assets")).map_err(ctx)?;
+        w.check_images(dir).map_err(ctx)?;
     }
     Ok(w)
 }
