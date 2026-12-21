@@ -111,6 +111,19 @@ impl Running {
             Self::Http(p) => p.num(field),
         }
     }
+    /// El campo como número, para las condiciones de `color`: el valor
+    /// porcentual si lo tiene y, si no, su texto leído como número (`—` o un
+    /// texto que no es un número dan NaN).
+    fn value(&self, field: usize) -> f32 {
+        let n = self.num(field);
+        if n.is_finite() {
+            return n;
+        }
+        let s = self.get(field).trim();
+        s.parse::<f32>()
+            .or_else(|_| s.replace(',', ".").parse::<f32>())
+            .unwrap_or(f32::NAN)
+    }
     fn update(&mut self) -> (u64, u32) {
         match self {
             Self::Time(p) => p.update(),
@@ -754,6 +767,10 @@ impl App {
             Num::Const(_) => false,
             Num::Var { src, field } => touched(src, field),
         };
+        let any = |n: Num| match n {
+            Num::Const(v) => v,
+            Num::Var { src, field } => slot_of[src].map_or(f32::NAN, |s| slots[s].value(field)),
+        };
 
         changed.clear();
         for (i, node) in widget.nodes.iter().enumerate() {
@@ -780,6 +797,14 @@ impl App {
                         ch |= win.view.set_text(gfx, i, Style::Caption, buf)?;
                     }
                 }
+            }
+            let paint = &widget.paints[i];
+            match paint.from {
+                Some(from) if full || num_touched(from) => {
+                    ch |= win.view.set_ink(i, paint.eval(any(from)));
+                }
+                None if full => ch |= win.view.set_ink(i, paint.base),
+                _ => {}
             }
             if ch {
                 changed.push(i);

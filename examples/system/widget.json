@@ -2,7 +2,7 @@
   "format": 1,
   "id": "dev.harusaka.system",
   "name": "System",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Uso de CPU y memoria, y espacio libre en el disco C:.",
   "author": "Harusaka",
   "license": "Apache-2.0",
@@ -16,11 +16,15 @@
     "children": [
       { "type": "row", "children": [
         { "type": "text", "value": "CPU", "style": "caption" },
-        { "type": "text", "value": "{{sys.cpu}} %", "style": "caption" }
+        { "type": "text", "value": "{{sys.cpu}} %", "style": "caption",
+          "color": { "from": "{{sys.cpu}}", "when": [
+            { "above": 90, "color": "bad" }, { "above": 70, "color": "warn" } ] } }
       ]},
-      { "type": "bar", "value": "{{sys.cpu}}" },
+      { "type": "bar", "value": "{{sys.cpu}}",
+        "color": { "when": [ { "above": 90, "color": "bad" }, { "above": 70, "color": "warn" } ] } },
       { "type": "row", "children": [
-        { "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%" },
+        { "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%",
+          "color": { "when": [ { "above": 90, "color": "bad" }, { "above": 75, "color": "warn" } ] } },
         { "type": "column", "children": [
           { "type": "text", "value": "RAM", "style": "caption" },
           { "type": "text", "value": "{{sys.mem_mb}} MB en uso", "style": "caption" }
@@ -30,7 +34,8 @@
         { "type": "text", "value": "Disco C: libre", "style": "caption" },
         { "type": "text", "value": "{{sys.disk_free}} %", "style": "caption" }
       ]},
-      { "type": "bar", "value": "{{sys.disk_free}}" }
+      { "type": "bar", "value": "{{sys.disk_free}}",
+        "color": { "when": [ { "below": 10, "color": "bad" }, { "below": 20, "color": "warn" } ] } }
     ]
   }
 }

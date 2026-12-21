@@ -236,6 +236,42 @@ referencia: en el formato 1 no se puede escribir `{{` como texto.
   centran en vertical.
 - Solo se repinta la caja de una barra o un anillo cuyo valor o texto cambió.
 
+### `color`: colores con nombre y condiciones
+
+Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
+ignora y dibuja el widget con sus colores de siempre). Vale en `text`, `bar`
+y `ring`.
+
+```json
+{ "type": "text", "value": "Sin conexión", "color": "muted" }
+{ "type": "bar", "value": "{{sys.cpu}}",
+  "color": { "when": [ { "above": 90, "color": "bad" },
+                       { "above": 70, "color": "warn" } ] } }
+{ "type": "text", "value": "{{wx.temp}}°",
+  "color": { "from": "{{wx.temp}}", "default": "good",
+             "when": [ { "below": 0, "color": "accent" } ] } }
+```
+
+- El color es un **nombre**, no un código: el autor dice qué significa y el
+  tema pone el tono (§5), para que todos los widgets combinen. `accent` (el
+  color de Harusaka que elige el usuario), `good`, `warn`, `bad` y `muted`.
+  Un nombre desconocido es un error de carga.
+- Sin `color`, lo de siempre: el color del estilo en los textos y `accent` en
+  barras y anillos. En un anillo, `color` pinta el arco; `label` sigue con su
+  estilo.
+- **Con condiciones**, un objeto:
+  - `from`: el campo que se mira, exactamente `"{{fuente.campo}}"` (no un
+    ajuste). Obligatorio en `text`; en `bar` y `ring`, si falta, su `value`.
+    Puede ser cualquier campo: se usa su valor numérico, o su texto leído
+    como número.
+  - `when`: de 1 a 8 reglas, cada una con `above` («si pasa de», estrictamente
+    mayor) o `below` («si baja de», estrictamente menor), un número, y su
+    `color`. Se miran en orden y **gana la primera que se cumple**: escribe
+    antes la más extrema (`above: 90` antes que `above: 70`).
+  - `default` (opcional): el color cuando no se cumple ninguna, o cuando el
+    campo no tiene dato o no es un número. Si falta, el de siempre.
+- Solo se repinta lo que cambia de color, cuando cambia el campo que mira.
+
 ### 3.1 Widgets de acción: `action`, `input` y `list`
 
 Un widget con `action` no se coloca en el escritorio: no existe hasta que el
@@ -447,6 +483,16 @@ sí y con Windows, y el usuario puede cambiar el tema de una vez.
 | `body`    | Texto normal            | Segoe UI Variable Text, normal, 14 |
 | `caption` | Texto secundario        | Segoe UI Variable Text, normal, 14, atenuado |
 
+Los colores de `color` (§3) también los pone el tema:
+
+| Color    | Significa               | Tema por defecto |
+|----------|-------------------------|------------------|
+| `accent` | Lo destacado            | El color de Harusaka del usuario (por defecto Sakura, `#E0709A`) |
+| `good`   | Bien, en orden          | `#4FC9A4` |
+| `warn`   | Atención                | `#E9B44C` |
+| `bad`    | Mal, urgente            | `#F2665E` |
+| `muted`  | Secundario, apagado     | El de `caption` |
+
 Sin `style`, un `text` usa `body`.
 
 ## 6. Permisos
@@ -487,6 +533,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | `size.w`, `size.h`                  | 40–1600 px lógicos |
 | Intervalo mínimo de cada proveedor  | ver §4 |
 | `value` de `bar` y `ring`           | 0–100 |
+| `color.when`                        | 1–8 reglas; umbrales de ±1.000.000.000 |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
 | Copias en el escritorio (ventanas)  | 32 en total; «Añadir otra copia» se desactiva al llegar |
 | Filas de `list` (`max`)             | 1–20 |

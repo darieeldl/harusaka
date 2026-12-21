@@ -51,6 +51,10 @@ pub const MAX_MAP_TEXT: usize = 64;
 pub const MAX_DOMAINS: usize = 16;
 /// Decimales de `decimals`, como máximo.
 pub const MAX_DECIMALS: u64 = 6;
+/// Reglas de un `color` con condiciones, como mucho.
+pub const MAX_RULES: usize = 8;
+/// Umbral de una regla de color, en valor absoluto.
+const MAX_THRESHOLD: f64 = 1e9;
 
 #[derive(Debug)]
 pub struct Widget {
@@ -72,6 +76,8 @@ pub struct Widget {
     pub settings: Vec<Setting>,
     /// Árbol en un vector; la raíz es el nodo 0.
     pub nodes: Vec<Node>,
+    /// Color de cada nodo (`color`), con el mismo índice que `nodes`.
+    pub paints: Vec<Paint>,
     /// Solo en los widgets de acción (buscador): no van al escritorio, sino
     /// que aparecen encima con un atajo de teclado.
     pub action: Option<Action>,
@@ -249,6 +255,64 @@ pub enum Seg {
         setting: usize,
         field: usize,
     },
+}
+
+/// Color con nombre (§5): el autor dice qué significa y el tema pone el
+/// tono, para que todos los widgets combinen. `Default` es el de siempre:
+/// el del estilo en los textos y el color de Harusaka en barras y anillos.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Ink {
+    #[default]
+    Default,
+    Accent,
+    Good,
+    Warn,
+    Bad,
+    Muted,
+}
+
+impl Ink {
+    fn from_name(s: &str) -> Option<Self> {
+        Some(match s {
+            "accent" => Self::Accent,
+            "good" => Self::Good,
+            "warn" => Self::Warn,
+            "bad" => Self::Bad,
+            "muted" => Self::Muted,
+            _ => return None,
+        })
+    }
+}
+
+/// «Si el dato pasa de `at`» (`above`) o «si baja de `at`».
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rule {
+    pub above: bool,
+    pub at: f32,
+    pub ink: Ink,
+}
+
+/// El `color` de un nodo: fijo, o según el valor de un campo (`from`), con
+/// reglas que se miran en orden; gana la primera que se cumple.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Paint {
+    pub base: Ink,
+    pub from: Option<Num>,
+    pub when: Vec<Rule>,
+}
+
+impl Paint {
+    /// El color para el valor `v`. Sin dato (NaN), el de por defecto.
+    pub fn eval(&self, v: f32) -> Ink {
+        if v.is_finite() {
+            for r in &self.when {
+                if (r.above && v > r.at) || (!r.above && v < r.at) {
+                    return r.ink;
+                }
+            }
+        }
+        self.base
+    }
 }
 
 /// Valor numérico de `bar` y `ring`: fijo o un campo porcentual.
@@ -474,12 +538,21 @@ pub fn load(src: &str) -> Result<Widget, String> {
     }
 
     let mut nodes = Vec::new();
+    let mut paints = Vec::new();
     let ctx = Ctx {
         action: action.is_some(),
         in_row: false,
         settings: &settings,
     };
-    build(req("ui")?, &mut sources, &mut nodes, "ui", 1, ctx)?;
+    build(
+        req("ui")?,
+        &mut sources,
+        &mut nodes,
+        &mut paints,
+        "ui",
+        1,
+        ctx,
+    )?;
     if action.is_some() {
         check_action_ui(&nodes)?;
     }
@@ -497,6 +570,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
         sources,
         settings,
         nodes,
+        paints,
         action,
         network,
     })
@@ -986,6 +1060,7 @@ fn build(
     v: &Value,
     sources: &mut [Source],
     nodes: &mut Vec<Node>,
+    paints: &mut Vec<Paint>,
     path: &str,
     depth: usize,
     ctx: Ctx,
@@ -1004,6 +1079,13 @@ fn build(
         .ok_or_else(|| format!("{path}: falta \"type\""))?;
     let idx = nodes.len();
     nodes.push(Node::Column(Vec::new())); // se reemplaza abajo
+    paints.push(Paint::default());
+    let color = v.get("color");
+    if color.is_some() && matches!(ty, "column" | "row" | "input" | "list") {
+        return Err(format!(
+            "{path}: \"color\" solo vale en \"text\", \"bar\" y \"ring\""
+        ));
+    }
     let node = match ty {
         "column" | "row" => {
             let list = v
@@ -1016,6 +1098,7 @@ fn build(
                     c,
                     sources,
                     nodes,
+                    paints,
                     &format!("{path}.children[{i}]"),
                     depth + 1,
                     Ctx {
@@ -1046,6 +1129,8 @@ fn build(
             };
             let tpl =
                 parse_template(value, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
+            paints[idx] = parse_paint(color, None, sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
             Node::Text { tpl, style }
         }
         "bar" => {
@@ -1054,10 +1139,11 @@ fn build(
                     "{path}: \"bar\" ocupa todo el ancho y no puede ir dentro de \"row\""
                 ));
             }
-            Node::Bar(
-                parse_num(v.get("value"), sources, ctx.settings)
-                    .map_err(|e| format!("{path}: {e}"))?,
-            )
+            let value = parse_num(v.get("value"), sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            paints[idx] = parse_paint(color, Some(value), sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            Node::Bar(value)
         }
         "ring" => {
             let value = parse_num(v.get("value"), sources, ctx.settings)
@@ -1071,6 +1157,8 @@ fn build(
                     parse_template(l, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?
                 }
             };
+            paints[idx] = parse_paint(color, Some(value), sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
             Node::Ring { value, label }
         }
         "input" | "list" if !ctx.action => {
@@ -1119,6 +1207,89 @@ fn build(
     };
     nodes[idx] = node;
     Ok(idx)
+}
+
+/// `color` de `text`, `bar` y `ring` (§3): un nombre, o un objeto con
+/// `default`, `from` (el campo que se mira; en `bar` y `ring`, si falta, su
+/// `value`) y `when` (reglas `above` / `below` con su `color`).
+fn parse_paint(
+    v: Option<&Value>,
+    own: Option<Num>,
+    sources: &mut [Source],
+    settings: &[Setting],
+) -> Result<Paint, String> {
+    const NAMES: &str = "\"accent\", \"good\", \"warn\", \"bad\" o \"muted\"";
+    let ink = |v: &Value, what: &str| -> Result<Ink, String> {
+        let s = v
+            .as_str()
+            .ok_or_else(|| format!("{what} debe ser {NAMES}"))?;
+        Ink::from_name(s).ok_or_else(|| format!("color \"{s}\" desconocido: {NEWER}"))
+    };
+    let obj = match v {
+        None => return Ok(Paint::default()),
+        Some(Value::String(_)) => {
+            return Ok(Paint {
+                base: ink(v.unwrap(), "\"color\"")?,
+                ..Paint::default()
+            });
+        }
+        Some(Value::Object(o)) => o,
+        Some(_) => {
+            return Err(format!(
+                "\"color\" debe ser {NAMES}, o un objeto con \"when\""
+            ));
+        }
+    };
+    let base = match obj.get("default") {
+        None => Ink::Default,
+        Some(d) => ink(d, "\"color.default\"")?,
+    };
+    let from = match obj.get("from") {
+        Some(f) => {
+            const FROM: &str = "\"color.from\" debe ser exactamente \"{{fuente.campo}}\"";
+            let f = f.as_str().ok_or(FROM)?;
+            match *parse_template(f.trim(), sources, settings)?.as_slice() {
+                [Seg::Var { src, field }] => Num::Var { src, field },
+                _ => return Err(FROM.into()),
+            }
+        }
+        None => own.ok_or("\"color\" con condiciones necesita \"from\" (el campo que se mira)")?,
+    };
+    let list = obj
+        .get("when")
+        .and_then(Value::as_array)
+        .filter(|l| (1..=MAX_RULES).contains(&l.len()))
+        .ok_or_else(|| format!("\"color.when\" debe ser una lista de 1 a {MAX_RULES} reglas"))?;
+    let mut when = Vec::with_capacity(list.len());
+    for (i, r) in list.iter().enumerate() {
+        let at = format!("\"color.when[{i}]\"");
+        let (above, n) = match (r.get("above"), r.get("below")) {
+            (Some(n), None) => (true, n),
+            (None, Some(n)) => (false, n),
+            _ => {
+                return Err(format!(
+                    "{at} necesita \"above\" o \"below\" (uno de los dos)"
+                ));
+            }
+        };
+        let n = n
+            .as_f64()
+            .filter(|n| n.abs() <= MAX_THRESHOLD)
+            .ok_or_else(|| format!("{at}: el umbral debe ser un número"))?;
+        let c = r
+            .get("color")
+            .ok_or_else(|| format!("{at} necesita \"color\""))?;
+        when.push(Rule {
+            above,
+            at: n as f32,
+            ink: ink(c, &format!("{at}.color"))?,
+        });
+    }
+    Ok(Paint {
+        base,
+        from: Some(from),
+        when,
+    })
 }
 
 /// `value` de `bar` y `ring`: un número de 0 a 100 o exactamente
@@ -1425,6 +1596,99 @@ mod tests {
     }
 
     /// Valida `value` de `bar` y `ring`, y dónde puede ir una barra.
+    #[test]
+    fn colors_and_conditions() {
+        let with_ui = |ui: &str| {
+            let start = SYSTEM.find("\"ui\"").unwrap();
+            format!("{}\"ui\": {ui}\n}}", &SYSTEM[..start])
+        };
+        let paint = |ui: &str| load(&with_ui(ui)).map(|w| w.paints[0].clone());
+        // Sin `color`, el de siempre; con un nombre, ese.
+        assert_eq!(
+            paint(r#"{"type":"bar","value":5}"#).unwrap(),
+            Paint::default()
+        );
+        assert_eq!(
+            paint(r#"{"type":"text","value":"x","color":"muted"}"#)
+                .unwrap()
+                .base,
+            Ink::Muted
+        );
+        // Una barra mira su propio valor si no dice `from`.
+        let bar = paint(
+            r#"{"type":"bar","value":"{{sys.cpu}}","color":{"when":[{"above":90,"color":"bad"},{"above":70,"color":"warn"}]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(bar.from, Some(Num::Var { .. })));
+        assert_eq!(bar.eval(95.0), Ink::Bad);
+        assert_eq!(bar.eval(90.0), Ink::Warn); // «pasa de 90»: 90 no cuenta
+        assert_eq!(bar.eval(75.0), Ink::Warn);
+        assert_eq!(bar.eval(34.0), Ink::Default);
+        assert_eq!(bar.eval(f32::NAN), Ink::Default); // sin dato
+        // Un texto mira cualquier campo, aunque no sea un porcentaje.
+        let text = paint(
+            r#"{"type":"text","value":"{{sys.mem_mb}} MB","color":{"from":"{{sys.mem_mb}}","default":"good","when":[{"below":1024,"color":"bad"}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(text.eval(512.0), Ink::Bad);
+        assert_eq!(text.eval(4096.0), Ink::Good);
+        let bad = [
+            (r#"{"type":"bar","value":5,"color":"red"}"#, "desconocido"),
+            (
+                r##"{"type":"bar","value":5,"color":"#FF0000"}"##,
+                "desconocido",
+            ),
+            (r#"{"type":"bar","value":5,"color":3}"#, "accent"),
+            (
+                r#"{"type":"column","color":"bad","children":[]}"#,
+                "solo vale",
+            ),
+            (
+                r#"{"type":"text","value":"x","color":{"when":[{"above":1,"color":"bad"}]}}"#,
+                "from",
+            ),
+            (r#"{"type":"bar","value":5,"color":{"when":[]}}"#, "1 a 8"),
+            (r#"{"type":"bar","value":5,"color":{}}"#, "1 a 8"),
+            (
+                r#"{"type":"bar","value":5,"color":{"when":[{"color":"bad"}]}}"#,
+                "above",
+            ),
+            (
+                r#"{"type":"bar","value":5,"color":{"when":[{"above":1,"below":2,"color":"bad"}]}}"#,
+                "above",
+            ),
+            (
+                r#"{"type":"bar","value":5,"color":{"when":[{"above":"9","color":"bad"}]}}"#,
+                "umbral",
+            ),
+            (
+                r#"{"type":"bar","value":5,"color":{"when":[{"above":9}]}}"#,
+                "color",
+            ),
+            (
+                r#"{"type":"bar","value":5,"color":{"when":[{"above":9,"color":"pink"}]}}"#,
+                "desconocido",
+            ),
+            (
+                r#"{"type":"bar","value":5,"color":{"from":"{{sys.cpu}}%","when":[{"above":9,"color":"bad"}]}}"#,
+                "from",
+            ),
+            (
+                r#"{"type":"bar","value":5,"color":{"from":"{{sys.gpu}}","when":[{"above":9,"color":"bad"}]}}"#,
+                "campo",
+            ),
+        ];
+        for (ui, msg) in bad {
+            let e = load(&with_ui(ui)).unwrap_err();
+            assert!(e.contains(msg), "{ui}: {e}");
+        }
+        let nine = format!(
+            r#"{{"type":"bar","value":5,"color":{{"when":[{}]}}}}"#,
+            [r#"{"above":1,"color":"bad"}"#; MAX_RULES + 1].join(",")
+        );
+        assert!(load(&with_ui(&nine)).unwrap_err().contains("1 a 8"));
+    }
+
     #[test]
     fn bar_and_ring_limits() {
         let with_ui = |ui: &str| {
