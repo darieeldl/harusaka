@@ -84,9 +84,12 @@ let zones = null;  // [{ id, display }] de Windows, al pedirlas la primera vez
 
 // --- Páginas ----------------------------------------------------------------
 
+const PAGES = ["explorar", "instalados", "mis", "ajustes"];
+
 function page() {
   const p = location.hash.slice(1);
-  return ["galeria", "mis", "ajustes"].includes(p) ? p : "mis";
+  if (p === "galeria") return "instalados";  // el nombre de antes
+  return PAGES.includes(p) ? p : "mis";
 }
 
 function render() {
@@ -96,12 +99,13 @@ function render() {
     else a.removeAttribute("aria-current");
   }
   $("page-offline").hidden = !offline;
-  for (const p of ["galeria", "mis", "ajustes"]) $("page-" + p).hidden = offline || !state || p !== current;
+  for (const p of PAGES) $("page-" + p).hidden = offline || !state || p !== current;
   renderStatus();
   if (offline || !state) return;
   const actions = state.widgets.filter((w) => w.hotkey).length;
   $("nav-count").textContent = String(state.copies.length + actions);
-  if (current === "galeria") renderGallery();
+  if (current === "explorar") renderExplore();
+  if (current === "instalados") renderGallery();
   if (current === "mis") renderMine();
   if (current === "ajustes") renderSettings();
 }
@@ -122,7 +126,150 @@ function renderStatus() {
   s.append(el("br"), "Studio no gasta nada cerrado.");
 }
 
-// --- Galería ----------------------------------------------------------------
+// --- Explorar -----------------------------------------------------------------
+
+// El catálogo de la comunidad. Lo descarga Studio (Rust) al abrir la página
+// por primera vez; las vistas previas llegan por «explore/<id>.png».
+const CATALOG_REPO = "https://github.com/darieeldl/harusaka-widgets";
+let catalog = null;         // { widgets }
+let catalogError = null;    // texto, si no se pudo cargar
+let catalogLoading = false;
+let exploreFilter = "all";
+const getting = new Set();  // id que se están descargando o instalando
+const getErrors = {};       // id → error de la última instalación
+
+function loadCatalog() {
+  if (catalogLoading) return;
+  catalogLoading = true;
+  catalogError = null;
+  send({ cmd: "catalog" });
+}
+
+Object.assign(window.hk, {
+  catalog(c) {
+    catalog = c;
+    catalogLoading = false;
+    if (page() === "explorar") render();
+  },
+  catalogError(msg) {
+    catalogError = msg;
+    catalogLoading = false;
+    if (page() === "explorar") render();
+  },
+  // Terminó una instalación (instalada, cancelada en la confirmación o con
+  // un error). Si se instaló, Harusaka recarga y llega un estado nuevo.
+  got(id, error) {
+    getting.delete(id);
+    if (error) getErrors[id] = error;
+    else delete getErrors[id];
+    if (page() === "explorar") render();
+  },
+});
+
+// «1.2.10» → [1, 2, 10]; compara como el catálogo (x.y.z).
+const ver = (v) => String(v ?? "").split(".").map((n) => parseInt(n, 10) || 0);
+function newer(a, b) {
+  const x = ver(a), y = ver(b);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+  return false;
+}
+
+const installedOf = (id) => state?.widgets.find((w) => w.id === id);
+
+function exploreEmpty(...content) {
+  const box = $("explore-empty");
+  box.replaceChildren(...content);
+  box.hidden = content.length === 0;
+}
+
+function renderExplore() {
+  if (!catalog && !catalogError) loadCatalog();
+  const grid = $("explore");
+  grid.replaceChildren();
+  if (!catalog) {
+    $("explore-art").replaceChildren();
+    if (catalogError) {
+      exploreEmpty(
+        el("p", { text: `No se pudo cargar el catálogo: ${catalogError}.` }),
+        el("button", { class: "btn", text: "Reintentar", onclick: () => { loadCatalog(); render(); } }));
+    } else {
+      exploreEmpty(el("p", { text: "Cargando el catálogo…" }));
+    }
+    return;
+  }
+  const list = catalog.widgets;
+  // En la portada, el primero que aún no tienes (o el primero).
+  const featured = list.find((w) => w.preview && !installedOf(w.id)) || list.find((w) => w.preview);
+  $("explore-art").replaceChildren(...(featured ? [explorePreview(featured)] : []));
+
+  const q = fold($("explore-search").value.trim());
+  let shown = 0;
+  list.forEach((w, i) => {
+    const have = installedOf(w.id);
+    if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
+    if (exploreFilter === "desk" && w.action) return;
+    if (exploreFilter === "action" && !w.action) return;
+    if (exploreFilter === "net" && !w.network.length) return;
+    if (exploreFilter === "new" && have) return;
+    shown++;
+    grid.append(exploreCard(w, have, i));
+  });
+  if (!list.length) exploreEmpty(el("p", { text: "El catálogo todavía está vacío." }));
+  else if (!shown) exploreEmpty(el("p", { text: "Ningún widget coincide con la búsqueda." }));
+  else exploreEmpty();
+}
+
+function explorePreview(w) {
+  if (!w.preview) return el("span", { class: "noart", text: w.name });
+  const img = el("img", { src: "explore/" + encodeURIComponent(w.id) + ".png", alt: "", loading: "lazy" });
+  img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: w.name })));
+  return img;
+}
+
+function exploreCard(w, have, i) {
+  const sub = [];
+  if (w.author) sub.push(`De ${w.author}` + (w.license ? ` · ${w.license}` : ""));
+  sub.push(w.action ? "Acceso rápido, con su atajo de teclado" : "Para el escritorio");
+  sub.push(w.network.length ? "Se conecta a " + w.network.join(", ") : "No se conecta a internet");
+
+  const busy = getting.has(w.id);
+  const update = have && newer(w.version, have.version);
+  let button;
+  if (busy) {
+    button = el("button", { class: "btn small", text: "Instalando…", disabled: true });
+  } else if (have && !update) {
+    button = el("span", { class: "installed", text: "Instalado", title: `Versión ${have.version}` });
+  } else {
+    button = el("button", {
+      class: "btn small primary",
+      text: update ? "Actualizar" : "Instalar",
+      title: update ? `De la ${have.version} a la ${w.version}` : `Versión ${w.version}`,
+      onclick: () => {
+        getting.add(w.id);
+        delete getErrors[w.id];
+        send({ cmd: "get", id: w.id });
+        render();
+      },
+    });
+  }
+
+  const links = [];
+  if (w.homepage) links.push(el("button", { class: "link", text: "Página del widget", title: w.homepage, onclick: () => send({ cmd: "open", url: w.homepage }) }));
+  if (w.source) links.push(el("button", { class: "link", text: "Ver en el catálogo", title: w.source, onclick: () => send({ cmd: "open", url: w.source }) }));
+
+  return el("article", { class: "card" },
+    el("div", { class: "card-art alt" + (i % 4) }, explorePreview(w)),
+    el("div", { class: "card-body" },
+      el("div", { class: "card-info" },
+        el("h3", { text: w.name }),
+        w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
+        ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
+      button),
+    getErrors[w.id] ? el("div", { class: "card-error", text: "No se pudo instalar: " + getErrors[w.id] }) : null,
+    links.length ? el("div", { class: "card-foot" }, ...links) : null);
+}
+
+// --- Instalados ----------------------------------------------------------------
 
 function renderGallery() {
   const q = $("gallery-search").value.trim().toLocaleLowerCase("es");
@@ -354,7 +501,7 @@ function renderPanel() {
   const c = selected && state.copies.find((x) => x.copy === selected.copy && x.widget === selected.widget);
   const w = c && widgetOf(c.widget);
   if (!w) {
-    panel.append(el("div", { class: "note", text: "No hay widgets en el escritorio. Añade uno desde la Galería." }));
+    panel.append(el("div", { class: "note", text: "No hay widgets en el escritorio. Añade uno desde Instalados o Explorar." }));
     return;
   }
   const copies = copiesOf(w.folder);
@@ -822,6 +969,17 @@ window.addEventListener("DOMContentLoaded", () => {
     $(id).addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
   }
   $("gallery-search").addEventListener("input", renderGallery);
+  $("explore-search").addEventListener("input", renderExplore);
+  $("propose").addEventListener("click", () => send({ cmd: "open", url: CATALOG_REPO + "#proponer-un-widget" }));
+  for (const b of document.querySelectorAll("#explore-filters .chip")) {
+    b.addEventListener("click", () => {
+      exploreFilter = b.dataset.filter;
+      for (const o of document.querySelectorAll("#explore-filters .chip")) {
+        o.setAttribute("aria-pressed", o === b ? "true" : "false");
+      }
+      renderExplore();
+    });
+  }
   for (const b of document.querySelectorAll("#filters .chip")) {
     b.addEventListener("click", () => {
       filter = b.dataset.filter;

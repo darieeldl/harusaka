@@ -64,7 +64,7 @@ h1 { margin: 0; font-size: 28px; font-weight: 600; flex: 1 1 auto; }
 .search { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: 6px; background: #2b2b30; border: 1px solid var(--line2); flex: 0 1 320px; }
 .search input { border: 0; background: transparent; outline: none; width: 100%; }
 
-/* Galería */
+/* Instalados y Explorar */
 .featured { display: flex; flex-wrap: wrap; gap: 32px; align-items: center; padding: 26px 30px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
 .featured-text { flex: 1 1 320px; }
 .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
@@ -94,6 +94,11 @@ h1 { margin: 0; font-size: 28px; font-weight: 600; flex: 1 1 auto; }
 .card-foot { padding: 0 14px 12px; display: flex; gap: 12px; }
 .noart { color: var(--muted); font-size: 13px; }
 .empty { color: var(--muted); }
+/* Explorar */
+.installed { flex: none; font-size: 13px; color: var(--muted); padding: 0 4px; }
+.installed::before { content: "✓ "; color: var(--accent); }
+.card-error { padding: 0 14px 10px; font-size: 12px; color: var(--danger); line-height: 1.4; }
+#explore-empty p { margin: 0 0 12px; }
 
 /* Mis widgets */
 .check { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; font-size: 13px; color: var(--soft); }
