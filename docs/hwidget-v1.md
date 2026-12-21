@@ -380,12 +380,25 @@ cuando vence alguna.
 | Proveedor   | Campos                                                                      | Intervalo mínimo |
 |-------------|-----------------------------------------------------------------------------|------------------|
 | `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows) | 1 s |
-| `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). | 1 s |
+| `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Desde Harusaka 0.11.0: `battery`\* (carga de la batería, %), `battery_min` (minutos que le quedan), `plugged` (1 si está enchufado, 0 si no), `charging` (1 si está cargando, 0 si no), `net_down` y `net_up` (velocidad de bajada y de subida, KB/s). | 1 s |
 | `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
 | `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. | por evento (al abrir) |
 
 \* Campo porcentual (0–100): puede alimentar `bar` y `ring`. Como texto, todos
 los campos de `system` son enteros sin decimales.
+
+Batería y red, en detalle:
+
+- En un equipo sin batería (de sobremesa), `battery` y `battery_min` no tienen
+  dato (se ven como `–`), `plugged` es 1 y `charging` es 0. `battery_min`
+  tampoco tiene dato mientras Windows no lo calcula (p. ej. enchufado).
+- `plugged` y `charging` valen 1 o 0 para usarlos en condiciones de `color`
+  (§3) o en la ruta de una imagen: `"assets/bateria-{{sys.charging}}.png"`.
+- `net_down` y `net_up` suman las interfaces físicas conectadas (Wi-Fi,
+  Ethernet); las virtuales (VPN, Hyper-V) no, porque su tráfico ya pasa por
+  una física. Son la media desde la lectura anterior, así que con `every`
+  más largo, más suave. La primera lectura no tiene dato.
+- El motor solo lee la batería y la red si algún widget usa esos campos.
 
 Los proveedores se **comparten entre widgets**: todas las fuentes `time` con el
 mismo `every` leen un único proveedor, y todas las fuentes `system` leen una
@@ -618,7 +631,6 @@ añadido (§8), y cambiar antes de llegar:
   `grid`, `sparkline` (línea a partir de una serie de números) y `heatmap`
   (cuadrícula de intensidades).
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
-- Proveedor `system`: batería y red.
 - Ajustes en los widgets de acción, y otros widgets de acción (notas
   rápidas).
 - Textos traducidos según el idioma de Windows.

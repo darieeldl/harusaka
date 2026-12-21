@@ -121,6 +121,8 @@ pub struct Source {
     pub every_ms: u32,
     /// Lo usa al menos un componente; si no, el proveedor no se arranca.
     pub used: bool,
+    /// Qué campos usa (bit `i` = campo `i`): `system` solo lee lo que se usa.
+    pub fields: u64,
     /// Qué pedir y qué campos sacar, solo con `http-json`.
     pub http: Option<HttpSpec>,
     /// Con `time`, el ajuste (de tipo `zone`) que da la zona horaria de
@@ -538,6 +540,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 provider,
                 every_ms,
                 used: false,
+                fields: 0,
                 http,
                 zone,
             });
@@ -1461,6 +1464,7 @@ fn parse_template(
             format!("\"{src_name}\" no tiene el campo \"{field_name}\"{has}")
         })?;
         sources[src].used = true;
+        sources[src].fields |= 1u64.checked_shl(field as u32).unwrap_or(0);
         out.push(Seg::Var { src, field });
         rest = &after[close + 2..];
     }
