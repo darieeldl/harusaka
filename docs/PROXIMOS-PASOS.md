@@ -139,17 +139,21 @@ Harusaka base sigue siendo la idea original: instalas y hay widgets ligeros y se
 
 | Clase | Qué puede usar |
 |---|---|
-| **0 · Sistema** | Los oficiales de Harusaka (`dev.harusaka.`). |
-| **1 · Básicos** | Solo dibujar: textos, barras, anillos (y lo que se añada: imágenes del propio paquete, colores…), hora y datos del sistema. Sin red ni nada del equipo. |
-| **2 · Conectados** | Lo de la 1 y red a los dominios declarados (lo de hoy: confirmación con la lista al instalar). |
-| **3 · Locales** | Lo de la 2 y datos del equipo: scripts del usuario, archivos, música… |
-| **4 · Sin límites** | Código propio en un proceso aparte, con un lienzo; aislado, con límites, y Harusaka enseña cuánto gasta y deja cerrarlo. |
+| **1 · Básicos** | Dibujar (textos, barras, anillos y lo que se añada: imágenes del propio paquete, colores…) y los datos que da Harusaka, solo de lectura: hora, sistema, batería, red, la música que suena. Sin internet ni nada más del equipo. |
+| **2 · Conectados** | Lo de la 1 e internet, solo a los dominios declarados (lo de hoy: confirmación con la lista al instalar). |
+| **3 · Tu equipo** | Lo de la 2 y ejecutar programas o scripts del usuario, o leer archivos que él elija. |
+| **4 · Código propio** | Lo de la 3 y código propio en un proceso aparte, con un lienzo; aislado, con límites, y Harusaka enseña cuánto gasta y deja cerrarlo. |
 
-- **Por defecto, Harusaka llega limitado a las clases 0, 1 y 2.** Las 3 y 4 solo se habilitan si el usuario las activa (Studio > Ajustes), y cada widget pide su permiso.
+- **«Oficial» es un sello aparte**, no una clase: lo llevan los widgets hechos por Harusaka (`dev.harusaka.`), sean de la clase que sean (el clima oficial es clase 2). Así la clase siempre dice lo mismo: cuánto acceso pide.
+- **La clase mide el permiso, no el gasto.** El gasto real de cada widget se enseña aparte (ver «Sugerencias»: peso de cada widget en Instalados).
+
+- **Por defecto, Harusaka llega limitado a las clases 1 y 2.** Las 3 y 4 solo se habilitan si el usuario las activa (Studio > Ajustes), y cada widget pide su permiso.
 - **La clase la calcula el motor** a partir de lo que usa el `widget.json`; el autor no la declara, así que no puede mentir sobre ella.
 - **En Explorar e Instalados se ve la clase de cada widget**, con filtro. Los de clase 3 y 4 no se enseñan como bloqueados: se sabe que piden permisos más delicados o gastan más. Al instalar uno sin la clase habilitada, Harusaka explica qué pide y ofrece habilitarla.
-- En las clases 0 a 2 la seguridad la garantiza el motor; en la 3 y la 4, el permiso explícito del usuario (como al instalar cualquier programa). El aislamiento de la 4 protege a Harusaka y su ligereza, no es una garantía total.
-- Orden: (1) etiquetar las clases 0–2, que son lo que ya existe; (2) ampliar la 1 y la 2 con piezas nuevas (imágenes, colores por elemento, condiciones sencillas); (3) las clases 3 y 4 más adelante. La 4 cambia una regla de `CLAUDE.md` (procesos que quedan en marcha aparte de `harusaka.exe`): se cambia cuando se empiece, no antes.
+- En las clases 1 y 2 la seguridad la garantiza el motor; en la 3 y la 4, el permiso explícito del usuario (como al instalar cualquier programa). El aislamiento de la 4 protege a Harusaka y su ligereza, no es una garantía total.
+- **Encaje con `CLAUDE.md`** (revisado el 21-12-2026): las clases 1 y 2 son lo de hoy. La 3 cabe sin cambiar reglas si cada script corre como un proceso hijo de corta vida que entrega su resultado y sale, como `--fetch`. La 4 choca con tres reglas (un solo proceso residente, sin scripts, CPU en reposo ≈ 0): necesita una excepción escrita, que el gasto de esos procesos se cuente y se enseñe aparte del de Harusaka, y que el presupuesto del residente no cambie.
+- **Riesgos con la comunidad:** un widget de clase 3 o 4 compartido es, en la práctica, un programa; y de tanto pedir permisos, la gente acaba aceptando sin leer. Propuesta: Explorar distribuye al principio solo las clases 1 y 2, y las 1 y 2 se amplían para que casi nadie necesite las 3 y 4.
+- Orden: (1) etiquetar las clases 1 y 2 y el sello «Oficial», que son lo que ya existe; (2) ampliar la 1 y la 2 con piezas nuevas (imágenes, colores por elemento, condiciones sencillas); (3) las clases 3 y 4 más adelante. La 4 cambia una regla de `CLAUDE.md` (procesos que quedan en marcha aparte de `harusaka.exe`): se cambia cuando se empiece, no antes.
 
 ## Siguiente (opciones para elegir)
 - **Más widgets** (paso grande A), propuesto en este orden (20-12-2026); el aspecto ya está decidido:
