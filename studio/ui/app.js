@@ -46,6 +46,7 @@ window.hk = {
     state = s;
     memory = mem;
     offline = false;
+    if (state.color) applyColor(state.color);
     if (pending) {
       const c = state.copies.find((c) => c.widget === pending.widget && c.copy === pending.copy);
       if (c) {
@@ -889,7 +890,76 @@ function parsePlaces(data) {
 
 // --- Ajustes ----------------------------------------------------------------
 
+// --- Color de Harusaka ---------------------------------------------------------
+
+const PALETTE = [
+  ["#E0709A", "Sakura"], ["#F2836B", "Coral"], ["#E9B44C", "Ámbar"], ["#4FC9A4", "Menta"],
+  ["#4DB2EC", "Cielo"], ["#9B8CF2", "Lavanda"], ["#C97FE0", "Glicina"], ["#D8D8DE", "Perla"],
+];
+// Fondo de los widgets (el tinte oscuro del panel), para avisar si el color
+// casi no se ve sobre él.
+const WIDGET_BG = "#14171C";
+const INK_DARK = "#1A1A1E";
+const INK_LIGHT = "#FFFFFF";
+
+function luminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  return 0.2126 * lin(n >> 16 & 255) + 0.7152 * lin(n >> 8 & 255) + 0.0722 * lin(n & 255);
+}
+
+function contrast(a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
+// El texto sobre el color: oscuro o blanco, el que más se lea.
+const inkFor = (hex) => contrast(hex, INK_DARK) >= contrast(hex, INK_LIGHT) ? INK_DARK : INK_LIGHT;
+
+function applyColor(hex) {
+  const root = document.documentElement.style;
+  root.setProperty("--accent", hex);
+  root.setProperty("--accent-ink", inkFor(hex));
+}
+
+function renderColor() {
+  const current = state.color.toUpperCase();
+  const custom = !PALETTE.some(([hex]) => hex === current);
+  const choose = (hex) => { if (hex.toUpperCase() !== current) send({ cmd: "color", value: hex.toUpperCase() }); };
+  const picker = el("input", {
+    type: "color", id: "color-picker", class: "sr", value: current.toLowerCase(), tabindex: "-1",
+    oninput: (e) => applyColor(e.target.value),
+    onchange: (e) => choose(e.target.value),
+  });
+  $("swatches").replaceChildren(
+    ...PALETTE.map(([hex, name]) => {
+      const b = el("button", {
+        class: "swatch", title: hex === state.default_color ? `${name} (predeterminado)` : name,
+        "aria-label": name, "aria-pressed": hex === current ? "true" : "false",
+        onclick: () => choose(hex),
+      });
+      b.style.setProperty("--c", hex);
+      return b;
+    }),
+    (() => {
+      const b = el("button", {
+        class: "btn small custom", "aria-pressed": custom ? "true" : "false",
+        text: custom ? `Personalizado ${current}` : "Personalizado…",
+        onclick: () => picker.click(),
+      });
+      if (custom) b.style.setProperty("--c", current);
+      return b;
+    })(),
+    picker);
+  const low = contrast(current, WIDGET_BG) < 3;
+  $("color-sub").textContent = low
+    ? "Este color casi no se ve sobre el fondo de los widgets: las barras y los anillos se leerán mal."
+    : "Barras, anillos, el buscador y Studio. El logo no cambia.";
+  $("color-sub").classList.toggle("warn", low);
+}
+
 function renderSettings() {
+  renderColor();
   $("lock2").checked = state.locked;
   $("autostart").checked = !!state.autostart;
   $("dir").textContent = state.dir ?? "—";

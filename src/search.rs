@@ -49,20 +49,11 @@ const SEARCH_BG: D2D1_COLOR_F = D2D1_COLOR_F {
     b: 0.11,
     a: 0.94,
 };
-const SELECTED: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.91,
-    g: 0.38,
-    b: 0.55,
-    a: 0.28,
-};
-/// Fondo del texto seleccionado: el mismo rosa que la fila elegida, más
-/// visible.
-const HIGHLIGHT: D2D1_COLOR_F = D2D1_COLOR_F {
-    r: 0.91,
-    g: 0.38,
-    b: 0.55,
-    a: 0.5,
-};
+/// Alfa del color de Harusaka en la fila elegida.
+const SELECTED_ALPHA: f32 = 0.28;
+/// Alfa del fondo del texto seleccionado: el mismo color que la fila
+/// elegida, más visible.
+const HIGHLIGHT_ALPHA: f32 = 0.5;
 /// Pista en la fila elegida de recientes.
 const FORGET_HINT: &str = "Supr: quitar";
 /// Caracteres de la búsqueda, como máximo.
@@ -210,8 +201,9 @@ impl Search {
             // A partir de aquí, `Drop` destruye la ventana ante un error.
             let rt = &c.t.rt;
             let bg = rt.CreateSolidColorBrush(&SEARCH_BG, None)?;
-            let selected = rt.CreateSolidColorBrush(&SELECTED, None)?;
-            let highlight = rt.CreateSolidColorBrush(&HIGHLIGHT, None)?;
+            let selected = rt.CreateSolidColorBrush(&crate::view::accent(SELECTED_ALPHA), None)?;
+            let highlight =
+                rt.CreateSolidColorBrush(&crate::view::accent(HIGHLIGHT_ALPHA), None)?;
             let recent_path = apps::recent_path().filter(|_| max.is_some());
             let recent = recent_path
                 .as_deref()

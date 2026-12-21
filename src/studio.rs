@@ -102,6 +102,8 @@ pub enum Command {
         copy: usize,
         widget: String,
     },
+    /// El color de Harusaka, 0xRRGGBB (de `"#RRGGBB"`).
+    Color(u32),
 }
 
 pub fn parse_command(data: &[u8]) -> Option<Command> {
@@ -157,6 +159,7 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
                 Some(a) => a.as_bool()?,
             },
         },
+        "color" => Command::Color(crate::desk::parse_color(v.get("value")?.as_str()?)?),
         "same-opacity" => Command::SameOpacity {
             on: v.get("on")?.as_bool()?,
             copy: index("copy")?,
@@ -342,7 +345,13 @@ mod tests {
                 widget: "system".into()
             })
         );
+        assert_eq!(
+            p(r##"{"cmd": "color", "value": "#4DB2EC"}"##),
+            Some(Command::Color(0x4DB2EC))
+        );
         for bad in [
+            r#"{"cmd": "color", "value": "azul"}"#,
+            r#"{"cmd": "color", "value": 5091052}"#,
             r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 101}"#,
             r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 4.5}"#,
             r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 40, "all": 1}"#,
