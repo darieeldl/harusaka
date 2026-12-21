@@ -93,6 +93,13 @@ fn parse_widget(w: &Value) -> Option<(Entry, Value)> {
     let homepage = text("homepage", 300).filter(|u| is_web_link(u));
     let source = text("source", 300).filter(|u| u.starts_with(REPO) && is_web_link(u));
     let discussion = text("discussion", 300).filter(|u| is_discussion(u));
+    // Los votos (⬆) de su hilo, que el catálogo copia una vez al día. Sin un
+    // hilo válido no hay votos que enseñar.
+    let votes = w
+        .get("votes")
+        .and_then(Value::as_u64)
+        .filter(|n| discussion.is_some() && *n <= 10_000_000)
+        .unwrap_or(0);
     let network: Vec<String> = w
         .get("network")
         .and_then(Value::as_array)
@@ -124,6 +131,7 @@ fn parse_widget(w: &Value) -> Option<(Entry, Value)> {
         "homepage": homepage,
         "source": source,
         "discussion": discussion,
+        "votes": votes,
         "size": size,
         "action": w.get("action").and_then(Value::as_bool).unwrap_or(false),
         "network": network,
@@ -313,6 +321,7 @@ mod tests {
             "preview": format!("{ASSETS}{id}-1.0.1.png"),
             "source": format!("{REPO}/tree/main/widgets/{id}"),
             "discussion": format!("{REPO}/discussions/7"),
+            "votes": 12,
             "package": {
                 "url": format!("{ASSETS}{id}-1.0.1.hwidget"),
                 "sha256": "baf06a3481e2a05e011badccf9cbb4e2f7db549b052d2ef296bc323b41ece81b",
@@ -333,6 +342,7 @@ mod tests {
         assert_eq!(page[0]["name"], "Clock");
         assert_eq!(page[0]["network"][0], "api.open-meteo.com");
         assert_eq!(page[0]["discussion"], format!("{REPO}/discussions/7"));
+        assert_eq!(page[0]["votes"], 12);
         assert_eq!(entries[0].sha256[0], 0xba);
     }
 
@@ -358,10 +368,12 @@ mod tests {
         w["preview"] = json!("https://evil.example/p.png");
         w["homepage"] = json!("javascript:alert(1)");
         w["discussion"] = json!("https://github.com/otro/repo/discussions/7");
+        w["votes"] = json!(-3);
         let (e, page) = parse_widget(&w).unwrap();
         assert!(e.preview.is_none());
         assert_eq!(page["homepage"], Value::Null);
         assert_eq!(page["discussion"], Value::Null);
+        assert_eq!(page["votes"], 0);
         for bad in [
             "/discussions/",
             "/discussions/7?x",
