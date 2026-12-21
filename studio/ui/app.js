@@ -214,7 +214,10 @@ function renderExplore() {
 
   const q = fold($("explore-search").value.trim());
   let shown = 0;
-  list.forEach((w, i) => {
+  // «Más votados»: todos, de más a menos votos (a igualdad, el orden del índice).
+  const order = exploreFilter === "top" ? [...list].sort((a, b) => b.votes - a.votes) : list;
+  order.forEach((w) => {
+    const i = list.indexOf(w);
     const have = installedOf(w.id);
     if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
     if (exploreFilter === "desk" && w.action) return;
@@ -273,7 +276,12 @@ function exploreCard(w, have, i) {
     el("div", { class: "card-art alt" + (i % 4) }, explorePreview(w)),
     el("div", { class: "card-body" },
       el("div", { class: "card-info" },
-        el("h3", { text: w.name }),
+        // Los votos (⬆) de su hilo en GitHub; sin votos, nada (ni «0»).
+        w.votes > 0
+          ? el("div", { class: "card-title" },
+              el("h3", { text: w.name }),
+              el("span", { class: "votes", text: String(w.votes), title: `${w.votes} ${w.votes === 1 ? "voto" : "votos"} en GitHub` }))
+          : el("h3", { text: w.name }),
         w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
         ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
       button),
