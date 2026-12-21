@@ -37,9 +37,37 @@ pub struct Staged {
     staging: PathBuf,
     /// Carpeta donde quedará: la del mismo `id` si ya estaba instalado.
     target: PathBuf,
-    /// Nombre y versión de lo que se sustituye, si había algo.
-    pub previous: Option<(String, String)>,
+    /// Lo que se sustituye, si había algo que se pudo leer.
+    pub previous: Option<Previous>,
     done: bool,
+}
+
+/// El widget instalado con el mismo `id` que el paquete.
+#[derive(Debug, PartialEq)]
+pub struct Previous {
+    pub name: String,
+    pub version: String,
+    pub network: Vec<String>,
+}
+
+impl Staged {
+    /// Una versión más nueva del mismo widget que no pide sitios de internet
+    /// que el instalado no tuviera: se puede actualizar sin preguntar
+    /// (`--install <archivo> --update`, desde Studio). Lo demás, siempre con
+    /// la confirmación.
+    pub fn is_plain_update(&self) -> bool {
+        let Some(old) = &self.previous else {
+            return false;
+        };
+        let newer = match (
+            crate::catalog::version(&self.widget.version),
+            crate::catalog::version(&old.version),
+        ) {
+            (Some(new), Some(old)) => new > old,
+            _ => false,
+        };
+        newer && self.widget.network.iter().all(|d| old.network.contains(d))
+    }
 }
 
 impl Drop for Staged {
@@ -103,7 +131,7 @@ impl Staged {
 /// Carpeta de `widgets` que ya tiene un widget con este `id`, con su nombre
 /// y versión. Los widgets que no se pueden leer no cuentan, salvo que su
 /// carpeta se llame exactamente como el `id`.
-fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<(String, String)>)> {
+fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<Previous>)> {
     let entries = std::fs::read_dir(widgets).ok()?;
     let mut same_name = None;
     for e in entries.filter_map(|e| e.ok()) {
@@ -114,7 +142,12 @@ fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<(String, 
         if let Ok(w) = library::read_widget(&dir.join("widget.json"))
             && w.id == id
         {
-            return Some((dir, Some((w.name, w.version))));
+            let previous = Previous {
+                name: w.name,
+                version: w.version,
+                network: w.network,
+            };
+            return Some((dir, Some(previous)));
         }
         if dir.file_name().is_some_and(|n| n == id) {
             same_name = Some((dir, None));
@@ -273,6 +306,8 @@ fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
 pub const INSTALL_FLAG: &str = "--install";
 /// Valida un paquete sin instalarlo, para el catálogo de «Explorar».
 pub const CHECK_FLAG: &str = "--check";
+/// Tras `--install <archivo>`: actualizar sin preguntar si no hay permisos nuevos.
+pub const UPDATE_FLAG: &str = "--update";
 
 /// Proceso hijo `--check <paquete>`: comprueba el paquete exactamente como al
 /// instalarlo (descomprimiéndolo en una carpeta temporal propia, que borra al
@@ -333,13 +368,16 @@ pub fn spawn_install() {
 
 /// Proceso hijo `--install [archivo]` (también al abrir un `.hwidget` con
 /// Harusaka): elige el archivo si no viene, lo comprueba, pide confirmación,
-/// lo instala y avisa al residente para que recargue (o lo arranca).
-pub fn install_ui(path: Option<PathBuf>) {
+/// lo instala y avisa al residente para que recargue (o lo arranca). Con
+/// `update` (`--update`, de Studio al actualizar desde el catálogo), sin
+/// confirmación si es una actualización sin permisos nuevos (ver
+/// [`Staged::is_plain_update`]).
+pub fn install_ui(path: Option<PathBuf>, update: bool) {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let Some(pkg) = path.or_else(pick_file) else {
         return; // cancelado
     };
-    match install_with_dialogs(&pkg) {
+    match install_with_dialogs(&pkg, update) {
         Ok(Some(text)) => {
             message(&text, MB_ICONINFORMATION);
         }
@@ -353,14 +391,19 @@ pub fn install_ui(path: Option<PathBuf>) {
 
 /// Instala `pkg` tras confirmarlo. Devuelve el aviso final, si hace falta
 /// alguno (los widgets de escritorio se ven al aparecer; los de acción, no).
-fn install_with_dialogs(pkg: &Path) -> Result<Option<String>, String> {
+fn install_with_dialogs(pkg: &Path, update: bool) -> Result<Option<String>, String> {
     use windows::Win32::UI::WindowsAndMessaging::*;
     let widgets = library::default_dir()?;
     std::fs::create_dir_all(&widgets).map_err(|e| format!("{}:\n{e}", widgets.display()))?;
     let staged = prepare(pkg, &widgets)?;
+    if update && staged.is_plain_update() {
+        staged.commit()?;
+        notify_resident();
+        return Ok(None);
+    }
     let w = &staged.widget;
     let replaces = match &staged.previous {
-        Some((name, version)) => format!("\n\nSustituye a «{name}» {version}, ya instalado."),
+        Some(p) => format!("\n\nSustituye a «{}» {}, ya instalado.", p.name, p.version),
         None => String::new(),
     };
     // El crédito del autor, siempre visible; la descripción, si la hay.
@@ -677,7 +720,12 @@ mod tests {
         );
 
         let staged = prepare(&pkg, &widgets).unwrap();
-        assert_eq!(staged.previous, Some(("Clock".into(), "1.0.1".into())));
+        let previous = staged.previous.as_ref().unwrap();
+        assert_eq!(
+            (previous.name.as_str(), previous.version.as_str()),
+            ("Clock", "1.0.1")
+        );
+        assert!(staged.is_plain_update(), "más nueva y sin permisos nuevos");
         let dir = staged.commit().unwrap();
         assert_eq!(dir, widgets.join("clock"));
         let w = library::read_widget(&dir.join("widget.json")).unwrap();
@@ -696,6 +744,46 @@ mod tests {
         assert!(!widgets.join("dev.autor.otro").exists());
         let dir = prepare(&pkg, &widgets).unwrap().commit().unwrap();
         assert_eq!(dir, widgets.join("dev.autor.otro"));
+    }
+
+    /// Actualizar sin preguntar solo con una versión más nueva y sin sitios
+    /// de internet nuevos.
+    #[test]
+    fn plain_updates() {
+        let t = Tmp::new("plain");
+        let widgets = t.0.join("widgets");
+        std::fs::create_dir_all(widgets.join("clock")).unwrap();
+        std::fs::write(widgets.join("clock/widget.json"), CLOCK).unwrap();
+        let pkg = t.0.join("reloj.hwidget");
+        let plain = |json: &str| {
+            make(
+                &pkg,
+                &[("widget.json", json.as_bytes()), ("preview.png", PNG)],
+            );
+            prepare(&pkg, &widgets).unwrap().is_plain_update()
+        };
+        let net = |json: &str| {
+            json.replacen(
+                "{",
+                "{ \"permissions\": { \"network\": [\"api.example.com\"] },",
+                1,
+            )
+        };
+        assert!(!plain(CLOCK), "la misma versión");
+        assert!(
+            !plain(&CLOCK.replace("\"1.0.1\"", "\"1.0.0\"")),
+            "una más vieja"
+        );
+        let newer = CLOCK.replace("\"1.0.1\"", "\"1.2.0\"");
+        assert!(plain(&newer));
+        assert!(!plain(&net(&newer)), "pide un sitio nuevo");
+        // Si el instalado ya lo tenía, no es nuevo.
+        std::fs::write(widgets.join("clock/widget.json"), net(CLOCK)).unwrap();
+        assert!(plain(&net(&newer)));
+        // Un widget que no estaba instalado siempre pregunta.
+        assert!(!plain(
+            &newer.replace("dev.harusaka.clock", "dev.autor.otro")
+        ));
     }
 
     #[test]
