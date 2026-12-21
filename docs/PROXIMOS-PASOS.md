@@ -1,5 +1,13 @@
 # Próximos pasos
 
+## Dónde lo dejamos (20-12-2026, fin de la sesión)
+Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
+- **Publicado hoy:** 0.5.0 («Explorar» en Studio, fase 2) y **0.6.0** (avisos de versiones nuevas de los widgets, fase 3). La 0.6.0 es la última versión, y está instalada en el equipo del usuario con el instalador oficial (`%LOCALAPPDATA%\Programs\Harusaka`). `main` limpio; sin PR abiertos.
+- **Catálogo** (`darieeldl/harusaka-widgets`): los 4 widgets oficiales publicados en la release `catalogo`. Aún no hay widgets de la comunidad.
+- **Pendiente de confirmar con el usuario:** que probó «Actualizar todos» en Studio (tenía Weather 1.1.0 → 1.1.1 y Reloj mundial 1.0.0 → 1.0.1) y «Actualizar widgets (2)…» en la bandeja, y si le gusta el aspecto del recuadro y la etiqueta «Versión nueva». La página de «Instalados» con avisos solo se vio con datos de ejemplo en Edge, no en su Studio real.
+- **Siguiente propuesto:** fase 4 de «Explorar» (comentarios y valoraciones con GitHub Discussions: Studio abre la página del widget en el navegador). Antes, preguntar al usuario. Otras opciones ya anotadas abajo: varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
+- **Limpieza menor:** queda una rama local antigua, `studio`, ya fusionada y que no está en GitHub. Se puede borrar si el usuario quiere.
+
 ## Hecho
 - Prototipo 0: reloj en una ventana con capas, Direct2D por software.
 - Prototipo 1: el reloj descrito en `widget.json`, planificador central y repintado por región.
