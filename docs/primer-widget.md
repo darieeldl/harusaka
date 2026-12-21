@@ -118,7 +118,14 @@ Los fallos más comunes:
 Un widget se comparte como archivo `.hwidget`, un zip con la carpeta:
 
 1. Añade a la carpeta un `preview.png`: una captura del widget (por ejemplo
-   con Win + Mayús + S), de hasta 1 MB.
+   con Win + Mayús + S, ajustada al borde del widget), de hasta 1 MB. La
+   captura trae en las esquinas lo que había detrás del widget; para dejarlas
+   transparentes, como en Harusaka, usa la herramienta del catálogo
+   [`redondear-vista-previa.ps1`](https://github.com/darieeldl/harusaka-widgets/blob/main/herramientas/redondear-vista-previa.ps1):
+
+   ```powershell
+   .\redondear-vista-previa.ps1 -Carpeta C:\ruta\a\mi-reloj
+   ```
 2. En PowerShell, dentro de la carpeta del widget:
 
    ```powershell
