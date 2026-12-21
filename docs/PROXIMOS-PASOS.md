@@ -3,9 +3,9 @@
 ## Dónde lo dejamos (21-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Hecho hoy:** fase 4 de «Explorar» (opiniones con GitHub Discussions; PR #34 aquí y #2 en el catálogo, aceptados). Los 4 widgets oficiales ya tienen su hilo (discusiones 3 a 6 de `harusaka-widgets`, categoría «Widgets») y su URL en el índice. «Opiniones» en Studio se publica con la **0.7.0**.
-- **Última versión publicada:** 0.8.0 (votos en Explorar y «Más votados»; la 0.7.0 trajo «Opiniones»), instalada en el equipo del usuario.
+- **Última versión publicada:** 0.9.0 («Detalles»: menú oscuro, vistas previas sin esquinas negras y el logo), instalada en el equipo del usuario. Avatar e imagen social: instrucciones dadas al usuario (Descargas\harusaka-*.png); el avatar es opcional, porque la cuenta es personal.
 - **Hecho también:** votos en Explorar (fase 5, opción C elegida por el usuario). Sigue sin confirmar que probó «Actualizar todos» de la 0.6.0 y si le gusta su aspecto.
-- **0.9.0 en curso:** pasos 1 (menú oscuro, PR #39), 2 (vistas previas, PR #40 aquí y #8 en el catálogo) y 3 (logo) hechos; falta que el usuario acepte los PR, publicar la 0.9.0 e instalarla. El usuario sube a GitHub el avatar y la imagen social (ver el paso 3). Después, la 0.10.0 (transparencia y color).
+- **Siguiente:** la 0.10.0, «Personalización» (abajo): paso 4, transparencia del fondo; paso 5, color de Harusaka.
 - **Otras opciones ya anotadas abajo:** varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
 - **Limpieza menor:** queda una rama local antigua, `studio`, ya fusionada y que no está en GitHub. Se puede borrar si el usuario quiere.
 
