@@ -2,7 +2,7 @@
   "format": 1,
   "id": "dev.harusaka.weather",
   "name": "Weather",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "El tiempo de tu ciudad: temperatura, cielo, humedad, viento y la máxima y mínima del día. Datos de Open-Meteo.",
   "author": "Harusaka",
   "license": "Apache-2.0",

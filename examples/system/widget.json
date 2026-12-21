@@ -2,7 +2,7 @@
   "format": 1,
   "id": "dev.harusaka.system",
   "name": "System",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Uso de CPU y memoria, y espacio libre en el disco C:.",
   "author": "Harusaka",
   "license": "Apache-2.0",

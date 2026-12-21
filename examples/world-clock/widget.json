@@ -2,7 +2,7 @@
   "format": 1,
   "id": "dev.harusaka.world-clock",
   "name": "Reloj mundial",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "La hora de otra ciudad del mundo, o la de tu equipo.",
   "author": "Harusaka",
   "license": "Apache-2.0",

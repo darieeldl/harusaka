@@ -1297,7 +1297,7 @@ mod tests {
             assert!(!valid_version(v), "{v}");
         }
         let with = |from: &str, to: &str| load(&base.replacen(from, to, 1));
-        assert!(with("\"1.0.1\"", "\"1.0\"").is_err());
+        assert!(with("\"1.0.2\"", "\"1.0\"").is_err());
         assert!(with("\"Clock\"", "\"\"").is_err());
         assert!(with("\"Clock\"", "\"   \"").is_err());
         assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(65))).is_err());
