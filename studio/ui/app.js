@@ -66,6 +66,12 @@ window.hk = {
   },
   // Desde el menú de un widget: enseñar esa copia en «Mis widgets».
   focus(f) {
+    // Una página (p. ej. «Actualizar widgets…» de la bandeja).
+    if (f.page) {
+      if (location.hash !== "#" + f.page) location.hash = "#" + f.page;
+      else render();
+      return;
+    }
     selected = { copy: f.copy, widget: f.widget };
     ask = null;
     if (location.hash !== "#mis") location.hash = "#mis";
@@ -104,6 +110,10 @@ function render() {
   if (offline || !state) return;
   const actions = state.widgets.filter((w) => w.hotkey).length;
   $("nav-count").textContent = String(state.copies.length + actions);
+  const updates = withUpdates().length;
+  $("nav-updates").hidden = updates === 0;
+  $("nav-updates").textContent = String(updates);
+  $("nav-updates").title = updates === 1 ? "Un widget tiene versión nueva" : `${updates} widgets tienen versión nueva`;
   if (current === "explorar") renderExplore();
   if (current === "instalados") renderGallery();
   if (current === "mis") renderMine();
@@ -162,7 +172,7 @@ Object.assign(window.hk, {
     getting.delete(id);
     if (error) getErrors[id] = error;
     else delete getErrors[id];
-    if (page() === "explorar") render();
+    render();
   },
 });
 
@@ -271,7 +281,48 @@ function exploreCard(w, have, i) {
 
 // --- Instalados ----------------------------------------------------------------
 
+// Widgets instalados con una versión más nueva en el catálogo (lo sabe
+// Harusaka, que lo comprueba una vez al día: ver src/update.rs).
+const withUpdates = () => state ? state.widgets.filter((w) => w.newer) : [];
+
+// Actualizar desde el catálogo: lo descarga Studio y lo instala Harusaka,
+// sin preguntar si no pide sitios de internet nuevos.
+function updateWidget(w) {
+  if (getting.has(w.id)) return;
+  getting.add(w.id);
+  delete getErrors[w.id];
+  send({ cmd: "get", id: w.id });
+}
+
+function renderUpdates() {
+  const box = $("updates");
+  const list = withUpdates();
+  box.hidden = list.length === 0;
+  box.replaceChildren();
+  if (!list.length) return;
+  const busy = list.every((w) => getting.has(w.id));
+  box.append(
+    el("div", { class: "updates-head" },
+      el("div", {},
+        el("div", { class: "eyebrow", text: "Versiones nuevas" }),
+        el("h2", { text: list.length === 1 ? "Hay una versión nueva de un widget" : `Hay versiones nuevas de ${list.length} widgets` }),
+        el("p", { text: "Tus copias en el escritorio y sus ajustes se quedan como están. Si una versión nueva quiere conectarse a otro sitio de internet, Harusaka te preguntará antes." })),
+      el("button", {
+        class: "btn primary",
+        text: busy ? "Actualizando…" : (list.length === 1 ? "Actualizar" : "Actualizar todos"),
+        disabled: busy,
+        onclick: () => { list.forEach(updateWidget); render(); },
+      })),
+    ...list.map((w) => el("div", { class: "update-row" },
+      el("span", { class: "update-name", text: w.name }),
+      el("span", { class: "update-ver", text: `${w.version} → ${w.newer}` }),
+      getErrors[w.id]
+        ? el("span", { class: "update-error", text: "No se pudo actualizar: " + getErrors[w.id] })
+        : el("span", { class: "update-state", text: getting.has(w.id) ? "Actualizando…" : "" }))));
+}
+
 function renderGallery() {
+  renderUpdates();
   const q = $("gallery-search").value.trim().toLocaleLowerCase("es");
   const grid = $("gallery");
   grid.replaceChildren();
@@ -301,14 +352,23 @@ function renderGallery() {
       text: "Quitar…",
       onclick: () => confirmUninstall(w),
     }) : null;
-    grid.append(el("article", { class: "card" },
-      el("div", { class: "card-art alt" + (i % 4) }, preview(w)),
+    const update = w.newer ? el("button", {
+      class: "btn small primary",
+      text: getting.has(w.id) ? "Actualizando…" : `Actualizar a ${w.newer}`,
+      disabled: getting.has(w.id),
+      onclick: () => { updateWidget(w); render(); },
+    }) : null;
+    grid.append(el("article", { class: "card" + (w.newer ? " has-update" : "") },
+      el("div", { class: "card-art alt" + (i % 4) },
+        w.newer ? el("span", { class: "new-badge", text: "Versión nueva" }) : null,
+        preview(w)),
       el("div", { class: "card-body" },
         el("div", { class: "card-info" },
           el("h3", { text: w.name }),
           w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
           ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
         add),
+      update ? el("div", { class: "card-update" }, update) : null,
       remove || w.homepage ? el("div", { class: "card-foot" },
         w.homepage ? el("button", {
           class: "link",

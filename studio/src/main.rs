@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
+#[path = "../../src/catalog.rs"]
+mod catalog;
 mod explore;
 mod zones;
 
@@ -108,10 +110,17 @@ thread_local! {
     static PENDING_FOCUS: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// `{"widget": "<carpeta>", "copy": <n>}` revisado y reescrito, para pasarlo
-/// a la página como JSON (nunca el texto recibido tal cual).
+/// `{"widget": "<carpeta>", "copy": <n>}` (una copia) o `{"page": "<página>"}`
+/// (una página de Studio, de la lista), revisado y reescrito, para pasarlo a
+/// la página como JSON (nunca el texto recibido tal cual).
 fn focus_json(raw: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(raw).ok()?;
+    if let Some(page) = v.get("page").and_then(Value::as_str) {
+        const PAGES: [&str; 4] = ["explorar", "instalados", "mis", "ajustes"];
+        return PAGES
+            .contains(&page)
+            .then(|| serde_json::json!({ "page": page }).to_string());
+    }
     let widget = v.get("widget")?.as_str()?;
     let copy = v.get("copy")?.as_u64()?;
     (widget.len() <= 128).then(|| serde_json::json!({ "widget": widget, "copy": copy }).to_string())

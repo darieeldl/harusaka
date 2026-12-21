@@ -174,6 +174,20 @@ pub fn focus(widget: &str, copy: usize) -> Result<(), String> {
     spawn_with(&[FOCUS_FLAG, &msg])
 }
 
+/// Abre Studio en la página `page` («instalados»…), o lleva allí al que ya
+/// está abierto. Va por el mismo camino que [`focus`].
+pub fn open_page(page: &str) -> Result<(), String> {
+    let msg = serde_json::json!({ "page": page }).to_string();
+    if let Ok(studio) = unsafe { FindWindowW(STUDIO_CLASS, None) } {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        send(studio, COPY_FOCUS, &msg);
+        return Ok(());
+    }
+    spawn_with(&[FOCUS_FLAG, &msg])
+}
+
 /// Avisa a Studio, si está abierto, de que el estado cambió.
 pub fn notify() {
     unsafe {

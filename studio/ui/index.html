@@ -20,6 +20,7 @@
     <a href="#instalados" data-page="instalados" class="nav-item">
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
       Instalados
+      <span class="count badge" id="nav-updates" hidden></span>
     </a>
     <a href="#mis" data-page="mis" class="nav-item">
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
@@ -81,6 +82,7 @@
           <input id="gallery-search" placeholder="Buscar widgets" autocomplete="off">
         </label>
       </div>
+      <section class="updates" id="updates" aria-label="Versiones nuevas" hidden></section>
       <section class="featured" aria-label="Instalar un widget">
         <div class="featured-text">
           <div class="eyebrow">Instalar un widget</div>
@@ -145,7 +147,7 @@
           <button class="btn" id="update-btn">Buscar ahora</button>
         </div>
         <div class="row">
-          <div><div class="row-title">Avisar de versiones nuevas</div><div class="row-sub">Una vez al día, Harusaka pregunta a GitHub cuál es la última versión. No envía nada tuyo.</div></div>
+          <div><div class="row-title">Avisar de versiones nuevas</div><div class="row-sub">Una vez al día, Harusaka mira en GitHub si hay versiones nuevas de Harusaka y de tus widgets. No envía nada tuyo, ni qué widgets tienes.</div></div>
           <label class="switch"><input type="checkbox" id="auto-update"><span class="sr">Avisar de versiones nuevas</span><span class="track"></span></label>
         </div>
         <div class="row">

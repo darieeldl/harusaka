@@ -979,6 +979,28 @@ impl App {
         self.moved(hwnd)
     }
 
+    /// Cuántos widgets instalados tienen una versión más nueva en el catálogo
+    /// (para el menú de la bandeja).
+    pub fn widget_updates(&self) -> usize {
+        let catalog = crate::update::widget_versions();
+        if catalog.is_empty() {
+            return 0;
+        }
+        let mut seen: Vec<&Path> = Vec::new();
+        let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
+        let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
+        desktop
+            .chain(actions)
+            .filter(|(path, w)| {
+                if seen.contains(&path.as_path()) {
+                    return false;
+                }
+                seen.push(path);
+                crate::update::widget_newer(&catalog, &w.id, &w.version).is_some()
+            })
+            .count()
+    }
+
     /// Orden de Studio: el widget de la carpeta `widget`, si se puede quitar
     /// (Studio ya pidió confirmación).
     pub fn studio_removable(&self, widget: &str) -> Option<Removable> {
@@ -993,6 +1015,7 @@ impl App {
     /// copias (con su rectángulo en pantalla y sus valores) y la pantalla
     /// principal, para dibujar el escritorio en miniatura.
     pub fn studio_state(&self) -> String {
+        let catalog = crate::update::widget_versions();
         let mut widgets: Vec<Value> = Vec::new();
         let mut seen: Vec<&Path> = Vec::new();
         let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
@@ -1015,6 +1038,8 @@ impl App {
                 "name": w.name,
                 "id": w.id,
                 "version": w.version,
+                // Versión más nueva en el catálogo, si la hay (ver `update`).
+                "newer": crate::update::widget_newer(&catalog, &w.id, &w.version),
                 "description": w.description,
                 "author": w.author,
                 "license": w.license,

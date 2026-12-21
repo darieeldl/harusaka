@@ -23,6 +23,9 @@ pub const CMD_LOCK: u32 = 4;
 pub const CMD_STUDIO: u32 = 5;
 /// «Descargar Harusaka x.y.z…» (hay una versión nueva, ver `update`).
 pub const CMD_UPDATE: u32 = 6;
+/// «Actualizar widgets (n)…»: hay widgets con versión nueva en el catálogo.
+/// Abre Studio en «Instalados».
+pub const CMD_WIDGETS: u32 = 7;
 /// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
 pub const CMD_REMOVE: u32 = 100;
 
@@ -111,8 +114,10 @@ impl Tray {
 
     /// Muestra el menú en `(x, y)` y devuelve la orden elegida (0 si ninguna).
     /// `widgets` son los nombres del submenú «Quitar widget»; `locked`, si
-    /// las posiciones están bloqueadas, y `newer`, una versión nueva de
-    /// Harusaka, si la hay.
+    /// las posiciones están bloqueadas; `newer`, una versión nueva de
+    /// Harusaka, si la hay, y `widget_updates`, cuántos widgets tienen una
+    /// versión nueva en el catálogo. Las novedades van arriba, sin avisar
+    /// solas: se ven al abrir el menú.
     pub fn menu(
         &self,
         x: i32,
@@ -120,6 +125,7 @@ impl Tray {
         widgets: &[String],
         locked: bool,
         newer: Option<&str>,
+        widget_updates: usize,
     ) -> u32 {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else {
@@ -127,8 +133,14 @@ impl Tray {
             };
             if let Some(v) = newer {
                 let text = HSTRING::from(format!("Descargar Harusaka {v}…"));
-                let _ = AppendMenuW(menu, MF_STRING, CMD_UPDATE as usize, &text)
-                    .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
+                let _ = AppendMenuW(menu, MF_STRING, CMD_UPDATE as usize, &text);
+            }
+            if widget_updates > 0 {
+                let text = HSTRING::from(format!("Actualizar widgets ({widget_updates})…"));
+                let _ = AppendMenuW(menu, MF_STRING, CMD_WIDGETS as usize, &text);
+            }
+            if newer.is_some() || widget_updates > 0 {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
             // El submenú se destruye con el menú que lo contiene.
             let remove = CreatePopupMenu().and_then(|sub| {

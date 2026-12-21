@@ -29,6 +29,7 @@ mod app;
 mod apps;
 mod autostart;
 mod backdrop;
+mod catalog;
 mod desk;
 mod icons;
 mod jsonpos;
@@ -135,10 +136,11 @@ fn main() {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("hwidget"));
         if is_package {
-            return package::install_ui(Some(PathBuf::from(flag)));
+            return package::install_ui(Some(PathBuf::from(flag)), false);
         }
         if flag == package::INSTALL_FLAG {
-            return package::install_ui(raw.map(PathBuf::from));
+            let update = args.next().is_some_and(|a| a == package::UPDATE_FLAG);
+            return package::install_ui(raw.map(PathBuf::from), update);
         }
         if flag == package::CHECK_FLAG {
             return package::check_here(raw.map(PathBuf::from));
@@ -667,13 +669,31 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
     });
     let names: Vec<String> = removable.iter().map(|r| r.name.clone()).collect();
     let newer = update::newer().map(update::text);
+    let widget_updates = APP.with(|a| {
+        a.try_borrow()
+            .ok()
+            .and_then(|a| a.as_ref().map(App::widget_updates))
+            .unwrap_or_default()
+    });
     let cmd = HOST.with(|h| {
         h.borrow().as_ref().map_or(0, |h| {
-            h.tray.menu(x, y, &names, app::locked(), newer.as_deref())
+            h.tray.menu(
+                x,
+                y,
+                &names,
+                app::locked(),
+                newer.as_deref(),
+                widget_updates,
+            )
         })
     });
     match cmd {
         tray::CMD_UPDATE => open_releases(),
+        tray::CMD_WIDGETS => {
+            if let Err(e) = studio::open_page("instalados") {
+                warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
+            }
+        }
         tray::CMD_STUDIO => {
             if let Err(e) = studio::spawn() {
                 warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));

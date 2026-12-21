@@ -99,6 +99,24 @@ h1 { margin: 0; font-size: 28px; font-weight: 600; flex: 1 1 auto; }
 .installed::before { content: "✓ "; color: var(--accent); }
 .card-error { padding: 0 14px 10px; font-size: 12px; color: var(--danger); line-height: 1.4; }
 #explore-empty p { margin: 0 0 12px; }
+/* Versiones nuevas (Instalados) */
+.count.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.count.badge[hidden] { display: none; }
+.updates { padding: 20px 24px; border-radius: 12px; background: linear-gradient(135deg, #3b2531, #2a2a2f 70%); border: 1px solid #6a3550; }
+.updates-head { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: center; justify-content: space-between; }
+.updates h2 { margin: 6px 0 6px; font-size: 20px; font-weight: 600; }
+.updates p { margin: 0; color: #c3c3ca; line-height: 1.5; max-width: 560px; font-size: 13px; }
+.updates .btn.primary { min-width: 170px; }
+.update-row { display: flex; gap: 12px; align-items: baseline; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid #4a3040; font-size: 13px; }
+.update-name { font-weight: 600; }
+.update-ver { color: var(--soft); font-variant-numeric: tabular-nums; }
+.update-state { color: var(--muted); }
+.update-error { color: var(--danger); }
+.card-art { position: relative; }
+.new-badge { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; }
+.card.has-update { border-color: #6a3550; }
+.card-update { padding: 0 14px 12px; }
+.card-update .btn { width: 100%; }
 
 /* Mis widgets */
 .check { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; font-size: 13px; color: var(--soft); }
