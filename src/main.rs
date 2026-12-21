@@ -32,6 +32,7 @@ mod backdrop;
 mod catalog;
 mod desk;
 mod icons;
+mod image;
 mod jsonpos;
 mod library;
 mod net;

@@ -202,6 +202,7 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 | `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`, opcional: `body` si falta; ver §5). |
 | `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
 | `ring`      | hoja        | Anillo de progreso (`value` de 0 a 100) con un texto opcional al centro (`label`). |
+| `image`     | hoja        | Imagen PNG de `assets/` (`src`) en una caja de `w × h`. Desde Harusaka 0.11.0. |
 | `input`     | hoja        | Campo de texto; solo en widgets de acción (§3.1). |
 | `list`      | hoja        | Los resultados de una fuente `apps`; solo en widgets de acción (§3.1). |
 
@@ -236,6 +237,36 @@ referencia: en el formato 1 no se puede escribir `{{` como texto.
   centran en vertical.
 - Solo se repinta la caja de una barra o un anillo cuyo valor o texto cambió.
 
+### `image`
+
+Desde Harusaka 0.11.0 (un añadido al formato 1, §8: un motor anterior
+avisa de que el componente es desconocido y pide actualizar Harusaka).
+
+```json
+{ "type": "image", "src": "assets/sol.png", "w": 48, "h": 48 }
+{ "type": "image", "src": "assets/clima/{{wx.icono}}.png", "w": 32, "h": 32, "color": "accent" }
+```
+
+- `src` (obligatorio): un PNG dentro de la carpeta `assets/` del widget.
+  Empieza siempre por `assets/`; luego, de 1 a 4 nombres con letras y cifras
+  ASCII, `.`, `-` y `_` (las reglas de los paquetes, §1), y acaba en `.png`.
+  Puede llevar campos y ajustes (`{{wx.icono}}`, `{{settings.tema.icono}}`):
+  con `map` de `http-json` (§4.1), un código del tiempo se convierte en el
+  nombre de su icono. La ruta se comprueba cada vez que cambia; si no cumple
+  las reglas o el archivo no existe, el hueco se queda vacío. Las rutas fijas
+  se comprueban al cargar el widget, y un archivo que falta es un error.
+- `w` y `h` (obligatorios): la caja, de 8 a 256 px lógicos. La imagen se
+  ajusta a ella sin deformarse y centrada. Se reduce al tamaño final al
+  leerla: dibújala al doble de la caja o más, para que se vea nítida a 150 y
+  200 %.
+- `color` (opcional, como en `text`, §3, con condiciones incluidas): tiñe la
+  imagen de ese color y solo cuenta su forma (su alfa). Así un icono blanco
+  sobre transparente toma el color de Harusaka del usuario o el de un aviso.
+  Sin `color`, la imagen sale con sus colores.
+- Dentro de un `row`, se centra en vertical, como un anillo.
+- PNG de hasta 1 MB y 512 × 512 píxeles. Cuentan para el límite de `assets/`
+  (§7).
+
 ### `color`: colores con nombre y condiciones
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
@@ -252,7 +283,8 @@ y `ring`.
              "when": [ { "below": 0, "color": "accent" } ] } }
 ```
 
-- El color es un **nombre**, no un código: el autor dice qué significa y el
+- El color es un **nombre**, no un código (también vale en `image`, para
+  teñirla): el autor dice qué significa y el
   tema pone el tono (§5), para que todos los widgets combinen. `accent` (el
   color de Harusaka que elige el usuario), `good`, `warn`, `bad` y `muted`.
   Un nombre desconocido es un error de carga.
@@ -534,6 +566,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Intervalo mínimo de cada proveedor  | ver §4 |
 | `value` de `bar` y `ring`           | 0–100 |
 | `color.when`                        | 1–8 reglas; umbrales de ±1.000.000.000 |
+| `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
 | Copias en el escritorio (ventanas)  | 32 en total; «Añadir otra copia» se desactiva al llegar |
 | Filas de `list` (`max`)             | 1–20 |
@@ -581,7 +614,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 No es parte del formato 1. Puede llegar en una versión posterior, como
 añadido (§8), y cambiar antes de llegar:
 
-- Componentes: `image` (de `assets/` o de una URL permitida), `spacer`,
+- Componentes: `image` de una URL permitida (la de `assets/` ya está, §3), `spacer`,
   `grid`, `sparkline` (línea a partir de una serie de números) y `heatmap`
   (cuadrícula de intensidades).
 - Superficies: `solid` (panel opaco) y `none` (sin panel).

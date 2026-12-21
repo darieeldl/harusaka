@@ -80,6 +80,12 @@ Cada vez que guardas, Harusaka recarga el widget. Prueba:
   se pone roja si pasa del 90 %. Detalles en el
   [§3 del formato](hwidget-v1.md#color-colores-con-nombre-y-condiciones).
 
+- Poner una imagen: guarda un PNG en la carpeta `assets/` del widget y
+  añade `{ "type": "image", "src": "assets/sol.png", "w": 48, "h": 48 }`.
+  Dibújala al doble de tamaño o más, para que se vea nítida con la pantalla
+  escalada. Con `"color": "accent"`, un icono blanco toma el color de
+  Harusaka. Detalles en el [§3 del formato](hwidget-v1.md#image).
+
 Los campos de cada proveedor están en el [§4 del formato](hwidget-v1.md#4-datos).
 
 ### Si algo está mal
