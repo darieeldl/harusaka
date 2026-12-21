@@ -158,6 +158,13 @@ Ideas de Claude para proponer al usuario (21-12-2026):
 - Glass (fondo estático y animado) en monitores secundarios: hoy solo el principal; un widget en otro monitor usa el panel liso. Se hace cuando haya un equipo con dos monitores para probarlo (el usuario no tiene segundo monitor).
 - Escalado con dos monitores de escalas distintas (hoy se usa la del principal para todos).
 
+## Darlo a conocer y apoyo (pendiente, decidido con el usuario el 21-12-2026)
+En este orden. Regla: nada que rompa lo que hace especial a Harusaka (libre, sin cuentas, sin telemetría, ligero): ni anuncios, ni funciones bloqueadas tras pago, ni suscripción obligatoria. **Descartado por el usuario:** packs de widgets premium.
+1. **Firma o Microsoft Store.** La Store firma el programa (quita el aviso de SmartScreen y el bloqueo de Smart App Control) y da actualizaciones automáticas. La GPL permite venderlo allí (2–5 €) y que siga gratis en GitHub. Alternativa: la firma de «Fuera del código». También: publicarlo en `winget`.
+2. **Inglés:** traducir Harusaka y Studio (ver «Idioma» abajo).
+3. **Donaciones:** GitHub Sponsors y Ko-fi, con un enlace «Apoyar Harusaka» en Studio > Ajustes y en el README. Más adelante, si hay patrocinadores: versiones unas semanas antes y votar el próximo widget.
+4. **Darlo a conocer con buenos visuales:** capturas y vídeos cortos de escritorios completos en Reddit (r/desktops, r/Rainmeter, r/Windows11, r/WindowsRice); el gancho son las cifras (widgets bonitos en ~5 MB). Después: «Show HN», vídeos cortos, canales de tecnología en español, AlternativeTo y Product Hunt; concursos de widgets con el ganador destacado en Explorar.
+
 ## Fuera del código
 - Firma de código, por Smart App Control (bloquea los programas sin firma, sin excepciones por programa). Opciones vistas el 20-12-2026: SignPath Foundation (gratis para código abierto, hay que solicitarlo y pueden rechazar proyectos pequeños; firma como «SignPath Foundation»), Certum para código abierto (unos 69 € el primer año y 29 €/año, precio sin confirmar), Azure Artifact Signing (unos 10 $/mes; para particulares, solo EE. UU. y Canadá). Propuesto: solicitar SignPath, ahora que Harusaka ya es público. Lo decide el usuario (gasto).
 - Comprobar la marca «Harusaka» en INDECOPI. Lo decide el usuario.
