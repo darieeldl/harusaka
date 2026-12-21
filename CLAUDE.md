@@ -165,4 +165,10 @@ Logo (cuatro pétalos en la bandeja, con colores más profundos si la barra de t
 - 0.8.0: 5.820 y 5.820 KB; rama: 5.600 y 5.724 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): 0.8.0 3,47 y 2,93 M ciclos/s; rama 2,83 y 3,04 M.
 - Binario: 908.288 B (+3,5 KB: el `.ico` lleva ahora la imagen de 256 px, en PNG). Sin dependencias nuevas; el PNG lo escribe la prueba `write_icon` con `flate2`, que ya estaba.
 
+Transparencia del fondo (`fondo` por copia en `escritorio.json`, «Aplicar a todos» y «Sincronizar» en Studio), build release, 96 ppp, Windows 11, 21-12-2026. Tanda alterna 0.9.0 instalada / rama, con los widgets del usuario (fondo al 100 %), conjunto de trabajo privado a los 60 s:
+- 0.9.0: 5.700 y 5.868 KB; rama: 5.700 y 5.672 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): 0.9.0 1,98 y 1,88 M ciclos/s; rama 1,97 y 2,02 M.
+- Cambiar el fondo repinta solo la copia (o todas, con «Aplicar a todos» o «Sincronizar») y rehace su capa de fondo: sin recargar. Con el fondo a 0 no se guarda la capa desenfocada.
+- Binario: 911.360 B (+3 KB). Sin dependencias nuevas.
+- Lección: un píxel con alfa 0 de una ventana con capas no recibe clics. Con el fondo a 0, el tinte se queda en un alfa de 2/255: no se ve y el widget se sigue pudiendo arrastrar y abrir su menú.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

@@ -459,6 +459,19 @@ fn studio_commands() {
                     update::start();
                     CopyAction::None
                 }
+                Command::Opacity {
+                    copy,
+                    widget,
+                    value,
+                    all,
+                } => {
+                    a.set_opacity(copy, &widget, value, all);
+                    CopyAction::None
+                }
+                Command::SameOpacity { on, copy, widget } => {
+                    a.set_same_opacity(on, copy, &widget);
+                    CopyAction::None
+                }
                 Command::AutoUpdate(on) => {
                     a.set_auto_update(on);
                     if on {

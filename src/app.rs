@@ -198,6 +198,8 @@ pub struct App {
     desk_path: Option<PathBuf>,
     /// Atajos elegidos por el usuario, por carpeta (ver `desk`).
     hotkeys: Map<String, Value>,
+    /// Cambiar el fondo de una copia lo cambia en todas (ver `desk`).
+    same_opacity: bool,
     /// Escala de las posiciones de `desk` en memoria (la de la última carga).
     desk_scale: f32,
     /// Hay un fondo animado (el aviso de ventana activa lo vigila).
@@ -256,6 +258,7 @@ impl App {
             desk: Vec::new(),
             desk_path: None,
             hotkeys: Map::new(),
+            same_opacity: false,
             desk_scale,
             live: false,
             game_checks: 0,
@@ -341,6 +344,7 @@ impl App {
                 hotkeys: std::mem::take(&mut self.hotkeys),
                 scale: Some(self.desk_scale),
                 no_updates: !crate::update::auto(),
+                same_opacity: self.same_opacity,
             }),
         };
         // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
@@ -427,6 +431,7 @@ impl App {
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
+        self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
         self.desk_path = desk_path;
         if no_scale || saved.as_ref().map(|s| &s.copies[..]) != Some(&self.desk[..]) {
             self.save_desk();
@@ -476,7 +481,7 @@ impl App {
         let mut stacked = self.stack(&free, &taken).into_iter();
         for (copy, path, widget, size, pos) in placed {
             let pos = pos.or_else(|| stacked.next()).unwrap_or_default();
-            match self.create_window(widget, size, pos) {
+            match self.create_window(widget, size, pos, self.desk[copy].opacity) {
                 Ok(win) => self.items.push(Instance {
                     path: path.clone(),
                     widget: widget.clone(),
@@ -518,7 +523,13 @@ impl App {
     }
 
     /// Crea la ventana (aún oculta) y su vista.
-    fn create_window(&self, widget: &Widget, size: SIZE, pos: POINT) -> Result<Window> {
+    fn create_window(
+        &self,
+        widget: &Widget,
+        size: SIZE,
+        pos: POINT,
+        opacity: u8,
+    ) -> Result<Window> {
         unsafe {
             let instance = GetModuleHandleW(None)?;
             let title = HSTRING::from(widget.name.as_str());
@@ -536,7 +547,15 @@ impl App {
                 Some(instance.into()),
                 None,
             )?;
-            match View::new(&self.gfx, hwnd, widget, size, pos, self.backdrop.as_ref()) {
+            match View::new(
+                &self.gfx,
+                hwnd,
+                widget,
+                size,
+                pos,
+                self.backdrop.as_ref(),
+                opacity,
+            ) {
                 Ok(view) => Ok(Window { hwnd, view }),
                 Err(e) => {
                     let _ = DestroyWindow(hwnd);
@@ -916,6 +935,48 @@ impl App {
         }
     }
 
+    /// Orden de Studio: cuánto se ve el panel de la copia `copy` (0–100). Con
+    /// `all`, o con «Sincronizar» encendido, de todas las copias. Repinta y
+    /// guarda; sin recargar.
+    pub fn set_opacity(&mut self, copy: usize, widget: &str, value: u8, all: bool) {
+        if self.item_of(copy, widget).is_none() {
+            return;
+        }
+        let value = value.min(desk::OPAQUE);
+        let every = all || self.same_opacity;
+        let mut changed = false;
+        for (c, p) in self.desk.iter_mut().enumerate() {
+            if (every || c == copy) && p.opacity != value {
+                p.opacity = value;
+                changed = true;
+            }
+        }
+        for k in 0..self.items.len() {
+            let item = &mut self.items[k];
+            let target = every || item.copy == copy;
+            if target && item.win.view.set_opacity(value, self.backdrop.as_ref()) {
+                let _ = self.update_item(k, true);
+            }
+        }
+        if changed {
+            self.save_desk();
+        }
+    }
+
+    /// Orden de Studio: «Sincronizar» el fondo. Al encenderlo, todas las
+    /// copias toman el de la copia `copy`, la que se está viendo.
+    pub fn set_same_opacity(&mut self, on: bool, copy: usize, widget: &str) {
+        self.same_opacity = on;
+        match self.desk.get(copy).filter(|_| on) {
+            Some(p) if p.widget == widget => {
+                let value = p.opacity;
+                self.set_opacity(copy, widget, value, true);
+            }
+            _ => {}
+        }
+        self.save_desk();
+    }
+
     /// La ventana de la copia `copy`, si sigue siendo del widget de la
     /// carpeta `widget`.
     fn item_of(&self, copy: usize, widget: &str) -> Option<&Instance> {
@@ -1074,6 +1135,7 @@ impl App {
                     "w": r.right - r.left,
                     "h": r.bottom - r.top,
                     "values": settings::to_map(&i.widget.settings, &i.vals),
+                    "opacity": self.desk[i.copy].opacity,
                 })
             })
             .collect();
@@ -1090,6 +1152,7 @@ impl App {
             "version": env!("CARGO_PKG_VERSION"),
             "dir": self.desk_path.as_deref().and_then(Path::parent),
             "locked": locked(),
+            "same_opacity": self.same_opacity,
             "game": GAME.load(Ordering::Relaxed),
             "autostart": crate::autostart::enabled(),
             "update": crate::update::state(),
@@ -1112,6 +1175,7 @@ impl App {
                 &self.hotkeys,
                 self.desk_scale,
                 !crate::update::auto(),
+                self.same_opacity,
             );
         }
         crate::studio::notify();
@@ -1208,6 +1272,7 @@ impl App {
                         widget: c.widget,
                         pos: c.pos.map(|(x, y)| (x + d, y + d)),
                         settings: c.settings,
+                        opacity: c.opacity,
                     },
                 );
             }

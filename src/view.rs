@@ -13,6 +13,9 @@
 //! En el panel glass, Direct2D pinta el tinte oscuro, el borde y el contenido;
 //! después, debajo, se compone en la DIB el recorte del fondo de escritorio
 //! desenfocado que queda bajo la ventana (si lo hay).
+//!
+//! El ajuste `fondo` de cada copia (ver `desk`) rebaja el tinte, el borde y
+//! el fondo desenfocado a la vez; el contenido siempre se pinta entero.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::GetUserDefaultLocaleName;
@@ -36,6 +39,14 @@ const ROW_GAP: f32 = 6.0;
 const COLUMN_GAP: f32 = 0.0;
 const GLASS_BG: D2D1_COLOR_F = rgba(0.08, 0.09, 0.11, 0.62);
 const GLASS_EDGE: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.10);
+/// Opacidad mínima del tinte: con el 62 % de `GLASS_BG`, un alfa de 2/255,
+/// invisible pero suficiente para que Windows lleve los clics a la ventana.
+const MIN_HIT: f32 = 0.0125;
+
+/// El ajuste `fondo` (0–100) como opacidad del panel (0–1).
+fn panel_opacity(opacity: u8) -> f32 {
+    f32::from(opacity.min(crate::desk::OPAQUE)) / f32::from(crate::desk::OPAQUE)
+}
 /// Barras: grosor y margen vertical (por encima y por debajo).
 const BAR_H: f32 = 6.0;
 const BAR_PAD: f32 = 6.0;
@@ -379,6 +390,8 @@ pub struct View {
     panel: ID2D1RoundedRectangleGeometry,
     /// Radio de las esquinas del panel, en píxeles.
     radius: f32,
+    /// Cuánto se ve el panel, de 0 a 1 (ver `desk::Placement::opacity`).
+    opacity: f32,
     max_text_w: f32,
     frames: Vec<Frame>,
     /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
@@ -399,6 +412,7 @@ impl View {
         size: SIZE,
         pos: POINT,
         backdrop: Option<&Backdrop>,
+        opacity: u8,
     ) -> Result<Self> {
         let Surface::Glass = widget.surface;
         let (panel, radius) = panel_geometry(gfx, size)?;
@@ -409,6 +423,7 @@ impl View {
             glass: None,
             panel,
             radius,
+            opacity: panel_opacity(opacity),
             max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
             frames: vec![Frame::default(); n],
             old_frames: vec![Frame::default(); n],
@@ -425,8 +440,25 @@ impl View {
     /// translúcido sin fondo. No repinta.
     pub fn set_backdrop(&mut self, backdrop: Option<&Backdrop>) {
         let (w, h, r) = (self.c.size.cx as f32, self.c.size.cy as f32, self.radius);
-        self.glass = backdrop
-            .and_then(|b| b.under(self.c.pos, self.c.size, |x, y| panel_cover(x, y, w, h, r)));
+        let o = self.opacity;
+        // Con el panel invisible, el fondo desenfocado no hace falta.
+        self.glass = backdrop.filter(|_| o > 0.0).and_then(|b| {
+            b.under(self.c.pos, self.c.size, |x, y| {
+                panel_cover(x, y, w, h, r) * o
+            })
+        });
+    }
+
+    /// Cambia cuánto se ve el panel (de 0 a 100) y rehace su capa de fondo.
+    /// No repinta. `false` si ya era ese.
+    pub fn set_opacity(&mut self, opacity: u8, backdrop: Option<&Backdrop>) -> bool {
+        let o = panel_opacity(opacity);
+        if o == self.opacity {
+            return false;
+        }
+        self.opacity = o;
+        self.set_backdrop(backdrop);
+        true
     }
 
     pub fn pos(&self) -> POINT {
@@ -704,6 +736,11 @@ impl View {
             rt.BeginDraw();
             rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
             rt.Clear(None);
+            // El tinte nunca baja a 0: un píxel con alfa 0 no recibe clics, y
+            // el widget se tiene que poder arrastrar y abrir su menú también
+            // sin panel. Con `MIN_HIT` no se ve.
+            tg.bg.SetOpacity(self.opacity.max(MIN_HIT));
+            tg.edge.SetOpacity(self.opacity);
             rt.FillGeometry(&self.panel, &tg.bg, None);
             rt.DrawGeometry(&self.panel, &tg.edge, 1.0, None);
             let mut res = Ok(());
@@ -915,6 +952,55 @@ fn intersects(a: &D2D_RECT_F, b: &D2D_RECT_F) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// El ajuste `fondo` rebaja el panel y nunca el contenido; a 0, el panel
+    /// guarda un alfa mínimo para seguir recibiendo clics.
+    #[test]
+    fn panel_opacity_keeps_content() {
+        let src = include_str!("../examples/clock/widget.json");
+        let widget = crate::widget::load(src).unwrap();
+        let gfx = Gfx::new(1.0).unwrap();
+        let size = SIZE { cx: 260, cy: 120 };
+        let alpha = |opacity: u8| -> (u32, u32) {
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    size.cx,
+                    size.cy,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let mut view =
+                    View::new(&gfx, hwnd, &widget, size, POINT::default(), None, opacity).unwrap();
+                view.set_text(&gfx, 2, Style::Display, "88:88").unwrap();
+                view.update(&gfx, &widget, &[], true).unwrap();
+                let px = std::slice::from_raw_parts(view.c.bits, (size.cx * size.cy) as usize);
+                // Un punto del panel lejos del texto, y el píxel más opaco
+                // (el del texto, que es blanco).
+                let panel = px[(size.cy / 2 * size.cx + 6) as usize] >> 24;
+                let content = px.iter().map(|p| p >> 24).max().unwrap();
+                drop(view);
+                let _ = DestroyWindow(hwnd);
+                (panel, content)
+            }
+        };
+        // El panel: el 62 % del tinte por el ajuste. El texto, entero en los
+        // tres (sobre el panel suma un poco de su alfa).
+        for (o, panel) in [(100, 158), (50, 79), (0, 2)] {
+            let (p, text) = alpha(o);
+            assert_eq!(p, panel, "panel con {o}");
+            assert!(text >= 240, "texto con {o}: {text}");
+        }
+        assert_eq!(panel_opacity(255), 1.0);
+    }
 
     #[test]
     fn bar_widths() {
