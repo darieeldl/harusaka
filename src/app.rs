@@ -92,7 +92,7 @@ const GAME_POLL_MS: u32 = 5000;
 
 enum Running {
     Time(TimeProvider),
-    System(SystemProvider),
+    System(Box<SystemProvider>),
     Http(Box<HttpProvider>),
 }
 
@@ -638,7 +638,20 @@ impl App {
                         .flatten();
                     Running::Time(TimeProvider::new(k.every_ms, zone.as_deref()))
                 }
-                Provider::System => Running::System(SystemProvider::new(k.every_ms)),
+                Provider::System => {
+                    // Los campos que usa alguna copia de este hueco.
+                    let wanted = items
+                        .iter()
+                        .flat_map(|it| {
+                            it.slot_of
+                                .iter()
+                                .zip(&it.widget.sources)
+                                .filter(|(s, _)| **s == Some(slot))
+                                .map(|(_, src)| src.fields)
+                        })
+                        .fold(0, |a, b| a | b);
+                    Running::System(Box::new(SystemProvider::new(k.every_ms, wanted)))
+                }
                 Provider::HttpJson => {
                     // La primera copia de este hueco pone la URL, la carpeta y
                     // los ajustes; las demás piden lo mismo.
