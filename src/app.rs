@@ -433,6 +433,9 @@ impl App {
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
         self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
+        if self.same_opacity {
+            desk::even_opacity(&mut self.desk);
+        }
         crate::view::set_accent_rgb(
             saved
                 .as_ref()

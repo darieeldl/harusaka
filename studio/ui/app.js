@@ -623,6 +623,8 @@ function renderPanel() {
 // repinta el widget a la vez (como mucho una orden cada OPACITY_MS).
 const OPACITY_MS = 80;
 let sliding = false;
+// El ratón se puede soltar fuera de la barra: entonces tampoco se arrastra.
+window.addEventListener("pointerup", () => { sliding = false; }, true);
 let opacityTimer = null;
 let opacityLast = 0;
 
@@ -648,6 +650,7 @@ function opacityField(c) {
     },
     onpointerdown: () => { sliding = true; },
     onpointerup: () => { sliding = false; },
+    onblur: () => { sliding = false; },
     onchange: (e) => { sliding = false; clearTimeout(opacityTimer); sendNow(Number(e.target.value)); },
   });
   range.style.setProperty("--fill", `${value}%`);
@@ -928,7 +931,6 @@ function renderColor() {
   const choose = (hex) => { if (hex.toUpperCase() !== current) send({ cmd: "color", value: hex.toUpperCase() }); };
   const picker = el("input", {
     type: "color", id: "color-picker", class: "sr", value: current.toLowerCase(), tabindex: "-1",
-    oninput: (e) => applyColor(e.target.value),
     onchange: (e) => choose(e.target.value),
   });
   $("swatches").replaceChildren(

@@ -298,6 +298,21 @@ pub fn plan(saved: Option<&[Placement]>, widgets: &[&str]) -> Vec<Placement> {
     out
 }
 
+/// Con «Sincronizar» (`fondo_igual`): todas las copias con el fondo de la
+/// primera. Hace falta tras [`plan`], que da el panel entero a las copias de
+/// widgets recién instalados. `true` si cambió alguna.
+pub fn even_opacity(copies: &mut [Placement]) -> bool {
+    let Some(first) = copies.first().map(|c| c.opacity) else {
+        return false;
+    };
+    let mut changed = false;
+    for c in copies.iter_mut().filter(|c| c.opacity != first) {
+        c.opacity = first;
+        changed = true;
+    }
+    changed
+}
+
 /// Cuánto hay que mover (dx, dy) la ventana `r` que se arrastra para pegarla
 /// a lo que tenga a menos de `reach` píxeles, en cada eje por separado: los
 /// bordes del área de trabajo `work` (pegada o a `margin`, como la pila) y
@@ -462,6 +477,18 @@ mod tests {
         );
         let full: Vec<Placement> = (0..MAX_WIDGETS).map(|_| p("clock", None)).collect();
         assert_eq!(plan(Some(&full), &["clock", "new"]).len(), MAX_WIDGETS);
+    }
+
+    #[test]
+    fn new_copies_follow_synced_opacity() {
+        let mut clock = p("clock", Some((1, 2)));
+        clock.opacity = 40;
+        let mut desk = plan(Some(&[clock]), &["clock", "nuevo"]);
+        assert_eq!(desk[1].opacity, OPAQUE);
+        assert!(even_opacity(&mut desk));
+        assert_eq!(desk[1].opacity, 40);
+        assert!(!even_opacity(&mut desk));
+        assert!(!even_opacity(&mut []));
     }
 
     #[test]
