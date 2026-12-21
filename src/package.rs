@@ -713,7 +713,7 @@ mod tests {
         std::fs::create_dir_all(widgets.join("clock")).unwrap();
         std::fs::write(widgets.join("clock/widget.json"), CLOCK).unwrap();
         let pkg = t.0.join("reloj.hwidget");
-        let newer = CLOCK.replace("\"1.0.1\"", "\"1.1.0\"");
+        let newer = CLOCK.replace("\"1.0.2\"", "\"1.1.0\"");
         make(
             &pkg,
             &[("widget.json", newer.as_bytes()), ("preview.png", PNG)],
@@ -723,7 +723,7 @@ mod tests {
         let previous = staged.previous.as_ref().unwrap();
         assert_eq!(
             (previous.name.as_str(), previous.version.as_str()),
-            ("Clock", "1.0.1")
+            ("Clock", "1.0.2")
         );
         assert!(staged.is_plain_update(), "más nueva y sin permisos nuevos");
         let dir = staged.commit().unwrap();
@@ -771,10 +771,10 @@ mod tests {
         };
         assert!(!plain(CLOCK), "la misma versión");
         assert!(
-            !plain(&CLOCK.replace("\"1.0.1\"", "\"1.0.0\"")),
+            !plain(&CLOCK.replace("\"1.0.2\"", "\"1.0.0\"")),
             "una más vieja"
         );
-        let newer = CLOCK.replace("\"1.0.1\"", "\"1.2.0\"");
+        let newer = CLOCK.replace("\"1.0.2\"", "\"1.2.0\"");
         assert!(plain(&newer));
         assert!(!plain(&net(&newer)), "pide un sitio nuevo");
         // Si el instalado ya lo tenía, no es nuevo.
