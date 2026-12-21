@@ -1,11 +1,11 @@
 # Próximos pasos
 
-## Dónde lo dejamos (20-12-2026, fin de la sesión)
+## Dónde lo dejamos (21-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Publicado hoy:** 0.5.0 («Explorar» en Studio, fase 2) y **0.6.0** (avisos de versiones nuevas de los widgets, fase 3). La 0.6.0 es la última versión, y está instalada en el equipo del usuario con el instalador oficial (`%LOCALAPPDATA%\Programs\Harusaka`). `main` limpio; sin PR abiertos.
-- **Catálogo** (`darieeldl/harusaka-widgets`): los 4 widgets oficiales publicados en la release `catalogo`. Aún no hay widgets de la comunidad.
-- **Pendiente de confirmar con el usuario:** que probó «Actualizar todos» en Studio (tenía Weather 1.1.0 → 1.1.1 y Reloj mundial 1.0.0 → 1.0.1) y «Actualizar widgets (2)…» en la bandeja, y si le gusta el aspecto del recuadro y la etiqueta «Versión nueva». La página de «Instalados» con avisos solo se vio con datos de ejemplo en Edge, no en su Studio real.
-- **Siguiente propuesto:** fase 4 de «Explorar» (comentarios y valoraciones con GitHub Discussions: Studio abre la página del widget en el navegador). Antes, preguntar al usuario. Otras opciones ya anotadas abajo: varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
+- **Hecho hoy:** fase 4 de «Explorar» (opiniones con GitHub Discussions; PR #34 aquí y #2 en el catálogo, aceptados). Los 4 widgets oficiales ya tienen su hilo (discusiones 3 a 6 de `harusaka-widgets`, categoría «Widgets») y su URL en el índice. «Opiniones» en Studio se publica con la **0.7.0**.
+- **Última versión publicada:** 0.7.0 (trae «Opiniones»), instalada en el equipo del usuario.
+- **Pendiente:** votos en Explorar (fase 5, abajo); antes, una maqueta para que el usuario elija el aspecto. Sigue sin confirmar que probó «Actualizar todos» de la 0.6.0 y si le gusta su aspecto.
+- **Otras opciones ya anotadas abajo:** varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
 - **Limpieza menor:** queda una rama local antigua, `studio`, ya fusionada y que no está en GitHub. Se puede borrar si el usuario quiere.
 
 ## Hecho
@@ -127,11 +127,11 @@ Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, 
         - Actualizar desde Studio usa `harusaka.exe --install <archivo> --update`: sin confirmación solo si es el mismo `id`, una versión más nueva y no pide dominios que el instalado no tuviera (`Staged::is_plain_update`); si no, la confirmación de siempre. Las copias y sus ajustes se conservan (se sustituye la carpeta del mismo `id`).
         - Probado: el hijo real descarga el índice siguiendo la redirección de GitHub y escribe el archivo; `--update` actualiza el clima de 1.1.0 a 1.1.1 en una carpeta de prueba sin preguntar (0,1 s) y sin `--update` sigue preguntando; la página de «Instalados» con datos de ejemplo en Edge sin ventana (Studio del usuario estaba abierto). Pruebas nuevas: `plain_updates`, `widget_versions_from_the_index`, `versions_and_ids`.
         - No medido: en reposo no cambia nada (un temporizador que ya existía, el mismo hijo). Binario: 904.704 B (+14 KB sobre main). Sin dependencias nuevas.
-     4. Comentarios y valoraciones con GitHub Discussions: Studio abre la página del widget en el navegador. **Hecho en código (21-12-2026); falta crear la categoría y publicar.**
+     4. Comentarios y valoraciones con GitHub Discussions: Studio abre la página del widget en el navegador. **Hecho (PR #34 de Harusaka y #2 del catálogo, 21-12-2026).** Publicado en el catálogo: hilos 3 a 6, uno por widget oficial, con su URL en `indice.json`. Los abrió la integración (autor `github-actions`, que está en la lista de autores válidos, así que no se repiten al volver a publicar). «Opiniones» publicado con Harusaka 0.7.0.
         - Catálogo: Discussions activado en `darieeldl/harusaka-widgets`. Un hilo por widget en la categoría «Widgets» (slug `widgets`, formato de discusión abierta). GitHub no deja crear categorías desde la API: la crea el usuario en la web. `publicar.ps1` abre el hilo la primera vez que publica un widget (título: el `name`; texto: descripción, autor, licencia, enlace al catálogo y cómo votar), con una marca invisible `<!-- harusaka-widget: <id> -->`, y pone su URL en el índice (`discussion`). Para no dejar que nadie suplante el hilo de otro widget, solo cuentan los que abrió el dueño del repositorio o la integración continua. Sin la categoría, avisa y publica sin hilos. La integración gana el permiso `discussions: write` (solo publica lo que entra en `main`).
         - Studio: «Opiniones» en la tarjeta de Explorar, que abre el hilo en el navegador. Solo acepta `<repo del catálogo>/discussions/<número>`. Valoraciones: los votos (⬆) y reacciones de GitHub; Studio no los muestra ni cuenta nada (la API de Discussions pide una cuenta, y no se conecta ninguna).
         - El residente no cambia: no se mide.
-        - Más adelante, si se quiere ver los votos en Explorar: que la integración del catálogo los copie al índice una vez al día.
+     5. **Votos en Explorar** (pendiente; el usuario lo quiere, 21-12-2026): una tarea diaria de la integración del catálogo lee los votos (⬆) de cada hilo con su token y los copia a `indice.json`. En el equipo no se conecta ninguna cuenta y el residente no cambia. Studio los enseña en cada tarjeta y quizá ordena por los más votados. **Antes, el usuario elige el aspecto**: enseñarle una maqueta con 2 o 3 opciones.
    - Categorías y búsqueda: una clave opcional nueva, `tags`, añadida al formato 1 (§8). Descargas: el contador de GitHub de cada archivo, que no es telemetría nuestra.
    - No se hará: votar sin salir de la app ni contar cuántos tienen puesto cada widget (sería telemetría).
 5. **Varios monitores**: glass y escalado fuera del monitor principal. Necesita un equipo con dos monitores (ver «Medidas que necesitan otro equipo»).
