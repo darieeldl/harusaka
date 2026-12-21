@@ -5,6 +5,7 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Hecho hoy:** fase 4 de «Explorar» (opiniones con GitHub Discussions; PR #34 aquí y #2 en el catálogo, aceptados). Los 4 widgets oficiales ya tienen su hilo (discusiones 3 a 6 de `harusaka-widgets`, categoría «Widgets») y su URL en el índice. «Opiniones» en Studio se publica con la **0.7.0**.
 - **Última versión publicada:** 0.8.0 (votos en Explorar y «Más votados»; la 0.7.0 trajo «Opiniones»), instalada en el equipo del usuario.
 - **Hecho también:** votos en Explorar (fase 5, opción C elegida por el usuario). Sigue sin confirmar que probó «Actualizar todos» de la 0.6.0 y si le gusta su aspecto.
+- **Siguiente, ya decidido con el usuario:** «Aspecto y personalización» (abajo): 0.9.0 con menú oscuro, vistas previas sin esquinas negras y el logo; 0.10.0 con transparencia del fondo y color de Harusaka. Empezar por el paso 1.
 - **Otras opciones ya anotadas abajo:** varios monitores (necesita otro equipo), prueba de memoria de 3 h (cuando deje la PC), más widgets (en pausa hasta que decida el aspecto), y lo de «Fuera del código» (firma, marca, idioma).
 - **Limpieza menor:** queda una rama local antigua, `studio`, ya fusionada y que no está en GitHub. Se puede borrar si el usuario quiere.
 
@@ -105,7 +106,21 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 ## En curso
 - Pendiente en Studio: botón «Usar mi ubicación» (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP); peso aproximado de cada widget en Instalados; el fondo real del escritorio en la miniatura (hoy un degradado).
 
-## Siguiente, en orden
+## Siguiente: aspecto y personalización (decidido con el usuario el 21-12-2026)
+Maqueta con lo elegido: https://claude.ai/artifact/BGb5EFUkea9MWh1sAPr243 (color, logo a tamaño real, logo con el nombre). Un PR por paso; se mide lo que toca el residente. Dos versiones:
+
+**0.9.0, «Detalles»** (lo que no añade ajustes):
+1. **Menú del clic derecho siempre oscuro** (bandeja y widgets), con el modo oscuro de menús de `uxtheme` (`SetPreferredAppMode` + `FlushMenuThemes`, sin documentar pero estable en Windows 11; si faltara, el menú sale claro como hoy). Siempre oscuro, aunque Windows esté en modo claro (decisión del usuario). Medir: `uxtheme` ya está cargada en cualquier proceso con ventanas.
+2. **Vistas previas sin esquinas negras**: las 5 `preview.png` (ejemplos y catálogo) tienen las esquinas negras opacas. Rehacerlas con transparencia; en el catálogo, subir la `version` de los 4 widgets (una versión publicada no cambia). `validar.ps1` avisa si una vista previa tiene las esquinas opacas, y la guía «Tu primer widget» explica cómo hacerla.
+3. **Logo** (los cuatro pétalos; SVG en `assets/logo/`): normal, variante con el hueco más ancho para 16–24 px y **versión para modo claro** (tonos más profundos: #C24F7E, #9C2F5B, #D2648F, #DE86A8), que la bandeja elige según el modo de Windows (`SystemUsesLightTheme`, también al cambiarlo). El `.ico` lo genera la prueba `write_icon` con `resvg` como dependencia solo de pruebas (nada nuevo en los binarios; sin `winresource` ni ImageMagick: el icono ya se incrusta con `embed-resource`). Va en la bandeja, los dos ejecutables, el instalador y el menú lateral de Studio (en lugar de la «H»). README: el logo con el nombre en **Inter** (opción C), con las letras convertidas a trazos (licencia OFL), versión oscura y clara con `<picture>`. **Licencia del logo** (`assets/logo/LICENSE`, decidido): se puede usar para hablar de Harusaka, no para presentar una copia modificada como oficial. El usuario sube en la web de GitHub el avatar y la imagen social (no hay API).
+
+**0.10.0, «Personalización»** (ajustes nuevos, guardados por el residente):
+4. **Transparencia del fondo de los widgets**: solo el panel; el texto y el contenido siempre nítidos. Por copia (en `escritorio.json`), con «Aplicar a todos» y «Sincronizar» en Studio > Mis widgets. Medir.
+5. **Color de Harusaka**: un ajuste global en Studio > Ajustes. Gama de 8 (Sakura #E0709A, el del logo y el nuevo predeterminado; Coral #F2836B, Ámbar #E9B44C, Menta #4FC9A4, Cielo #4DB2EC, Lavanda #9B8CF2, Glicina #C97FE0, Perla #D8D8DE) y «Personalizado…». El texto sobre el color se elige solo (oscuro o blanco, el de más contraste) y se avisa si el color casi no se ve sobre el fondo de los widgets (contraste < 3:1), sin impedirlo. Cambia botones, barras, anillos y la selección del buscador, y Studio; el logo no cambia. Medir.
+
+Orden: primero lo que no añade ajustes (rápido y de poco riesgo); el logo antes que el color, porque fija el rosa predeterminado; la transparencia y el color juntos, porque los dos son ajustes nuevos entre Studio y el residente.
+
+## Siguiente, en orden (anterior)
 Propuesto el 20-12-2026, con la versión 0.1.0 ya pública. Los cinco primeros, en este orden:
 1. **Avisar de versiones nuevas** (hecho, versión 0.2.0): Harusaka mira en GitHub una vez al día si hay una versión nueva y lo avisa. Lo hace un proceso hijo de corta vida, como el del clima, así que no queda nada residente.
 2. **Cerrar la versión 1 del formato `.hwidget`** (hecho, versión 0.3.0) (`"format": 1`): fijarlo antes de que otros creen widgets, para que una versión nueva de Harusaka no los rompa. Revisar el borrador entero (nombres, tipos, límites) y decidir qué queda fuera de la v1.
