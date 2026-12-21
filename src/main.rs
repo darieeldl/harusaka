@@ -52,7 +52,7 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::*;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY};
@@ -233,7 +233,35 @@ fn fail(msg: &str) {
     std::process::exit(1);
 }
 
+/// Menús emergentes (bandeja y clic derecho en un widget) siempre oscuros,
+/// también con Windows en modo claro: decisión de diseño, a juego con
+/// Studio. Windows no lo documenta, pero es lo que usan el Explorador y
+/// muchos programas: `SetPreferredAppMode(ForceDark)` y `FlushMenuThemes`
+/// de `uxtheme.dll`, por ordinal (135 y 136), estables en Windows 11. La
+/// biblioteca ya está cargada en cualquier proceso con ventanas. Si faltan,
+/// no pasa nada: el menú sale claro, como antes.
+fn dark_menus() {
+    const FORCE_DARK: i32 = 2;
+    unsafe {
+        let Ok(ux) = LoadLibraryW(w!("uxtheme.dll")) else {
+            return;
+        };
+        let set_mode = GetProcAddress(ux, PCSTR(135 as *const u8));
+        let flush = GetProcAddress(ux, PCSTR(136 as *const u8));
+        if let (Some(set_mode), Some(flush)) = (set_mode, flush) {
+            // Las firmas son las conocidas de esos ordinales:
+            // `PreferredAppMode SetPreferredAppMode(PreferredAppMode)` y
+            // `void FlushMenuThemes(void)`.
+            let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(set_mode);
+            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+            set_mode(FORCE_DARK);
+            flush();
+        }
+    }
+}
+
 fn run(dir: PathBuf) -> Result<()> {
+    dark_menus();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?;

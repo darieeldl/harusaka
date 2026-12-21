@@ -157,4 +157,8 @@ Harusaka Studio, primera versión (programa aparte `harusaka-studio.exe` con Web
   - `serde_json` sin `preserve_order` ordena las claves: «°F · mph» salía antes que «°C · km/h».
   - Con la política de seguridad de la página (`style-src 'self'`), los atributos `style=""` no se aplican: los estilos van en `style.css` y las posiciones se ponen desde JS (`element.style`).
 
+Menús emergentes siempre oscuros (bandeja y clic derecho en un widget; `SetPreferredAppMode` y `FlushMenuThemes` de `uxtheme.dll` por ordinal), build release, 96 ppp, Windows 11, 21-12-2026. Tanda alterna 0.8.0 instalada / rama, con los widgets del usuario, conjunto de trabajo privado a los 60 s:
+- 0.8.0: 6.016 y 5.804 KB; rama: 5.768 y 5.792 KB. Los mismos 40 módulos (`uxtheme.dll` ya estaba cargada). **Sin coste.** CPU (segundos 5 a 60): 0.8.0 2,01 y 2,28 M ciclos/s; rama 2,14 y 2,03 M.
+- Binario: 904.704 B. Sin dependencias ni características nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
