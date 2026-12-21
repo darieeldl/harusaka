@@ -92,6 +92,7 @@ fn parse_widget(w: &Value) -> Option<(Entry, Value)> {
         .map(str::to_owned);
     let homepage = text("homepage", 300).filter(|u| is_web_link(u));
     let source = text("source", 300).filter(|u| u.starts_with(REPO) && is_web_link(u));
+    let discussion = text("discussion", 300).filter(|u| is_discussion(u));
     let network: Vec<String> = w
         .get("network")
         .and_then(Value::as_array)
@@ -122,6 +123,7 @@ fn parse_widget(w: &Value) -> Option<(Entry, Value)> {
         "license": text("license", 64),
         "homepage": homepage,
         "source": source,
+        "discussion": discussion,
         "size": size,
         "action": w.get("action").and_then(Value::as_bool).unwrap_or(false),
         "network": network,
@@ -148,6 +150,14 @@ fn is_asset(url: &str, ext: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     })
+}
+
+/// El hilo de opiniones del widget: solo una discusión del repositorio del
+/// catálogo (`<REPO>/discussions/<número>`).
+fn is_discussion(url: &str) -> bool {
+    url.strip_prefix(REPO)
+        .and_then(|r| r.strip_prefix("/discussions/"))
+        .is_some_and(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn is_web_link(url: &str) -> bool {
@@ -302,6 +312,7 @@ mod tests {
             "network": ["api.open-meteo.com"],
             "preview": format!("{ASSETS}{id}-1.0.1.png"),
             "source": format!("{REPO}/tree/main/widgets/{id}"),
+            "discussion": format!("{REPO}/discussions/7"),
             "package": {
                 "url": format!("{ASSETS}{id}-1.0.1.hwidget"),
                 "sha256": "baf06a3481e2a05e011badccf9cbb4e2f7db549b052d2ef296bc323b41ece81b",
@@ -321,6 +332,7 @@ mod tests {
         assert_eq!(entries.len(), 2, "sin repetidos");
         assert_eq!(page[0]["name"], "Clock");
         assert_eq!(page[0]["network"][0], "api.open-meteo.com");
+        assert_eq!(page[0]["discussion"], format!("{REPO}/discussions/7"));
         assert_eq!(entries[0].sha256[0], 0xba);
     }
 
@@ -345,9 +357,20 @@ mod tests {
         let mut w = widget("dev.a.clock");
         w["preview"] = json!("https://evil.example/p.png");
         w["homepage"] = json!("javascript:alert(1)");
+        w["discussion"] = json!("https://github.com/otro/repo/discussions/7");
         let (e, page) = parse_widget(&w).unwrap();
         assert!(e.preview.is_none());
         assert_eq!(page["homepage"], Value::Null);
+        assert_eq!(page["discussion"], Value::Null);
+        for bad in [
+            "/discussions/",
+            "/discussions/7?x",
+            "/discussions/../issues",
+            "/issues/7",
+        ] {
+            assert!(!is_discussion(&format!("{REPO}{bad}")), "{bad}");
+        }
+        assert!(is_discussion(&format!("{REPO}/discussions/12")));
     }
 
     #[test]

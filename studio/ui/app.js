@@ -266,6 +266,8 @@ function exploreCard(w, have, i) {
   const links = [];
   if (w.homepage) links.push(el("button", { class: "link", text: "Página del widget", title: w.homepage, onclick: () => send({ cmd: "open", url: w.homepage }) }));
   if (w.source) links.push(el("button", { class: "link", text: "Ver en el catálogo", title: w.source, onclick: () => send({ cmd: "open", url: w.source }) }));
+  // Comentarios y votos: un hilo de GitHub Discussions, en el navegador.
+  if (w.discussion) links.push(el("button", { class: "link", text: "Opiniones", title: "Comentarios y valoraciones en GitHub", onclick: () => send({ cmd: "open", url: w.discussion }) }));
 
   return el("article", { class: "card" },
     el("div", { class: "card-art alt" + (i % 4) }, explorePreview(w)),
