@@ -199,15 +199,17 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 |-------------|-------------|-------------|
 | `column`    | contenedor  | Apila los hijos (`children`) en vertical. |
 | `row`       | contenedor  | Coloca los hijos (`children`) en horizontal, alineados por la línea base del texto. |
+| `grid`      | contenedor  | Coloca los hijos (`children`) en `columns` columnas iguales, de ancho completo. Desde Harusaka 0.11.0. |
 | `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`, opcional: `body` si falta; ver §5). |
 | `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
 | `ring`      | hoja        | Anillo de progreso (`value` de 0 a 100) con un texto opcional al centro (`label`). |
 | `image`     | hoja        | Imagen PNG de `assets/` (`src`) en una caja de `w × h`. Desde Harusaka 0.11.0. |
+| `calendar`  | hoja        | El mes de una fuente `time` (`source`), de ancho completo, con hoy marcado. Desde Harusaka 0.11.0. |
 | `input`     | hoja        | Campo de texto; solo en widgets de acción (§3.1). |
 | `list`      | hoja        | Los resultados de una fuente `apps`; solo en widgets de acción (§3.1). |
 
-Otros componentes (imágenes, rejillas, gráficas…) llegarán en versiones
-posteriores, sin cambiar estos (ver §9).
+Otros componentes (gráficas…) llegarán en versiones posteriores, sin
+cambiar estos (ver §9).
 
 **Plantillas.** Cualquier texto puede contener `{{fuente.campo}}`, que se
 sustituye por el valor actual, o `{{settings.ajuste.campo}}` (§4.2). El motor
@@ -267,11 +269,45 @@ avisa de que el componente es desconocido y pide actualizar Harusaka).
 - PNG de hasta 1 MB y 512 × 512 píxeles. Cuentan para el límite de `assets/`
   (§7).
 
+### `grid` y `calendar`
+
+Desde Harusaka 0.11.0 (añadidos al formato 1, §8: un motor anterior avisa
+de que el componente es desconocido y pide actualizar Harusaka).
+
+```json
+{ "type": "grid", "columns": 3, "children": [
+  { "type": "ring", "value": "{{sys.cpu}}" },
+  { "type": "ring", "value": "{{sys.mem}}" },
+  { "type": "ring", "value": "{{sys.disk_free}}" },
+  { "type": "text", "value": "CPU", "style": "caption" },
+  { "type": "text", "value": "Memoria", "style": "caption" },
+  { "type": "text", "value": "Disco", "style": "caption" }
+]}
+{ "type": "calendar", "source": "hoy" }
+```
+
+- `grid` reparte el ancho útil en `columns` (1–12) columnas iguales y coloca
+  los hijos de izquierda a derecha y de arriba abajo. Cada hijo se centra en
+  su celda; cada fila mide lo que su hijo más alto, con 8 px entre filas.
+  Como `bar`, ocupa todo el ancho: no puede ir dentro de `row` ni de otro
+  `grid`, y dentro de una celda no caben `bar`, `grid` ni `calendar`. Un
+  texto más ancho que su celda no se recorta: elige textos cortos o menos
+  columnas.
+- `calendar` dibuja el mes de la fecha de una fuente `time` (`source`,
+  obligatorio; con su zona, si la tiene, §4): una fila con los días de la
+  semana y debajo las semanas, en 7 columnas de todo el ancho y filas de
+  24 px. El primer día de la semana y los nombres de los días son los del
+  formato regional de Windows. Hoy va sobre un círculo del color de Harusaka,
+  o del de su `color` (§3). Ocupa 4, 5 o 6 semanas según el mes: deja alto
+  para 6 (7 filas, 168 px). Cambia solo al cambiar el día, así que un
+  `every` de `1m` basta. El mes y el año, como título, van en un `text` con
+  `{{hoy.month_name}}` y `{{hoy.year}}`.
+
 ### `color`: colores con nombre y condiciones
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
-ignora y dibuja el widget con sus colores de siempre). Vale en `text`, `bar`
-y `ring`.
+ignora y dibuja el widget con sus colores de siempre). Vale en `text`, `bar`,
+`ring`, `image` y `calendar`.
 
 ```json
 { "type": "text", "value": "Sin conexión", "color": "muted" }
@@ -379,7 +415,7 @@ cuando vence alguna.
 
 | Proveedor   | Campos                                                                      | Intervalo mínimo |
 |-------------|-----------------------------------------------------------------------------|------------------|
-| `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows) | 1 s |
+| `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows). Desde Harusaka 0.11.0: `day` (1–31), `month` (1–12), `year`, `month_name` y `weekday` (nombres del mes y del día, en el idioma de Windows y con mayúscula inicial). | 1 s |
 | `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Desde Harusaka 0.11.0: `battery`\* (carga de la batería, %), `battery_min` (minutos que le quedan), `plugged` (1 si está enchufado, 0 si no), `charging` (1 si está cargando, 0 si no), `net_down` y `net_up` (velocidad de bajada y de subida, KB/s). | 1 s |
 | `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
 | `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. | por evento (al abrir) |
@@ -580,6 +616,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | `value` de `bar` y `ring`           | 0–100 |
 | `color.when`                        | 1–8 reglas; umbrales de ±1.000.000.000 |
 | `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px |
+| `columns` de `grid`                 | 1–12 |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
 | Copias en el escritorio (ventanas)  | 32 en total; «Añadir otra copia» se desactiva al llegar |
 | Filas de `list` (`max`)             | 1–20 |
@@ -628,7 +665,7 @@ No es parte del formato 1. Puede llegar en una versión posterior, como
 añadido (§8), y cambiar antes de llegar:
 
 - Componentes: `image` de una URL permitida (la de `assets/` ya está, §3), `spacer`,
-  `grid`, `sparkline` (línea a partir de una serie de números) y `heatmap`
+  `sparkline` (línea a partir de una serie de números) y `heatmap`
   (cuadrícula de intensidades).
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
 - Ajustes en los widgets de acción, y otros widgets de acción (notas
