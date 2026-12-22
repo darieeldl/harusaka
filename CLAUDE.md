@@ -190,4 +190,10 @@ Batería y red en el proveedor `system` (`battery`, `battery_min`, `plugged`, `c
 - La rama con una copia de los widgets del usuario, sin y con un widget de 260 × 120 que muestra la red y la batería (`every: 2s`): sin, 5.760 y 5.900 KB, 40 módulos; con, 6.252 y 6.364 KB (**+0,5 MB**: un widget más con glass, ver el P4, y `iphlpapi.dll` con una dependencia, 42 módulos). CPU: sin, 2,42 y 2,55 M ciclos/s; con, 3,29 y 2,91 M (+0,4–0,9 M: leer las interfaces y repintar el texto de la red cada 2 s; muy por debajo del umbral, ~5 M).
 - Binario: 1.008.640 B (+2 KB). Sin dependencias nuevas (características `Win32_NetworkManagement_IpHelper`, `Win32_NetworkManagement_Ndis`, `Win32_Networking_WinSock` y `Win32_System_Power` del crate `windows`).
 
+Cuadrícula y calendario (`grid`, `calendar`, campos de fecha en `time`; ejemplo `examples/calendar`), build release, 96 ppp, Windows 11, 21-12-2026. Tanda alterna main (`16f8bc0`) / rama, con los widgets del usuario, conjunto de trabajo privado a los 60 s:
+- main: 5.784 y 5.684 KB; rama: 5.668 y 5.628 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): main 2,27 y 2,51 M ciclos/s; rama 2,55 y 2,36 M.
+- La rama con una copia de los widgets del usuario, sin y con el calendario de ejemplo (260 × 250, `every: 1m`): sin, 5.988 y 5.916 KB; con, 6.576 y 6.408 KB (**+0,5 MB**: un widget más con glass, ver el P4, con una capa de fondo de 254 KB). Los mismos 40 módulos. CPU: sin, 2,47 y 2,94 M ciclos/s; con, 3,07 y 3,18 M (dentro de la oscilación habitual: el calendario solo se repinta al cambiar el día).
+- Los textos del calendario se crean al pintar (49 layouts de DirectWrite), sin guardarlos: solo se pinta al cambiar el día o al repintar la ventana entera.
+- Binario: 1.024.512 B (+16 KB). Sin dependencias ni características nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
