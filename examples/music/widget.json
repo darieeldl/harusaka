@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "dev.harusaka.music",
+  "name": "Música",
+  "version": "1.0.0",
+  "description": "La canción que suena, con anterior, pausa y siguiente.",
+  "author": "Harusaka",
+  "license": "Apache-2.0",
+  "size": { "w": 300, "h": 160 },
+  "surface": "glass",
+  "data": {
+    "musica": { "provider": "media" }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "text", "value": "{{musica.title}}", "style": "title" },
+      { "type": "text", "value": "{{musica.artist}}", "style": "caption" },
+      { "type": "grid", "columns": 3, "children": [
+        { "type": "button", "icon": "assets/anterior.png", "do": "media.previous", "size": 40 },
+        { "type": "button", "icon": "assets/estado-{{musica.playing}}.png", "do": "media.toggle", "size": 56, "color": "accent" },
+        { "type": "button", "icon": "assets/siguiente.png", "do": "media.next", "size": 40 }
+      ]}
+    ]
+  }
+}

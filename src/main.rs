@@ -62,11 +62,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
-    VK_HOME, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_MENU, VK_RIGHT,
+    VK_SHIFT, VK_UP,
 };
 
-use app::{App, CopyAction};
+use app::{App, CopyAction, Pointed, Pointer};
 use search::Event;
 use tray::Tray;
 use view::Gfx;
@@ -101,6 +102,9 @@ const UPDATE_MSG: u32 = WM_APP + 9;
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
 const MK_SHIFT: usize = 0x4;
+/// El ratón salió de la ventana (lo pide `TrackMouseEvent`). Igual: en el
+/// crate está en la característica de los controles comunes.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Mutex con nombre en la sesión: si ya existe, hay otra instancia.
 const INSTANCE_MUTEX: PCWSTR = w!("Local\\Harusaka.Instance");
 
@@ -854,9 +858,63 @@ fn with_app(f: impl FnOnce(&mut App) -> Result<()>) {
     });
 }
 
+/// El ratón sobre los botones de un widget (ver `App::pointer`). Lo que
+/// vuelve a entrar en el procedimiento de ventana se hace fuera del préstamo.
+fn pointer(hwnd: HWND, p: Pointer) {
+    let out = APP.with(|a| {
+        let mut a = a.try_borrow_mut().ok()?;
+        Some(a.as_mut()?.pointer(hwnd, p))
+    });
+    unsafe {
+        match out.unwrap_or(Pointed::Nothing) {
+            Pointed::Nothing => {}
+            Pointed::Track => {
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut t);
+            }
+            Pointed::Capture => {
+                SetCapture(hwnd);
+            }
+            // Como si el arrastre hubiera empezado en el panel.
+            Pointed::Drag => {
+                let _ = ReleaseCapture();
+                let mut at = POINT::default();
+                let _ = GetCursorPos(&mut at);
+                let lp = (at.x as u16 as u32 | ((at.y as u16 as u32) << 16)) as i32;
+                DefWindowProcW(
+                    hwnd,
+                    WM_NCLBUTTONDOWN,
+                    WPARAM(HTCAPTION as usize),
+                    LPARAM(lp as isize),
+                );
+            }
+        }
+    }
+}
+
+/// Hay un botón que se puede pulsar en ese punto de la pantalla.
+fn over_button(hwnd: HWND, x: i32, y: i32) -> bool {
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+        return false;
+    }
+    APP.with(|a| {
+        a.try_borrow().is_ok_and(|a| {
+            a.as_ref()
+                .is_some_and(|a| a.on_button(hwnd, x - r.left, y - r.top))
+        })
+    })
+}
+
 /// Procedimiento de las ventanas de widget. No se cierran con el ratón: para
 /// salir está el menú de la bandeja.
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let (px, py) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     unsafe {
         match msg {
             // Mantenerlas siempre al fondo, aunque alguien intente subirlas.
@@ -876,8 +934,33 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             // Todo el widget es «barra de título»: se mueve arrastrándolo.
             // Bloqueado, es cliente: el clic derecho sigue abriendo el menú
             // (llega como `WM_CONTEXTMENU`).
-            WM_NCHITTEST if app::locked() => LRESULT(HTCLIENT as isize),
+            // Los botones también: reciben el clic, y si se convierte en
+            // arrastre mueven el widget (ver `pointer`).
+            WM_NCHITTEST if app::locked() || over_button(hwnd, px, py) => {
+                LRESULT(HTCLIENT as isize)
+            }
             WM_NCHITTEST => LRESULT(HTCAPTION as isize),
+            WM_MOUSEMOVE => {
+                pointer(hwnd, Pointer::Move(px, py));
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                pointer(hwnd, Pointer::Down(px, py));
+                LRESULT(0)
+            }
+            WM_LBUTTONUP => {
+                pointer(hwnd, Pointer::Up(px, py));
+                let _ = ReleaseCapture();
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                pointer(hwnd, Pointer::Leave);
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                pointer(hwnd, Pointer::Cancel);
+                LRESULT(0)
+            }
             // Mientras se arrastra, se pega a bordes y widgets cercanos; con
             // Alt pulsado, no.
             WM_MOVING => {

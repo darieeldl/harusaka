@@ -60,6 +60,10 @@ const SPARK_STROKE: f32 = 1.5;
 const SPARK_FILL: f32 = 0.22;
 /// Calendario: alto de cada fila (la de los días de la semana y cada semana).
 const CAL_ROW: f32 = 24.0;
+/// Botones: lado del icono respecto al diámetro, y opacidad del icono cuando
+/// no se puede pulsar.
+const BUTTON_ICON: f32 = 0.5;
+const BUTTON_OFF: f32 = 0.35;
 /// Cuadrícula: espacio entre filas.
 const GRID_GAP: f32 = 8.0;
 /// Anillos: diámetro exterior y grosor del trazo.
@@ -510,6 +514,12 @@ pub struct View {
     cals: Vec<Option<Month>>,
     /// Últimos valores de cada `sparkline`, del más antiguo al más nuevo.
     series: Vec<VecDeque<f32>>,
+    /// Qué botones se pueden pulsar ahora (por nodo).
+    enabled: Vec<bool>,
+    /// Botón bajo el ratón.
+    hover: Option<usize>,
+    /// Botón que se está pulsando y dónde empezó el clic.
+    pressed: Option<(usize, i32, i32)>,
 }
 
 /// Lo que dibuja un `calendar`: el mes, el día de hoy y la semana del
@@ -572,6 +582,9 @@ impl View {
             image_keys: vec![None; n],
             cals: (0..n).map(|_| None).collect(),
             series: (0..n).map(|_| VecDeque::new()).collect(),
+            enabled: vec![false; n],
+            hover: None,
+            pressed: None,
         };
         view.set_backdrop(backdrop);
         Ok(view)
@@ -724,6 +737,57 @@ impl View {
         true
     }
 
+    /// Cambia la imagen del icono de un `button` de `size` DIP (ver
+    /// [`Self::set_image`]).
+    pub fn set_icon(&mut self, gfx: &Gfx, node: usize, file: Option<&Path>, size: f32) -> bool {
+        let side = size * BUTTON_ICON;
+        self.set_image(gfx, node, file, side, side)
+    }
+
+    /// Cambia si un `button` se puede pulsar. Devuelve `true` si cambió.
+    pub fn set_enabled(&mut self, node: usize, on: bool) -> bool {
+        std::mem::replace(&mut self.enabled[node], on) != on
+    }
+
+    /// El botón que se puede pulsar en ese punto de la ventana.
+    pub fn button_at(&self, widget: &Widget, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        widget.nodes.iter().enumerate().position(|(i, n)| {
+            let f = &self.frames[i];
+            let r = f.w / 2.0;
+            matches!(n, Node::Button { .. })
+                && self.enabled[i]
+                && (x - f.x - r).hypot(y - f.y - r) <= r
+        })
+    }
+
+    pub fn hover(&self) -> Option<usize> {
+        self.hover
+    }
+
+    pub fn pressed(&self) -> Option<(usize, i32, i32)> {
+        self.pressed
+    }
+
+    /// Cambia el botón bajo el ratón y el que se pulsa. No repinta: devuelve
+    /// los nodos que cambian de aspecto.
+    pub fn set_pointer(
+        &mut self,
+        hover: Option<usize>,
+        pressed: Option<(usize, i32, i32)>,
+    ) -> Vec<usize> {
+        let before = (self.hover, self.pressed.map(|p| p.0));
+        self.hover = hover;
+        self.pressed = pressed;
+        if before == (hover, pressed.map(|p| p.0)) {
+            return Vec::new();
+        }
+        [before.0, before.1, hover, pressed.map(|p| p.0)]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
     /// Cambia el color de un nodo. Devuelve `true` si era distinto.
     pub fn set_ink(&mut self, node: usize, ink: Ink) -> bool {
         if self.inks[node] == ink {
@@ -864,6 +928,11 @@ impl View {
                 h: gfx.px(*h).round(),
                 ..Default::default()
             },
+            Node::Button { size, .. } => Frame {
+                w: gfx.px(*size),
+                h: gfx.px(*size),
+                ..Default::default()
+            },
             Node::Bar(_) => Frame {
                 w: self.max_text_w.floor(),
                 h: gfx.px(BAR_H) + 2.0 * gfx.px(BAR_PAD),
@@ -943,6 +1012,7 @@ impl View {
             | Node::Bar(_)
             | Node::Ring { .. }
             | Node::Image { .. }
+            | Node::Button { .. }
             | Node::Calendar { .. }
             | Node::Sparkline { .. }
             | Node::Input { .. }
@@ -997,9 +1067,11 @@ impl View {
         let shape = [f.x, f.y, f.x + f.w, f.y + f.h];
         let [l, t, r, b] = match node {
             Node::Text { .. } => text?,
-            Node::Bar(_) | Node::Image { .. } | Node::Calendar { .. } | Node::Sparkline { .. } => {
-                shape
-            }
+            Node::Bar(_)
+            | Node::Image { .. }
+            | Node::Button { .. }
+            | Node::Calendar { .. }
+            | Node::Sparkline { .. } => shape,
             Node::Ring { .. } => match text {
                 Some(s) => [
                     s[0].min(shape[0]),
@@ -1077,6 +1149,7 @@ impl View {
                             res = Err(e);
                         }
                     }
+                    Node::Button { .. } => self.draw_button(i, f),
                     Node::Calendar { .. } => {
                         if let Some(m) = &self.cals[i]
                             && let Err(e) = self.draw_calendar(gfx, f, m, self.inks[i])
@@ -1130,9 +1203,15 @@ impl View {
             // Centrada en su caja.
             let x = (f.x + (f.w - img.w as f32) / 2.0).round() as i32;
             let y = (f.y + (f.h - img.h as f32) / 2.0).round() as i32;
-            let tinted = self
+            let mut own = self
                 .image_tint(self.inks[i])
                 .map(|(rgb, a)| crate::image::tint(img, rgb, a));
+            if matches!(widget.nodes[i], Node::Button { .. }) && !self.enabled[i] {
+                own = Some(crate::image::fade(
+                    own.as_deref().unwrap_or(&img.px),
+                    BUTTON_OFF,
+                ));
+            }
             unsafe {
                 if !flushed {
                     let _ = GdiFlush();
@@ -1146,7 +1225,7 @@ impl View {
                     self.c.size.cx as usize,
                     x,
                     y,
-                    tinted.as_deref().unwrap_or(&img.px),
+                    own.as_deref().unwrap_or(&img.px),
                     img.w,
                     clip_px,
                 );
@@ -1262,6 +1341,34 @@ impl View {
             text(&d.to_string(), Style::Body, at)?;
         }
         Ok(())
+    }
+
+    /// El círculo de un botón: al pasar el ratón se aclara y, al pulsarlo,
+    /// algo menos. En reposo, solo el icono (que se compone después).
+    fn draw_button(&self, i: usize, f: &Frame) {
+        if !self.enabled[i] || self.hover != Some(i) {
+            return;
+        }
+        let o = match self.pressed {
+            None => 1.0,
+            Some((p, ..)) if p == i => 0.5,
+            Some(_) => return,
+        };
+        let r = f.w / 2.0;
+        let circle = D2D1_ELLIPSE {
+            point: Vector2 {
+                x: f.x + r,
+                y: f.y + r,
+            },
+            radiusX: r,
+            radiusY: r,
+        };
+        let track = &self.c.t.track;
+        unsafe {
+            track.SetOpacity(o);
+            self.c.t.rt.FillEllipse(&circle, track);
+            track.SetOpacity(1.0);
+        }
     }
 
     fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32, fill_brush: &ID2D1SolidColorBrush) {
@@ -1537,6 +1644,60 @@ mod tests {
         // Fuera de escala se acota.
         let runs = spark_runs(&s(&[-5.0, 150.0]), 2, true, area);
         assert_eq!(runs, vec![vec![(0.0, 50.0), (100.0, 0.0)]]);
+    }
+
+    /// Un botón solo cuenta si se puede pulsar y dentro de su círculo; al
+    /// pasar el ratón se aclara, y al salir queda como estaba.
+    #[test]
+    fn button_states() {
+        let src = r#"{"format":1,"id":"dev.prueba.boton","name":"B","version":"1.0.0",
+            "size":{"w":100,"h":80},"data":{"m":{"provider":"media"}},
+            "ui":{"type":"row","children":[{"type":"button","icon":"assets/a.png","do":"media.next","size":40}]}}"#;
+        let widget = crate::widget::load(src).unwrap();
+        let gfx = Gfx::new(1.0).unwrap();
+        let size = SIZE { cx: 100, cy: 80 };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                size.cx,
+                size.cy,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut view =
+                View::new(&gfx, hwnd, &widget, size, POINT::default(), None, 100).unwrap();
+            view.update(&gfx, &widget, &[], true).unwrap();
+            // La caja: de (16, 20) a (56, 60).
+            assert_eq!(view.button_at(&widget, 36, 40), None, "no se puede pulsar");
+            assert!(view.set_enabled(1, true));
+            assert!(!view.set_enabled(1, true));
+            assert_eq!(view.button_at(&widget, 36, 40), Some(1));
+            assert_eq!(view.button_at(&widget, 17, 21), None, "esquina");
+            assert_eq!(view.button_at(&widget, 80, 40), None);
+
+            let mut look = |hover, pressed| {
+                let ch = view.set_pointer(hover, pressed);
+                view.update(&gfx, &widget, &ch, false).unwrap();
+                let px = std::slice::from_raw_parts(view.c.bits, (size.cx * size.cy) as usize);
+                (ch.is_empty(), px[(40 * size.cx + 36) as usize] >> 24)
+            };
+            let (_, rest) = look(None, None);
+            let (_, over) = look(Some(1), None);
+            let (_, down) = look(Some(1), Some((1, 36, 40)));
+            assert!(rest < down && down < over, "{rest} {down} {over}");
+            assert_eq!(look(Some(1), Some((1, 36, 40))), (true, down));
+            assert_eq!(look(None, None), (false, rest));
+            drop(view);
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     /// Una barra con `color` se rellena con ese color, y sin él, con el

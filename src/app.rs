@@ -146,6 +146,31 @@ impl Running {
     }
 }
 
+/// Lo que hace el ratón sobre un widget, en píxeles de su ventana.
+#[derive(Clone, Copy)]
+pub enum Pointer {
+    Move(i32, i32),
+    Down(i32, i32),
+    Up(i32, i32),
+    /// Salió de la ventana.
+    Leave,
+    /// Otra ventana se quedó con el ratón a medio clic.
+    Cancel,
+}
+
+/// Lo que el procedimiento de ventana hace después (fuera del préstamo de
+/// la `App`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pointed {
+    Nothing,
+    /// El ratón entró en un botón: avisar cuando salga.
+    Track,
+    /// Empezó un clic en un botón: seguir el ratón hasta que lo suelte.
+    Capture,
+    /// El clic en un botón se convirtió en arrastre: mover el widget.
+    Drag,
+}
+
 /// Ventana de un widget; se destruye al soltarla.
 struct Window {
     hwnd: HWND,
@@ -853,6 +878,23 @@ impl App {
                         ch = win.view.set_image(gfx, i, file.as_deref(), *w, *h);
                     }
                 }
+                Node::Button {
+                    icon,
+                    act,
+                    src,
+                    size,
+                } => {
+                    if full || tpl_touched(icon) {
+                        fill(buf, icon);
+                        let file = crate::widget::valid_asset(buf).then(|| dir.join(&*buf));
+                        ch = win.view.set_icon(gfx, i, file.as_deref(), *size);
+                    }
+                    if full || touched(*src, crate::media::CONTROLS) {
+                        let on = slot_of[*src]
+                            .is_some_and(|s| matches!(&slots[s], Running::Media(p) if p.can(*act)));
+                        ch |= win.view.set_enabled(i, on);
+                    }
+                }
                 Node::Text { tpl, style } => {
                     if full || tpl_touched(tpl) {
                         fill(buf, tpl);
@@ -890,6 +932,72 @@ impl App {
             win.view.update(gfx, widget, changed, full)?;
         }
         Ok(())
+    }
+
+    /// Hay un botón que se puede pulsar en ese punto de la ventana.
+    pub fn on_button(&self, hwnd: HWND, x: i32, y: i32) -> bool {
+        self.items
+            .iter()
+            .find(|i| i.win.hwnd == hwnd)
+            .is_some_and(|i| i.win.view.button_at(&i.widget, x, y).is_some())
+    }
+
+    /// El ratón sobre los botones de un widget: repinta el que cambia de
+    /// aspecto y, al soltar un clic sobre el mismo botón en que empezó, envía
+    /// su orden. Si el clic se mueve unos píxeles, es un arrastre del widget
+    /// (salvo con «Bloquear posición»).
+    pub fn pointer(&mut self, hwnd: HWND, p: Pointer) -> Pointed {
+        let Some(item) = self.items.iter_mut().find(|i| i.win.hwnd == hwnd) else {
+            return Pointed::Nothing;
+        };
+        let view = &mut item.win.view;
+        let (was, pressed) = (view.hover(), view.pressed());
+        let mut out = Pointed::Nothing;
+        let mut act = None;
+        let (hover, pressed) = match p {
+            Pointer::Move(x, y) => {
+                let hit = view.button_at(&item.widget, x, y);
+                match pressed {
+                    Some((_, x0, y0)) if !locked() && is_drag(x - x0, y - y0) => {
+                        out = Pointed::Drag;
+                        (None, None)
+                    }
+                    _ => {
+                        if hit.is_some() && was.is_none() {
+                            out = Pointed::Track;
+                        }
+                        (hit, pressed)
+                    }
+                }
+            }
+            Pointer::Down(x, y) => {
+                let hit = view.button_at(&item.widget, x, y);
+                if hit.is_some() {
+                    out = Pointed::Capture;
+                }
+                (hit, hit.map(|i| (i, x, y)))
+            }
+            Pointer::Up(x, y) => {
+                let hit = view.button_at(&item.widget, x, y);
+                act = pressed.map(|p| p.0).filter(|&i| hit == Some(i));
+                (hit, None)
+            }
+            Pointer::Leave => (None, pressed),
+            Pointer::Cancel => (was, None),
+        };
+        let changed = view.set_pointer(hover, pressed);
+        if !changed.is_empty() {
+            let res = view.update(&self.gfx, &item.widget, &changed, false);
+            debug_assert!(res.is_ok(), "{res:?}");
+        }
+        if let Some(i) = act
+            && let Node::Button { act, src, .. } = &item.widget.nodes[i]
+            && let Some(s) = item.slot_of[*src]
+            && let Running::Media(m) = &self.slots[s]
+        {
+            m.send(*act);
+        }
+        out
     }
 
     /// El usuario soltó una ventana tras arrastrarla: se guarda su posición
@@ -1769,6 +1877,13 @@ impl App {
         }
         self.refresh(true, false)
     }
+}
+
+/// El ratón se movió lo bastante desde que se pulsó como para ser un
+/// arrastre: la distancia que usa Windows.
+fn is_drag(dx: i32, dy: i32) -> bool {
+    let (cx, cy) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+    dx.abs() > cx || dy.abs() > cy
 }
 
 /// Ventana anfitriona, para el aviso de cambio de ventana activa (que no

@@ -207,4 +207,11 @@ Música (proveedor `media`: `GlobalSystemMediaTransportControlsSessionManager` d
 - Probado a mano por el usuario: al cambiar de canción y al pausar, el widget cambia al momento.
 - Binario: 1.044.480 B (+12 KB). Sin dependencias nuevas (características `Foundation` y `Media_Control` del crate `windows`; la única importación nueva es `api-ms-win-core-winrt-l1-1-0.dll`, que Windows resuelve con `combase.dll`, ya cargada).
 
+Botones (`button`: pausa, siguiente y anterior de la música; ejemplo `examples/music`), build release, 96 ppp, Windows 11, 22-12-2026. Tanda alterna 0.11.0 instalada / rama, con una copia de los widgets del usuario (5, ninguno con botones), conjunto de trabajo privado a los 60 s:
+- 0.11.0: 6.168 y 6.196 KB; rama: 6.304 y 6.200 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): 0.11.0 2,16 y 2,07 M ciclos/s; rama 2,16 y 1,91 M.
+- La rama con el widget «Música» además (300 × 160, sin nada sonando; una sola tanda): 6.972 KB, 44 módulos (**+0,7 MB**: un widget más con glass, ver el P4, y lo que WinRT reserva para la sesión). CPU: 2,34 M ciclos/s.
+- Probado a mano por el usuario, con webs de música y con YouTube.
+- Binario: 1.052.672 B (+10 KB sobre la 0.11.0). Sin dependencias ni características nuevas.
+- Lección: con YouTube en el navegador, `TryTogglePlayPauseAsync` no pausaba; `TryPauseAsync` y `TryPlayAsync`, sí. Se envía la orden concreta según el estado, y la combinada solo si la app no admite la concreta.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
