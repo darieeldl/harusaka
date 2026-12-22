@@ -229,6 +229,19 @@ pub fn blend(dst: &mut [u32], width: usize, x: i32, y: i32, src: &[u32], w: usiz
     }
 }
 
+/// Los píxeles de la imagen con opacidad `alpha` (un botón que ahora no se
+/// puede pulsar).
+pub fn fade(px: &[u32], alpha: f32) -> Vec<u32> {
+    let k = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    px.iter()
+        .map(|&p| {
+            [0, 8, 16, 24].iter().fold(0, |out, &s| {
+                out | ((((p >> s) & 0xFF) * k + 127) / 255) << s
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +316,10 @@ mod tests {
         // Teñido de rojo: la forma se queda, el color cambia.
         let t = tint(&img, 0xFF0000, 1.0);
         assert_eq!(t, vec![0xFFFF_0000, 0x8080_0000]);
+        // A media opacidad, los cuatro canales a la mitad (premultiplicado).
+        assert_eq!(fade(&t, 0.0), vec![0, 0]);
+        assert_eq!(fade(&t, 1.0), t);
+        assert_eq!(fade(&[0xFFFF_0000], 0.5), vec![0x8080_0000]);
         // Sobre negro opaco, solo dentro del recorte.
         let mut dst = vec![0xFF00_0000u32; 4];
         blend(&mut dst, 4, 0, 0, &t, 2, [1, 0, 4, 1]);

@@ -206,6 +206,7 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 | `image`     | hoja        | Imagen PNG de `assets/` (`src`) en una caja de `w × h`. Desde Harusaka 0.11.0. |
 | `sparkline` | hoja        | Gráfica de línea de ancho completo con los últimos valores de un campo de `system`. Desde Harusaka 0.11.0. |
 | `calendar`  | hoja        | El mes de una fuente `time` (`source`), de ancho completo, con hoy marcado. Desde Harusaka 0.11.0. |
+| `button`    | hoja        | Botón redondo con un icono de `assets/` (`icon`) que envía una orden a la música (`do`). Desde Harusaka 0.12.0. |
 | `input`     | hoja        | Campo de texto; solo en widgets de acción (§3.1). |
 | `list`      | hoja        | Los resultados de una fuente `apps`; solo en widgets de acción (§3.1). |
 
@@ -269,6 +270,32 @@ avisa de que el componente es desconocido y pide actualizar Harusaka).
 - Dentro de un `row`, se centra en vertical, como un anillo.
 - PNG de hasta 1 MB y 512 × 512 píxeles. Cuentan para el límite de `assets/`
   (§7).
+
+### `button`
+
+Desde Harusaka 0.12.0 (un añadido al formato 1, §8).
+
+```json
+{ "type": "button", "icon": "assets/estado-{{musica.playing}}.png", "do": "media.toggle", "size": 48, "color": "accent" }
+{ "type": "button", "icon": "assets/siguiente.png", "do": "media.next" }
+```
+
+- `do` (obligatorio): qué hace, de una lista cerrada. `media.toggle` (pausa o
+  seguir), `media.next` (siguiente) y `media.previous` (anterior). Un botón no
+  puede abrir programas ni direcciones.
+- El widget tiene que declarar una fuente `media` en `data` (§4), aunque no
+  enseñe sus campos. La orden va a la app que suena en ese momento.
+- `icon` (obligatorio): un PNG de `assets/`, con las mismas reglas que el
+  `src` de `image`. Con `{{musica.playing}}` cambia entre pausa y seguir.
+- `size` (opcional): el diámetro, de 24 a 96 px lógicos; 36 si falta. El icono
+  ocupa la mitad.
+- `color` (opcional): tiñe el icono, como en `image`.
+- En reposo solo se ve el icono; al pasar el ratón aparece un círculo claro.
+  Si la app que suena no admite esa orden (o no suena nada), el icono se ve
+  tenue y no se puede pulsar.
+- Un clic pulsa; si el ratón se mueve unos píxeles sin soltar, se arrastra el
+  widget (salvo con «Bloquear posición»). El clic derecho abre el menú.
+- Dentro de un `row`, se centra en vertical, como un anillo.
 
 ### `sparkline`
 
@@ -334,7 +361,7 @@ de que el componente es desconocido y pide actualizar Harusaka).
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
 ignora y dibuja el widget con sus colores de siempre). Vale en `text`, `bar`,
-`ring`, `sparkline`, `image` y `calendar`.
+`ring`, `sparkline`, `image`, `button` y `calendar`.
 
 ```json
 { "type": "text", "value": "Sin conexión", "color": "muted" }
@@ -476,8 +503,8 @@ Música (`media`), en detalle:
   con «…».
 - `playing` y `active` sirven para condiciones de `color` (§3) o para la
   ruta de una imagen: `"assets/{{musica.playing}}.png"`.
-- Solo lectura: los botones (pausa, siguiente) llegarán con los componentes
-  que se pueden pulsar (§9).
+- Los campos son de solo lectura. Para pausar o cambiar de canción, el
+  componente `button` (§3).
 
 Los proveedores se **comparten entre widgets**: todas las fuentes `time` con el
 mismo `every` leen un único proveedor, y todas las fuentes `system` leen una
@@ -659,6 +686,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | `value` de `bar` y `ring`           | 0–100 |
 | `color.when`                        | 1–8 reglas; umbrales de ±1.000.000.000 |
 | `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px |
+| `size` de `button`                  | 24–96 px lógicos |
 | `columns` de `grid`                 | 1–12 |
 | `sparkline`                         | `points` 10–120; `h` 16–128 px lógicos |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
@@ -714,8 +742,7 @@ añadido (§8), y cambiar antes de llegar:
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
 - Ajustes en los widgets de acción, y otros widgets de acción (notas
   rápidas).
-- Botones en los widgets de escritorio (p. ej. pausa y siguiente con
-  `media`).
+- Más acciones para `button`.
 - Textos traducidos según el idioma de Windows.
 
 ---

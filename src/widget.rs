@@ -64,6 +64,10 @@ pub const DEFAULT_SPARK_H: f32 = 32.0;
 /// Lado de la caja de `image`, en DIP.
 pub const MIN_IMAGE: f64 = 8.0;
 pub const MAX_IMAGE: f64 = 256.0;
+/// Diámetro de `button`, en DIP. El mínimo, para poder acertar con el ratón.
+pub const MIN_BUTTON: f64 = 24.0;
+pub const MAX_BUTTON: f64 = 96.0;
+pub const DEFAULT_BUTTON: f32 = 36.0;
 /// Ruta de una imagen (`assets/…`), como mucho.
 const MAX_ASSET_PATH: usize = 200;
 /// Reglas de un `color` con condiciones, como mucho.
@@ -343,6 +347,27 @@ pub enum Num {
     Var { src: usize, field: usize },
 }
 
+/// Lo que hace un `button` al pulsarlo (`do`): una lista cerrada, que el
+/// motor conoce, por ahora solo de la música. Nada de abrir programas ni
+/// direcciones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Do {
+    Toggle,
+    Next,
+    Previous,
+}
+
+impl Do {
+    fn from_name(s: &str) -> Option<Self> {
+        Some(match s {
+            "media.toggle" => Self::Toggle,
+            "media.next" => Self::Next,
+            "media.previous" => Self::Previous,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum Node {
     Column(Vec<usize>),
@@ -390,6 +415,14 @@ pub enum Node {
         src: Vec<Seg>,
         w: f32,
         h: f32,
+    },
+    /// Botón redondo de `size` DIP con un icono de `assets/` (como el `src`
+    /// de `image`). `src` es la fuente `media` a la que manda.
+    Button {
+        icon: Vec<Seg>,
+        act: Do,
+        src: usize,
+        size: f32,
     },
     /// Resultados de la fuente `apps` que nombra `items`: `max` filas como mucho,
     /// sin contar la fila de búsqueda web.
@@ -639,7 +672,7 @@ impl Widget {
     /// campos se comprueban al dibujarlas.
     pub fn check_images(&self, dir: &Path) -> Result<(), String> {
         for node in &self.nodes {
-            if let Node::Image { src, .. } = node
+            if let Node::Image { src, .. } | Node::Button { icon: src, .. } = node
                 && let [Seg::Lit(p)] = src.as_slice()
             {
                 crate::image::check(&dir.join(p)).map_err(|e| format!("{p}: {e}"))?;
@@ -1182,7 +1215,7 @@ fn build(
     let color = v.get("color");
     if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list") {
         return Err(format!(
-            "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"sparkline\", \"image\" y \"calendar\""
+            "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"sparkline\", \"image\", \"button\" y \"calendar\""
         ));
     }
     let node = match ty {
@@ -1373,24 +1406,8 @@ fn build(
             Node::Calendar { src }
         }
         "image" => {
-            let src = v.get("src").and_then(Value::as_str).ok_or_else(|| {
-                format!("{path}: \"image\" necesita \"src\" (p. ej. \"assets/icono.png\")")
-            })?;
-            let tpl =
-                parse_template(src, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
-            match tpl.first() {
-                Some(Seg::Lit(l)) if l.starts_with("assets/") => {}
-                _ => {
-                    return Err(format!(
-                        "{path}: \"src\" debe empezar por \"assets/\" (las imágenes van en la carpeta assets del widget)"
-                    ));
-                }
-            }
-            if let [Seg::Lit(l)] = tpl.as_slice()
-                && !valid_asset(l)
-            {
-                return Err(format!("{path}: \"src\": {ASSET_RULE}"));
-            }
+            let tpl = parse_asset(v, ty, "src", sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
             let side = |k: &str| {
                 v.get(k)
                     .and_then(Value::as_f64)
@@ -1404,6 +1421,45 @@ fn build(
             paints[idx] = parse_paint(color, None, sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
             Node::Image { src: tpl, w, h }
+        }
+        "button" => {
+            let icon = parse_asset(v, ty, "icon", sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            let act = v.get("do").and_then(Value::as_str).ok_or_else(|| {
+                format!("{path}: \"button\" necesita \"do\" (p. ej. \"media.toggle\")")
+            })?;
+            let act = Do::from_name(act)
+                .ok_or_else(|| format!("{path}: acción \"{act}\" desconocida: {NEWER}"))?;
+            // La fuente se declara, como con cualquier dato: así se ve en
+            // `data` lo que usa el widget.
+            let src = sources
+                .iter()
+                .position(|s| s.provider == Provider::Media)
+                .ok_or_else(|| {
+                    format!(
+                        "{path}: los botones de música necesitan una fuente \"media\" en \"data\""
+                    )
+                })?;
+            sources[src].used = true;
+            let size = match v.get("size") {
+                None => DEFAULT_BUTTON,
+                Some(s) => s
+                    .as_f64()
+                    .filter(|n| (MIN_BUTTON..=MAX_BUTTON).contains(n))
+                    .ok_or_else(|| {
+                        format!(
+                            "{path}: \"size\" debe ser un número de {MIN_BUTTON} a {MAX_BUTTON}"
+                        )
+                    })? as f32,
+            };
+            paints[idx] = parse_paint(color, None, sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            Node::Button {
+                icon,
+                act,
+                src,
+                size,
+            }
         }
         "input" | "list" if !ctx.action => {
             return Err(format!(
@@ -1451,6 +1507,36 @@ fn build(
     };
     nodes[idx] = node;
     Ok(idx)
+}
+
+/// La ruta de una imagen de `assets/` (la clave `key` del componente `ty`),
+/// que puede llevar campos y ajustes.
+fn parse_asset(
+    v: &Value,
+    ty: &str,
+    key: &str,
+    sources: &mut [Source],
+    settings: &[Setting],
+) -> Result<Vec<Seg>, String> {
+    let s = v
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("\"{ty}\" necesita \"{key}\" (p. ej. \"assets/icono.png\")"))?;
+    let tpl = parse_template(s, sources, settings)?;
+    match tpl.first() {
+        Some(Seg::Lit(l)) if l.starts_with("assets/") => {}
+        _ => {
+            return Err(format!(
+                "\"{key}\" debe empezar por \"assets/\" (las imágenes van en la carpeta assets del widget)"
+            ));
+        }
+    }
+    if let [Seg::Lit(l)] = tpl.as_slice()
+        && !valid_asset(l)
+    {
+        return Err(format!("\"{key}\": {ASSET_RULE}"));
+    }
+    Ok(tpl)
 }
 
 /// `color` de `text`, `bar` y `ring` (§3): un nombre, o un objeto con
@@ -2125,6 +2211,81 @@ mod tests {
                 .contains("assets/x.png")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn buttons() {
+        let src = |data: &str, b: &str| {
+            format!(
+                r#"{{"format":1,"id":"dev.prueba.boton","name":"B","version":"1.0.0",
+                "size":{{"w":200,"h":80}},"data":{{{data}}},"ui":{{"type":"row","children":[{b}]}}}}"#
+            )
+        };
+        const M: &str = r#""m":{"provider":"media"}"#;
+        let w = load(&src(
+            M,
+            r#"{"type":"button","icon":"assets/{{m.playing}}.png","do":"media.toggle","size":48,"color":"accent"},
+               {"type":"button","icon":"assets/sig.png","do":"media.next"}"#,
+        ))
+        .unwrap();
+        assert!(w.sources[0].used);
+        assert!(matches!(
+            &w.nodes[1],
+            Node::Button { icon, act: Do::Toggle, src: 0, size: 48.0 } if icon.len() == 3
+        ));
+        assert_eq!(w.paints[1].base, Ink::Accent);
+        assert!(matches!(
+            &w.nodes[2],
+            Node::Button { act: Do::Next, size, .. } if *size == DEFAULT_BUTTON
+        ));
+        for (data, b, needle) in [
+            (M, r#"{"type":"button","do":"media.next"}"#, "\"icon\""),
+            (M, r#"{"type":"button","icon":"assets/a.png"}"#, "\"do\""),
+            (
+                M,
+                r#"{"type":"button","icon":"assets/../a.png","do":"media.next"}"#,
+                "assets/",
+            ),
+            (
+                M,
+                r#"{"type":"button","icon":"assets/a.png","do":"cmd.exe"}"#,
+                "cmd.exe",
+            ),
+            (
+                M,
+                r#"{"type":"button","icon":"assets/a.png","do":"media.next","size":10}"#,
+                "\"size\"",
+            ),
+            (
+                "",
+                r#"{"type":"button","icon":"assets/a.png","do":"media.next"}"#,
+                "\"media\"",
+            ),
+        ] {
+            let e = load(&src(data, b)).unwrap_err();
+            assert!(e.contains(needle), "{b}: {e}");
+        }
+    }
+
+    /// El ejemplo de música y sus iconos: los dos estados del botón de pausa
+    /// existen (la ruta con un campo no se comprueba al cargar).
+    #[test]
+    fn loads_music_example() {
+        let w = load(include_str!("../examples/music/widget.json")).unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/music");
+        w.check_images(&dir).unwrap();
+        for state in ["0", "1"] {
+            crate::image::check(&dir.join(format!("assets/estado-{state}.png"))).unwrap();
+        }
+        let acts: Vec<Do> = w
+            .nodes
+            .iter()
+            .filter_map(|n| match n {
+                Node::Button { act, .. } => Some(*act),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(acts, [Do::Previous, Do::Toggle, Do::Next]);
     }
 
     #[test]
