@@ -709,13 +709,26 @@ impl App {
 
         // Un widget que falla no impide actualizar los demás.
         let mut res = Ok(());
-        if full || self.masks.iter().any(|&m| m != 0) {
+        // Las gráficas añaden un punto en cada lectura, aunque no cambie nada.
+        let ticked = || {
+            !self.due.is_empty()
+                && self.items.iter().any(|it| {
+                    it.widget
+                        .nodes
+                        .iter()
+                        .any(|n| matches!(n, Node::Sparkline { .. }))
+                })
+        };
+        if full || self.masks.iter().any(|&m| m != 0) || ticked() {
             for k in 0..self.items.len() {
                 if let Err(e) = self.update_item(k, full) {
                     res = Err(e);
                 }
             }
         }
+        // Fuera de aquí no hay lecturas nuevas: los demás repintados no
+        // añaden puntos a las gráficas.
+        self.due.clear();
 
         unsafe {
             match self.sched.next_delay(now) {
@@ -736,6 +749,7 @@ impl App {
             items,
             slots,
             masks,
+            due,
             changed,
             buf,
             ..
@@ -796,6 +810,15 @@ impl App {
                 | Node::Grid { .. }
                 | Node::Input { .. }
                 | Node::List { .. } => {}
+                Node::Sparkline {
+                    src, field, points, ..
+                } => {
+                    if let Some(s) = slot_of[*src]
+                        && due.contains(&s)
+                    {
+                        ch = win.view.push_point(i, slots[s].num(*field), *points);
+                    }
+                }
                 Node::Calendar { src } => {
                     let slot = slot_of[*src];
                     if full || slot.is_some_and(|s| masks[s] & crate::time::DATE_FIELDS != 0) {

@@ -204,12 +204,13 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 | `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
 | `ring`      | hoja        | Anillo de progreso (`value` de 0 a 100) con un texto opcional al centro (`label`). |
 | `image`     | hoja        | Imagen PNG de `assets/` (`src`) en una caja de `w × h`. Desde Harusaka 0.11.0. |
+| `sparkline` | hoja        | Gráfica de línea de ancho completo con los últimos valores de un campo de `system`. Desde Harusaka 0.11.0. |
 | `calendar`  | hoja        | El mes de una fuente `time` (`source`), de ancho completo, con hoy marcado. Desde Harusaka 0.11.0. |
 | `input`     | hoja        | Campo de texto; solo en widgets de acción (§3.1). |
 | `list`      | hoja        | Los resultados de una fuente `apps`; solo en widgets de acción (§3.1). |
 
-Otros componentes (gráficas…) llegarán en versiones posteriores, sin
-cambiar estos (ver §9).
+Otros componentes llegarán en versiones posteriores, sin cambiar estos
+(ver §9).
 
 **Plantillas.** Cualquier texto puede contener `{{fuente.campo}}`, que se
 sustituye por el valor actual, o `{{settings.ajuste.campo}}` (§4.2). El motor
@@ -269,6 +270,32 @@ avisa de que el componente es desconocido y pide actualizar Harusaka).
 - PNG de hasta 1 MB y 512 × 512 píxeles. Cuentan para el límite de `assets/`
   (§7).
 
+### `sparkline`
+
+Desde Harusaka 0.11.0 (un añadido al formato 1, §8: un motor anterior
+avisa de que el componente es desconocido y pide actualizar Harusaka).
+
+```json
+{ "type": "sparkline", "value": "{{sys.cpu}}" }
+{ "type": "sparkline", "value": "{{sys.net_down}}", "points": 60, "h": 48, "color": "good" }
+```
+
+- `value` (obligatorio): exactamente `"{{fuente.campo}}"`, con una fuente
+  `system` (§4). Cada lectura de la fuente añade un punto, aunque el valor
+  no cambie: con `every: 2s` y 30 puntos, la gráfica enseña el último minuto.
+- `points` (opcional, 10–120, 30 si falta): cuántos valores guarda. El más
+  nuevo va en el borde derecho; al arrancar, la línea empieza a la derecha y
+  va llenando el ancho.
+- `h` (opcional, 16–128 px lógicos, 32 si falta): el alto.
+- Escala: un campo porcentual (§4) va de 0 a 100; los demás (`net_down`,
+  `mem_mb`…), de 0 al mayor valor que se ve en ese momento.
+- Se dibuja la línea y, debajo, el área rellena del mismo color, más tenue.
+  Color de Harusaka, o el de `color` (§3), que con condiciones mira el último
+  valor. Una lectura sin dato corta la línea.
+- Ocupa todo el ancho, como `bar`: no puede ir dentro de `row` ni de `grid`.
+- Los valores se guardan en memoria, no en disco: al recargar o reiniciar
+  Harusaka, la gráfica empieza de nuevo.
+
 ### `grid` y `calendar`
 
 Desde Harusaka 0.11.0 (añadidos al formato 1, §8: un motor anterior avisa
@@ -307,7 +334,7 @@ de que el componente es desconocido y pide actualizar Harusaka).
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
 ignora y dibuja el widget con sus colores de siempre). Vale en `text`, `bar`,
-`ring`, `image` y `calendar`.
+`ring`, `sparkline`, `image` y `calendar`.
 
 ```json
 { "type": "text", "value": "Sin conexión", "color": "muted" }
@@ -617,6 +644,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | `color.when`                        | 1–8 reglas; umbrales de ±1.000.000.000 |
 | `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px |
 | `columns` de `grid`                 | 1–12 |
+| `sparkline`                         | `points` 10–120; `h` 16–128 px lógicos |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
 | Copias en el escritorio (ventanas)  | 32 en total; «Añadir otra copia» se desactiva al llegar |
 | Filas de `list` (`max`)             | 1–20 |
@@ -665,7 +693,7 @@ No es parte del formato 1. Puede llegar en una versión posterior, como
 añadido (§8), y cambiar antes de llegar:
 
 - Componentes: `image` de una URL permitida (la de `assets/` ya está, §3), `spacer`,
-  `sparkline` (línea a partir de una serie de números) y `heatmap`
+  `sparkline` de otras fuentes (la de `system` ya está, §3) y `heatmap`
   (cuadrícula de intensidades).
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
 - Ajustes en los widgets de acción, y otros widgets de acción (notas
