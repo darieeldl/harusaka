@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 #[path = "../../src/catalog.rs"]
 mod catalog;
 mod explore;
+mod official;
 mod zones;
 
 use raw_window_handle::{
@@ -454,6 +455,8 @@ fn show_state(state: &str) {
     let Ok(v) = serde_json::from_str::<Value>(state) else {
         return;
     };
+    // Las carpetas de los widgets oficiales, comprobados (ver `official`).
+    let mut official: Vec<String> = Vec::new();
     {
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         known.dir = v.get("dir").and_then(Value::as_str).map(PathBuf::from);
@@ -470,11 +473,21 @@ fn show_state(state: &str) {
                     .collect()
             })
             .unwrap_or_default();
+        official.extend(
+            known
+                .widgets
+                .iter()
+                .filter(|(_, dir)| official::is_official(dir))
+                .map(|(folder, _)| folder.clone()),
+        );
     }
     let mem = host()
         .and_then(private_memory)
         .map_or("null".to_owned(), |b| b.to_string());
-    eval(&format!("hk.state({state}, {mem})"));
+    eval(&format!(
+        "hk.state({state}, {mem}, {})",
+        Value::from(official)
+    ));
 }
 
 /// Memoria de Harusaka: el conjunto de trabajo privado, la cifra de

@@ -6,6 +6,7 @@ const GEO = "https://geocoding-api.open-meteo.com/v1/search";
 
 let state = null;      // último estado de Harusaka
 let memory = null;     // su memoria (conjunto de trabajo privado, bytes)
+let official = new Set();  // carpetas de los widgets oficiales, comprobados por Studio
 let offline = false;
 let selected = null;   // { copy, widget } elegido en «Mis widgets»
 let pending = null;    // copia que se espera tras «Añadir»: { widget, copy, ask }
@@ -39,11 +40,70 @@ function preview(w, cls) {
   return img;
 }
 
+// --- Etiquetas: clase y sello ------------------------------------------------
+
+// La clase dice cuánto acceso pide un widget. Hoy la decide solo la red, que
+// el motor limita a los sitios declarados: no la escribe el autor.
+const KINDS = {
+  basic: { name: "Básico", title: "Solo usa lo que le da Harusaka. No se conecta a internet." },
+  net: { name: "Conectado", title: "Se conecta a internet, solo a los sitios que declara." },
+};
+const kindOf = (w) => (w.network.length ? "net" : "basic");
+
+const ICONS = {
+  basic: ["M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", "M9 12l2 2 4-4"],
+  net: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18z", "M3 12h18", "M12 3c3.5 3 3.5 15 0 18", "M12 3c-3.5 3-3.5 15 0 18"],
+};
+
+function icon(paths) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+// «[escudo] Básico  sin internet» o «[globo] Conectado  api.ejemplo.com».
+function kindLine(w) {
+  const k = kindOf(w);
+  const detail = w.network.join(", ") || "sin internet";
+  // A todo el ancho de la tarjeta: los sitios se leen enteros, sin recortar.
+  return el("div", { class: "tagline kind" },
+    el("span", { class: "tag-pill " + k, title: KINDS[k].title }, icon(ICONS[k]), KINDS[k].name),
+    el("span", { class: "tag-text", text: detail }));
+}
+
+// El autor y la licencia; en los de Harusaka, el sello en vez del autor.
+function authorLine(w, isOfficial) {
+  if (isOfficial) {
+    return el("div", { class: "tagline" },
+      el("span", { class: "tag-pill official", title: "Hecho por Harusaka" },
+        el("img", { src: "harusaka.svg", alt: "" }), "Oficial"),
+      w.license ? el("span", { class: "tag-text", text: w.license }) : null);
+  }
+  return w.author ? el("div", { class: "card-sub", text: `De ${w.author}` + (w.license ? ` · ${w.license}` : "") }) : null;
+}
+
+// Los filtros que comparten «Explorar» e «Instalados».
+function passes(f, w, isOfficial, isAction) {
+  if (f === "official") return isOfficial;
+  if (f === "basic" || f === "net") return kindOf(w) === f;
+  if (f === "desk") return !isAction;
+  if (f === "action") return isAction;
+  return true;
+}
+
 // --- Lo que llama Studio (Rust) ---------------------------------------------
 
 window.hk = {
-  state(s, mem) {
+  state(s, mem, off) {
     state = s;
+    official = new Set(off);
     memory = mem;
     offline = false;
     if (state.color) applyColor(state.color);
@@ -185,6 +245,8 @@ function newer(a, b) {
   return false;
 }
 
+// En el catálogo, «dev.harusaka.» solo lo pueden usar los oficiales.
+const officialId = (id) => id.startsWith("dev.harusaka.");
 const installedOf = (id) => state?.widgets.find((w) => w.id === id);
 
 function exploreEmpty(...content) {
@@ -221,9 +283,7 @@ function renderExplore() {
     const i = list.indexOf(w);
     const have = installedOf(w.id);
     if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
-    if (exploreFilter === "desk" && w.action) return;
-    if (exploreFilter === "action" && !w.action) return;
-    if (exploreFilter === "net" && !w.network.length) return;
+    if (!passes(exploreFilter, w, officialId(w.id), w.action)) return;
     if (exploreFilter === "new" && have) return;
     shown++;
     grid.append(exploreCard(w, have, i));
@@ -241,11 +301,6 @@ function explorePreview(w) {
 }
 
 function exploreCard(w, have, i) {
-  const sub = [];
-  if (w.author) sub.push(`De ${w.author}` + (w.license ? ` · ${w.license}` : ""));
-  sub.push(w.action ? "Acceso rápido, con su atajo de teclado" : "Para el escritorio");
-  sub.push(w.network.length ? "Se conecta a " + w.network.join(", ") : "No se conecta a internet");
-
   const busy = getting.has(w.id);
   const update = have && newer(w.version, have.version);
   let button;
@@ -284,8 +339,10 @@ function exploreCard(w, have, i) {
               el("span", { class: "votes", text: String(w.votes), title: `${w.votes} ${w.votes === 1 ? "voto" : "votos"} en GitHub` }))
           : el("h3", { text: w.name }),
         w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
-        ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
+        authorLine(w, officialId(w.id)),
+        el("div", { class: "card-sub", text: w.action ? "Acceso rápido, con su atajo de teclado" : "Para el escritorio" })),
       button),
+    kindLine(w),
     getErrors[w.id] ? el("div", { class: "card-error", text: "No se pudo instalar: " + getErrors[w.id] }) : null,
     links.length ? el("div", { class: "card-foot" }, ...links) : null);
 }
@@ -342,16 +399,10 @@ function renderGallery() {
   let shown = 0;
   state.widgets.forEach((w, i) => {
     if (q && !w.name.toLocaleLowerCase("es").includes(q)) return;
-    if (filter === "desk" && w.hotkey) return;
-    if (filter === "action" && !w.hotkey) return;
-    if (filter === "net" && !w.network.length) return;
+    if (!passes(filter, w, official.has(w.folder), !!w.hotkey)) return;
     shown++;
-    const sub = [];
-    // El crédito del autor, siempre visible (con la licencia, si la declara).
-    if (w.author) sub.push(`De ${w.author}` + (w.license ? ` · ${w.license}` : ""));
-    if (w.hotkey) sub.push("Atajo: " + w.hotkey);
-    else sub.push(w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`);
-    if (w.network.length) sub.push("Se conecta a " + w.network.join(", "));
+    let where = w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`;
+    if (w.hotkey) where = "Atajo: " + w.hotkey;
     const add = w.hotkey ? null : el("button", {
       class: "btn small",
       text: "Añadir",
@@ -377,8 +428,11 @@ function renderGallery() {
         el("div", { class: "card-info" },
           el("h3", { text: w.name }),
           w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
-          ...sub.map((t) => el("div", { class: "card-sub", text: t }))),
+          // El crédito del autor, siempre visible (con la licencia, si la declara).
+          authorLine(w, official.has(w.folder)),
+          el("div", { class: "card-sub", text: where })),
         add),
+      kindLine(w),
       update ? el("div", { class: "card-update" }, update) : null,
       remove || w.homepage ? el("div", { class: "card-foot" },
         w.homepage ? el("button", {
