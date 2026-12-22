@@ -2,8 +2,8 @@
 
 ## Dónde lo dejamos (21-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión publicada:** 0.10.0 («Personalización»: fondo de cada widget y color de Harusaka). **No se instaló** en el equipo del usuario, a propósito: tiene la 0.9.0 para probar él mismo el aviso de actualización. Pendiente: que confirme si el aviso y la actualización funcionaron.
-- **Sin publicar en `main`:** los arreglos del PR #46 (fondo sincronizado en widgets nuevos, la barra de «Fondo» de Studio), la caché de iconos del buscador (#48) y la ampliación de las clases 1 y 2: colores con nombre y condiciones (#53), imágenes (#54), batería y red (#55), cuadrícula y calendario (#56), gráficas (#57) y música. Salen con la 0.11.0; al publicarla, subir `dev.harusaka.system` 1.1.0 (con colores) y añadir `dev.harusaka.calendar` al catálogo.
+- **Última versión publicada:** 0.11.0 («Más piezas para tus widgets», 21-12-2026): los arreglos del PR #46, la caché de iconos del buscador (#48) y la ampliación de las clases 1 y 2: colores con nombre y condiciones (#53), imágenes (#54), batería y red (#55), cuadrícula y calendario (#56), gráficas (#57) y música (#59). Instalada en el equipo del usuario (a petición suya). En el catálogo: `dev.harusaka.system` 1.1.0 (con colores) y `dev.harusaka.calendar` 1.0.0.
+- **Sin confirmar:** si el aviso de actualización funcionó de la 0.9.0 a la 0.10.0 (el usuario instaló la 0.10.0 por su cuenta).
 - **Pendiente del usuario:** subir la imagen social de los dos repositorios y, si quiere, el avatar (instrucciones dadas; imágenes en `Descargas\harusaka-*.png`; la cuenta es personal).
 - **Siguiente:** lo elige el usuario entre «Siguiente» y «Sugerencias» (abajo).
 
@@ -131,7 +131,8 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
   - **0.10.0, «Personalización»:**
     4. **Transparencia del fondo:** `fondo` (0–100) por copia y `fondo_igual` en `escritorio.json`; en Studio > Mis widgets, «Fondo» con barra, «Aplicar a todos» y «Sincronizar». Solo el panel: el texto y el contenido siempre nítidos. A 0, el tinte guarda un alfa de 2/255 para seguir recibiendo clics.
     5. **Color de Harusaka:** `color` en `escritorio.json` (`view::accent`, compartido por todas las ventanas; al cambiarlo se repintan sin recargar). En Studio > Ajustes: Sakura #E0709A (el del logo y el predeterminado; antes #E8618C), Coral #F2836B, Ámbar #E9B44C, Menta #4FC9A4, Cielo #4DB2EC, Lavanda #9B8CF2, Glicina #C97FE0, Perla #D8D8DE y «Personalizado…». El texto sobre el color se elige solo (oscuro o blanco) y se avisa si casi no se ve sobre los widgets (contraste < 3:1), sin impedirlo. El logo no cambia.
-  - Arreglos tras publicar la 0.10.0 (PR #46, sin publicar): con «Sincronizar», un widget recién instalado toma el fondo de los demás; la barra de «Fondo» de Studio ya no se queda «arrastrándose».
+  - **0.11.0, «Más piezas para tus widgets»:** la ampliación de las clases 1 y 2 (ver «Dirección»).
+  - Arreglos tras publicar la 0.10.0 (PR #46, salen con la 0.11.0): con «Sincronizar», un widget recién instalado toma el fondo de los demás; la barra de «Fondo» de Studio ya no se queda «arrastrándose».
 - **Prueba de esfuerzo del fondo y el color (21-12-2026, 0.10.0 + arreglos):** miles de órdenes seguidas a un residente con 2 relojes y 1 monitor. Handles (200), GDI (19) y USER (11) no se mueven. Los bytes privados suben a escalones y se estancan: unos +1,9 MB tras 10.000 cambios de fondo (quietos desde los 7.000), +1 MB más tras 5.000 colores; alternando el fondo entre 0 y 100 suben y bajan (8,9 → 9,0 → 8,6 → 9,2 MB), así que no es una fuga por orden sino el montón (cada cambio reserva y suelta la capa desenfocada, ~125 KB). Solo guardar `escritorio.json` (1.000 × «bloquear»): +70 KB por tanda, cada vez menos. Con un uso normal (decenas de cambios) no se nota; si algún día importa, reutilizar el búfer de la capa en `View::set_backdrop` en lugar de reservar uno nuevo.
 
 ## Dirección: clases de widgets (decidido con el usuario el 21-12-2026)
