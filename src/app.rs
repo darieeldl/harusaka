@@ -28,6 +28,7 @@ use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
 use crate::desk::{self, Placement};
 use crate::library::{self, Entry};
+use crate::media::MediaProvider;
 use crate::net::{self, HttpProvider};
 use crate::place;
 use crate::sched::Scheduler;
@@ -94,6 +95,7 @@ enum Running {
     Time(Box<TimeProvider>),
     System(Box<SystemProvider>),
     Http(Box<HttpProvider>),
+    Media(Box<MediaProvider>),
 }
 
 impl Running {
@@ -102,6 +104,7 @@ impl Running {
             Self::Time(p) => p.get(field),
             Self::System(p) => p.get(field),
             Self::Http(p) => p.get(field),
+            Self::Media(p) => p.get(field),
         }
     }
     fn num(&self, field: usize) -> f32 {
@@ -109,6 +112,7 @@ impl Running {
             Self::Time(_) => f32::NAN, // `time` no tiene campos porcentuales
             Self::System(p) => p.num(field),
             Self::Http(p) => p.num(field),
+            Self::Media(p) => p.num(field),
         }
     }
     /// El campo como número, para las condiciones de `color`: el valor
@@ -129,6 +133,7 @@ impl Running {
             Self::Time(p) => p.update(),
             Self::System(p) => p.update(),
             Self::Http(p) => p.update(),
+            Self::Media(p) => p.update(),
         }
     }
     fn invalidate(&mut self) {
@@ -136,6 +141,7 @@ impl Running {
             Self::Time(p) => p.invalidate(),
             Self::System(p) => p.invalidate(),
             Self::Http(p) => p.invalidate(),
+            Self::Media(p) => p.invalidate(),
         }
     }
 }
@@ -620,6 +626,7 @@ impl App {
             http_of.push(specs);
         }
         let items = &self.items;
+        let host = self.host;
         self.slots = keys
             .iter()
             .enumerate()
@@ -675,6 +682,7 @@ impl App {
                     )))
                 }
                 // `load` deja `apps` solo en los widgets de acción, que no usan huecos.
+                Provider::Media => Running::Media(Box::new(MediaProvider::new(host))),
                 Provider::Apps => unreachable!("apps en un widget de escritorio"),
             })
             .collect();
@@ -1711,6 +1719,26 @@ impl App {
             Some(s) => s.icons_ready(&self.gfx),
             None => Ok(()),
         }
+    }
+
+    /// Windows avisó de un cambio en la música (ver `media`): relee y
+    /// repinta solo lo que depende de ella.
+    pub fn media_ready(&mut self) -> Result<()> {
+        self.masks.fill(0);
+        for (s, slot) in self.slots.iter_mut().enumerate() {
+            if let Running::Media(p) = slot {
+                self.masks[s] = p.update().0;
+            }
+        }
+        let mut res = Ok(());
+        if self.masks.iter().any(|&m| m != 0) {
+            for k in 0..self.items.len() {
+                if let Err(e) = self.update_item(k, false) {
+                    res = Err(e);
+                }
+            }
+        }
+        res
     }
 
     /// Un proceso hijo `--fetch` guardó datos nuevos de la red (ver `net`):

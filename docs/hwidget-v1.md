@@ -445,6 +445,7 @@ cuando vence alguna.
 | `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows). Desde Harusaka 0.11.0: `day` (1–31), `month` (1–12), `year`, `month_name` y `weekday` (nombres del mes y del día, en el idioma de Windows y con mayúscula inicial). | 1 s |
 | `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Desde Harusaka 0.11.0: `battery`\* (carga de la batería, %), `battery_min` (minutos que le quedan), `plugged` (1 si está enchufado, 0 si no), `charging` (1 si está cargando, 0 si no), `net_down` y `net_up` (velocidad de bajada y de subida, KB/s). | 1 s |
 | `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
+| `media`     | Desde Harusaka 0.11.0: la música que suena (la sesión que enseña el panel de volumen de Windows: Spotify, el navegador, el reproductor…): `title`, `artist`, `album`, `playing` (1 si está sonando, 0 si no) y `active` (1 si alguna app tiene una sesión, aunque esté en pausa). | por evento |
 | `apps`      | Lista: las aplicaciones del menú Inicio (de escritorio y de la Store), para `list`. Se buscan sin distinguir mayúsculas ni tildes: primero las que empiezan por la búsqueda, después las que tienen una palabra que empieza por ella, después el resto. Solo en widgets de acción. | por evento (al abrir) |
 
 \* Campo porcentual (0–100): puede alimentar `bar` y `ring`. Como texto, todos
@@ -462,6 +463,21 @@ Batería y red, en detalle:
   una física. Son la media desde la lectura anterior, así que con `every`
   más largo, más suave. La primera lectura no tiene dato.
 - El motor solo lee la batería y la red si algún widget usa esos campos.
+
+Música (`media`), en detalle:
+
+- Va por eventos: Windows avisa cuando cambia la canción, el estado o la
+  app, y solo entonces se relee. `every` no cuenta; todas las fuentes
+  `media` comparten un solo proveedor.
+- Sin nada sonando, los textos quedan vacíos y `playing` y `active` valen 0.
+  Una app en pausa sigue dando su canción, con `playing` a 0.
+- Los textos los escribe la otra app: llegan sin caracteres de control y
+  con 200 caracteres como mucho. Un texto más ancho que el widget se recorta
+  con «…».
+- `playing` y `active` sirven para condiciones de `color` (§3) o para la
+  ruta de una imagen: `"assets/{{musica.playing}}.png"`.
+- Solo lectura: los botones (pausa, siguiente) llegarán con los componentes
+  que se pueden pulsar (§9).
 
 Los proveedores se **comparten entre widgets**: todas las fuentes `time` con el
 mismo `every` leen un único proveedor, y todas las fuentes `system` leen una
@@ -698,6 +714,8 @@ añadido (§8), y cambiar antes de llegar:
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
 - Ajustes en los widgets de acción, y otros widgets de acción (notas
   rápidas).
+- Botones en los widgets de escritorio (p. ej. pausa y siguiente con
+  `media`).
 - Textos traducidos según el idioma de Windows.
 
 ---
