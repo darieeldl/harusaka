@@ -17,6 +17,7 @@
 //! El ajuste `fondo` de cada copia (ver `desk`) rebaja el tinte, el borde y
 //! el fondo desenfocado a la vez; el contenido siempre se pinta entero.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -54,6 +55,9 @@ fn panel_opacity(opacity: u8) -> f32 {
 /// Barras: grosor y margen vertical (por encima y por debajo).
 const BAR_H: f32 = 6.0;
 const BAR_PAD: f32 = 6.0;
+/// Gráficas: grosor de la línea y opacidad del relleno de debajo.
+const SPARK_STROKE: f32 = 1.5;
+const SPARK_FILL: f32 = 0.22;
 /// Calendario: alto de cada fila (la de los días de la semana y cada semana).
 const CAL_ROW: f32 = 24.0;
 /// Cuadrícula: espacio entre filas.
@@ -283,6 +287,44 @@ impl Gfx {
     }
 }
 
+/// Los tramos de una gráfica dentro de `area` (izquierda, arriba, derecha,
+/// abajo), en píxeles: cada uno, de 2 o más puntos seguidos con dato (un
+/// NaN corta la línea). Los `points` huecos se reparten a lo ancho y el
+/// último valor va en el borde derecho. Escala: de 0 a 100 si es un
+/// porcentaje; si no, de 0 al mayor valor que se ve (al menos 1).
+fn spark_runs(
+    series: &VecDeque<f32>,
+    points: usize,
+    percent: bool,
+    area: [f32; 4],
+) -> Vec<Vec<(f32, f32)>> {
+    let [l, t, r, b] = area;
+    let top = if percent {
+        100.0
+    } else {
+        series
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(1.0, f32::max)
+    };
+    let step = (r - l) / points.saturating_sub(1).max(1) as f32;
+    let skip = points.saturating_sub(series.len());
+    let mut runs: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut run = Vec::new();
+    for (i, &v) in series.iter().enumerate() {
+        if v.is_finite() {
+            let y = b - (v / top).clamp(0.0, 1.0) * (b - t);
+            run.push((l + (skip + i) as f32 * step, y));
+        } else if !run.is_empty() {
+            runs.push(std::mem::take(&mut run));
+        }
+    }
+    runs.push(run);
+    runs.retain(|r| r.len() >= 2);
+    runs
+}
+
 /// Caja de un nodo en píxeles. `base` es la línea base relativa a `y`.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 struct Frame {
@@ -466,6 +508,8 @@ pub struct View {
     image_keys: Vec<Option<(PathBuf, u32, u32)>>,
     /// Mes de cada nodo `calendar`, o `None` si aún no hay fecha.
     cals: Vec<Option<Month>>,
+    /// Últimos valores de cada `sparkline`, del más antiguo al más nuevo.
+    series: Vec<VecDeque<f32>>,
 }
 
 /// Lo que dibuja un `calendar`: el mes, el día de hoy y la semana del
@@ -527,6 +571,7 @@ impl View {
             images: (0..n).map(|_| None).collect(),
             image_keys: vec![None; n],
             cals: (0..n).map(|_| None).collect(),
+            series: (0..n).map(|_| VecDeque::new()).collect(),
         };
         view.set_backdrop(backdrop);
         Ok(view)
@@ -668,6 +713,17 @@ impl View {
         true
     }
 
+    /// Añade el valor de una lectura (NaN: sin dato, corta la línea) a una
+    /// `sparkline` que guarda `points`. Devuelve `true`: siempre cambia.
+    pub fn push_point(&mut self, node: usize, v: f32, points: usize) -> bool {
+        let s = &mut self.series[node];
+        while s.len() >= points {
+            s.pop_front();
+        }
+        s.push_back(v);
+        true
+    }
+
     /// Cambia el color de un nodo. Devuelve `true` si era distinto.
     pub fn set_ink(&mut self, node: usize, ink: Ink) -> bool {
         if self.inks[node] == ink {
@@ -770,6 +826,11 @@ impl View {
                 None => Frame::default(),
             },
             Node::Input { .. } | Node::List { .. } => Frame::default(),
+            Node::Sparkline { h, .. } => Frame {
+                w: self.max_text_w.floor(),
+                h: gfx.px(*h).round(),
+                ..Default::default()
+            },
             Node::Calendar { .. } => Frame {
                 w: self.max_text_w.floor(),
                 h: self.cals[i]
@@ -883,6 +944,7 @@ impl View {
             | Node::Ring { .. }
             | Node::Image { .. }
             | Node::Calendar { .. }
+            | Node::Sparkline { .. }
             | Node::Input { .. }
             | Node::List { .. } => {}
             // Cada hijo, centrado en su celda.
@@ -935,7 +997,9 @@ impl View {
         let shape = [f.x, f.y, f.x + f.w, f.y + f.h];
         let [l, t, r, b] = match node {
             Node::Text { .. } => text?,
-            Node::Bar(_) | Node::Image { .. } | Node::Calendar { .. } => shape,
+            Node::Bar(_) | Node::Image { .. } | Node::Calendar { .. } | Node::Sparkline { .. } => {
+                shape
+            }
             Node::Ring { .. } => match text {
                 Some(s) => [
                     s[0].min(shape[0]),
@@ -996,6 +1060,20 @@ impl View {
                         if let Err(e) =
                             self.draw_ring(gfx, f, self.values[i], self.shape_brush(self.inks[i]))
                         {
+                            res = Err(e);
+                        }
+                    }
+                    Node::Sparkline {
+                        points, percent, ..
+                    } => {
+                        if let Err(e) = self.draw_sparkline(
+                            gfx,
+                            f,
+                            &self.series[i],
+                            *points,
+                            *percent,
+                            self.shape_brush(self.inks[i]),
+                        ) {
                             res = Err(e);
                         }
                     }
@@ -1086,6 +1164,54 @@ impl View {
             }
         }
         self.c.present(dirty.map(|_| rect))
+    }
+
+    /// La línea de los últimos valores, con el área de debajo rellena del
+    /// mismo color, más tenue. El más nuevo, a la derecha.
+    fn draw_sparkline(
+        &self,
+        gfx: &Gfx,
+        f: &Frame,
+        series: &VecDeque<f32>,
+        points: usize,
+        percent: bool,
+        brush: &ID2D1SolidColorBrush,
+    ) -> Result<()> {
+        let stroke = gfx.px(SPARK_STROKE);
+        let pad = (stroke / 2.0).ceil() + 1.0;
+        let area = [f.x + pad, f.y + pad, f.x + f.w - pad, f.y + f.h - pad];
+        let runs = spark_runs(series, points, percent, area);
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let v = |(x, y): (f32, f32)| Vector2 { x, y };
+        unsafe {
+            let line = gfx.d2d.CreatePathGeometry()?;
+            let fill = gfx.d2d.CreatePathGeometry()?;
+            let (ls, fs) = (line.Open()?, fill.Open()?);
+            for run in &runs {
+                let (first, last) = (run[0], run[run.len() - 1]);
+                ls.BeginFigure(v(first), D2D1_FIGURE_BEGIN_HOLLOW);
+                fs.BeginFigure(v((first.0, area[3])), D2D1_FIGURE_BEGIN_FILLED);
+                for &p in run {
+                    fs.AddLine(v(p));
+                }
+                for &p in &run[1..] {
+                    ls.AddLine(v(p));
+                }
+                fs.AddLine(v((last.0, area[3])));
+                ls.EndFigure(D2D1_FIGURE_END_OPEN);
+                fs.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            ls.Close()?;
+            fs.Close()?;
+            let rt = &self.c.t.rt;
+            brush.SetOpacity(SPARK_FILL);
+            rt.FillGeometry(&fill, brush, None);
+            brush.SetOpacity(1.0);
+            rt.DrawGeometry(&line, brush, stroke, &gfx.round);
+        }
+        Ok(())
     }
 
     /// Una fila con los días de la semana y debajo el mes, en 7 columnas;
@@ -1389,6 +1515,28 @@ mod tests {
             drop(view);
             let _ = DestroyWindow(hwnd);
         }
+    }
+
+    /// Los puntos de una gráfica: el último en el borde derecho, la escala
+    /// fija (porcentajes) o hasta el mayor valor, y un NaN corta la línea.
+    #[test]
+    fn sparkline_points() {
+        let s = |v: &[f32]| v.iter().copied().collect::<VecDeque<f32>>();
+        let area = [0.0, 0.0, 100.0, 50.0];
+        // 3 de 5 puntos: empiezan en el tercer hueco.
+        let runs = spark_runs(&s(&[0.0, 50.0, 100.0]), 5, true, area);
+        assert_eq!(runs, vec![vec![(50.0, 50.0), (75.0, 25.0), (100.0, 0.0)]]);
+        // Sin porcentaje: de 0 al mayor (200).
+        let runs = spark_runs(&s(&[100.0, 200.0]), 2, false, area);
+        assert_eq!(runs, vec![vec![(0.0, 25.0), (100.0, 0.0)]]);
+        // Un NaN corta; un punto suelto no se dibuja.
+        let runs = spark_runs(&s(&[10.0, 20.0, f32::NAN, 30.0]), 4, true, area);
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].len(), 2);
+        assert!(spark_runs(&s(&[]), 30, true, area).is_empty());
+        // Fuera de escala se acota.
+        let runs = spark_runs(&s(&[-5.0, 150.0]), 2, true, area);
+        assert_eq!(runs, vec![vec![(0.0, 50.0), (100.0, 0.0)]]);
     }
 
     /// Una barra con `color` se rellena con ese color, y sin él, con el

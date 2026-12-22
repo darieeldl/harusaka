@@ -53,6 +53,14 @@ pub const MAX_DOMAINS: usize = 16;
 pub const MAX_DECIMALS: u64 = 6;
 /// Columnas de `grid`, como mucho.
 pub const MAX_COLUMNS: u64 = 12;
+/// Puntos de una `sparkline`: los últimos valores que guarda.
+pub const MIN_POINTS: u64 = 10;
+pub const MAX_POINTS: u64 = 120;
+pub const DEFAULT_POINTS: usize = 30;
+/// Alto de una `sparkline`, en DIP.
+pub const MIN_SPARK_H: f64 = 16.0;
+pub const MAX_SPARK_H: f64 = 128.0;
+pub const DEFAULT_SPARK_H: f32 = 32.0;
 /// Lado de la caja de `image`, en DIP.
 pub const MIN_IMAGE: f64 = 8.0;
 pub const MAX_IMAGE: f64 = 256.0;
@@ -340,6 +348,16 @@ pub enum Node {
     Grid {
         columns: usize,
         kids: Vec<usize>,
+    },
+    /// Gráfica de línea de ancho completo con los últimos `points` valores
+    /// de un campo de `system`, uno por lectura. `percent`: escala fija de
+    /// 0 a 100; si no, de 0 al mayor valor que se ve.
+    Sparkline {
+        src: usize,
+        field: usize,
+        points: usize,
+        h: f32,
+        percent: bool,
     },
     /// El mes de la fecha de una fuente `time` (`src`), de ancho completo,
     /// con los días de la semana del idioma del usuario y hoy marcado.
@@ -1154,7 +1172,7 @@ fn build(
     let color = v.get("color");
     if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list") {
         return Err(format!(
-            "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"image\" y \"calendar\""
+            "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"sparkline\", \"image\" y \"calendar\""
         ));
     }
     let node = match ty {
@@ -1266,6 +1284,58 @@ fn build(
                 )?);
             }
             Node::Grid { columns, kids }
+        }
+        "sparkline" => {
+            if ctx.in_row {
+                return Err(format!(
+                    "{path}: \"sparkline\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
+                ));
+            }
+            const VALUE: &str =
+                "\"value\" debe ser exactamente \"{{fuente.campo}}\", con una fuente \"system\"";
+            let s = v
+                .get("value")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{path}: {VALUE}"))?;
+            let (src, field) = match *parse_template(s.trim(), sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?
+                .as_slice()
+            {
+                [Seg::Var { src, field }] if sources[src].provider == Provider::System => {
+                    (src, field)
+                }
+                _ => return Err(format!("{path}: {VALUE}")),
+            };
+            let points = match v.get("points") {
+                None => DEFAULT_POINTS,
+                Some(p) => p
+                    .as_u64()
+                    .filter(|p| (MIN_POINTS..=MAX_POINTS).contains(p))
+                    .ok_or_else(|| {
+                        format!(
+                            "{path}: \"points\" debe ser un entero de {MIN_POINTS} a {MAX_POINTS}"
+                        )
+                    })? as usize,
+            };
+            let h = match v.get("h") {
+                None => DEFAULT_SPARK_H,
+                Some(h) => h
+                    .as_f64()
+                    .filter(|h| (MIN_SPARK_H..=MAX_SPARK_H).contains(h))
+                    .ok_or_else(|| {
+                        format!("{path}: \"h\" debe ser un número de {MIN_SPARK_H} a {MAX_SPARK_H}")
+                    })? as f32,
+            };
+            let own = Num::Var { src, field };
+            paints[idx] = parse_paint(color, Some(own), sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            Node::Sparkline {
+                src,
+                field,
+                points,
+                h,
+                percent: sources[src].is_percent(field),
+            }
         }
         "calendar" => {
             if ctx.in_row {
@@ -1852,6 +1922,72 @@ mod tests {
             [r#"{"above":1,"color":"bad"}"#; MAX_RULES + 1].join(",")
         );
         assert!(load(&with_ui(&nine)).unwrap_err().contains("1 a 8"));
+    }
+
+    #[test]
+    fn sparklines() {
+        let with_ui = |ui: &str| {
+            let start = SYSTEM.find("\"ui\"").unwrap();
+            format!("{}\"ui\": {ui}\n}}", &SYSTEM[..start])
+        };
+        let w = load(&with_ui(
+            r#"{"type":"column","children":[{"type":"sparkline","value":"{{sys.cpu}}"},
+                {"type":"sparkline","value":"{{sys.net_down}}","points":60,"h":48,"color":"good"}]}"#,
+        ))
+        .unwrap();
+        assert!(matches!(
+            w.nodes[1],
+            Node::Sparkline {
+                points: DEFAULT_POINTS,
+                percent: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            w.nodes[2],
+            Node::Sparkline {
+                points: 60,
+                h: 48.0,
+                percent: false,
+                ..
+            }
+        ));
+        assert_eq!(w.paints[2].base, Ink::Good);
+        let bad = [
+            (r#"{"type":"sparkline"}"#, "value"),
+            (r#"{"type":"sparkline","value":50}"#, "value"),
+            (r#"{"type":"sparkline","value":"CPU {{sys.cpu}}"}"#, "value"),
+            (
+                r#"{"type":"sparkline","value":"{{sys.cpu}}","points":5}"#,
+                "points",
+            ),
+            (
+                r#"{"type":"sparkline","value":"{{sys.cpu}}","points":121}"#,
+                "points",
+            ),
+            (
+                r#"{"type":"sparkline","value":"{{sys.cpu}}","h":8}"#,
+                "\"h\"",
+            ),
+            (
+                r#"{"type":"row","children":[{"type":"sparkline","value":"{{sys.cpu}}"}]}"#,
+                "sparkline",
+            ),
+        ];
+        for (ui, msg) in bad {
+            let e = load(&with_ui(ui)).unwrap_err();
+            assert!(e.contains(msg), "{ui}: {e}");
+        }
+        // Solo de `system`: la hora no es una serie.
+        let clock = include_str!("../examples/clock/widget.json");
+        let start = clock.find("\"ui\"").unwrap();
+        let e = load(&format!(
+            "{}\"ui\": {}\n}}",
+            &clock[..start],
+            r#"{"type":"sparkline","value":"{{now.ss}}"}"#
+        ))
+        .unwrap_err();
+        assert!(e.contains("system"), "{e}");
     }
 
     #[test]
