@@ -91,7 +91,7 @@ const GAME_CHECK_MS: u32 = 2000;
 const GAME_POLL_MS: u32 = 5000;
 
 enum Running {
-    Time(TimeProvider),
+    Time(Box<TimeProvider>),
     System(Box<SystemProvider>),
     Http(Box<HttpProvider>),
 }
@@ -636,7 +636,7 @@ impl App {
                             })
                         })
                         .flatten();
-                    Running::Time(TimeProvider::new(k.every_ms, zone.as_deref()))
+                    Running::Time(Box::new(TimeProvider::new(k.every_ms, zone.as_deref())))
                 }
                 Provider::System => {
                     // Los campos que usa alguna copia de este hueco.
@@ -791,7 +791,28 @@ impl App {
         for (i, node) in widget.nodes.iter().enumerate() {
             let mut ch = false;
             match node {
-                Node::Column(_) | Node::Row(_) | Node::Input { .. } | Node::List { .. } => {}
+                Node::Column(_)
+                | Node::Row(_)
+                | Node::Grid { .. }
+                | Node::Input { .. }
+                | Node::List { .. } => {}
+                Node::Calendar { src } => {
+                    let slot = slot_of[*src];
+                    if full || slot.is_some_and(|s| masks[s] & crate::time::DATE_FIELDS != 0) {
+                        let date = slot.and_then(|s| {
+                            let part = |f: usize| {
+                                let v = slots[s].value(f);
+                                (v.is_finite() && v >= 1.0).then_some(v as u16)
+                            };
+                            Some((
+                                part(crate::time::YEAR)?,
+                                u8::try_from(part(crate::time::MONTH)?).ok()?,
+                                u8::try_from(part(crate::time::DAY)?).ok()?,
+                            ))
+                        });
+                        ch = win.view.set_calendar(i, date);
+                    }
+                }
                 Node::Image { src, w, h } => {
                     if full || tpl_touched(src) {
                         fill(buf, src);

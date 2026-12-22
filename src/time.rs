@@ -1,11 +1,14 @@
-//! Proveedor `time`: la hora y la fecha larga en el formato regional del
-//! usuario. La hora local del equipo o, con una zona (ver `settings`, tipo
+//! Proveedor `time`: la hora, la fecha larga en el formato regional del
+//! usuario y sus partes (día, mes, año, nombres del mes y del día). La hora local del equipo o, con una zona (ver `settings`, tipo
 //! `zone`), la de esa zona, con su horario de verano.
 
 use std::fmt::Write;
 
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::{DATE_LONGDATE, GetDateFormatEx};
+use windows::Win32::Globalization::{
+    DATE_LONGDATE, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK,
+    LOCALE_SSHORTESTDAYNAME1,
+};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::System::Time::{
     DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation,
@@ -14,17 +17,35 @@ use windows::Win32::System::Time::{
 use windows::core::PCWSTR;
 
 /// Campos que expone, en el orden de los índices de `widget::Seg::Var`.
-pub const FIELDS: &[&str] = &["hh", "mm", "ss", "date_long"];
+pub const FIELDS: &[&str] = &[
+    "hh",
+    "mm",
+    "ss",
+    "date_long",
+    "day",
+    "month",
+    "year",
+    "month_name",
+    "weekday",
+];
 const HH: usize = 0;
 const MM: usize = 1;
 const SS: usize = 2;
 const DATE_LONG: usize = 3;
+pub const DAY: usize = 4;
+pub const MONTH: usize = 5;
+pub const YEAR: usize = 6;
+const MONTH_NAME: usize = 7;
+const WEEKDAY: usize = 8;
+const N: usize = FIELDS.len();
+/// Los campos que cambian con la fecha (máscara de bits).
+pub const DATE_FIELDS: u64 = (1 << DATE_LONG) | (0b11111 << DAY);
 
 pub struct TimeProvider {
     every_ms: u32,
     /// La zona, o `None` para la hora local.
     zone: Option<Box<DYNAMIC_TIME_ZONE_INFORMATION>>,
-    values: [String; 4],
+    values: [String; N],
     last: Option<SYSTEMTIME>,
 }
 
@@ -87,8 +108,13 @@ impl TimeProvider {
             changed |= 1 << SS;
         }
         if differs(|t| t.wDay) || differs(|t| t.wMonth) || differs(|t| t.wYear) {
-            self.values[DATE_LONG] = long_date(&t);
-            changed |= 1 << DATE_LONG;
+            self.values[DATE_LONG] = date_text(&t, None);
+            self.values[DAY] = t.wDay.to_string();
+            self.values[MONTH] = t.wMonth.to_string();
+            self.values[YEAR] = t.wYear.to_string();
+            self.values[MONTH_NAME] = capitalized(date_text(&t, Some("MMMM")));
+            self.values[WEEKDAY] = capitalized(date_text(&t, Some("dddd")));
+            changed |= DATE_FIELDS;
         }
         self.last = Some(t);
         (changed, delay_to_next(&t, self.every_ms))
@@ -127,17 +153,34 @@ fn find_zone(id: &str) -> Option<DYNAMIC_TIME_ZONE_INFORMATION> {
     None
 }
 
-/// Fecha larga según el formato regional del usuario (p. ej. «jueves, 17 de
-/// diciembre de 2026»).
-fn long_date(t: &SYSTEMTIME) -> String {
+/// Con mayúscula inicial («diciembre» → «Diciembre»): los nombres van solos,
+/// como título.
+fn capitalized(s: String) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().chain(c).collect(),
+        None => s,
+    }
+}
+
+/// La fecha en el idioma del usuario: la larga del formato regional (p. ej.
+/// «jueves, 17 de diciembre de 2026») o, con `picture`, solo esa parte
+/// (`MMMM`: el mes; `dddd`: el día de la semana).
+fn date_text(t: &SYSTEMTIME, picture: Option<&str>) -> String {
     let mut buf = [0u16; 128];
+    let pic: Option<Vec<u16>> =
+        picture.map(|p| p.encode_utf16().chain(std::iter::once(0)).collect());
     // Localizador nulo = LOCALE_NAME_USER_DEFAULT.
     let n = unsafe {
         GetDateFormatEx(
             PCWSTR::null(),
-            DATE_LONGDATE,
+            if pic.is_some() {
+                Default::default()
+            } else {
+                DATE_LONGDATE
+            },
             Some(t),
-            PCWSTR::null(),
+            pic.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
             Some(&mut buf),
             PCWSTR::null(),
         )
@@ -146,9 +189,71 @@ fn long_date(t: &SYSTEMTIME) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
+/// Días del mes `month` (1–12) de `year`.
+pub fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Día de la semana de una fecha: 0 = lunes … 6 = domingo (algoritmo de
+/// Sakamoto, calendario gregoriano).
+pub fn weekday(year: u16, month: u8, day: u8) -> u8 {
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let m = i32::from(month.clamp(1, 12));
+    let y = i32::from(year) - i32::from(m < 3);
+    let sunday0 = (y + y / 4 - y / 100 + y / 400 + T[m as usize - 1] + i32::from(day)) % 7;
+    ((sunday0 + 6) % 7) as u8
+}
+
+/// La semana según el formato regional del usuario: el primer día (0 =
+/// lunes … 6 = domingo) y el nombre más corto de cada día, de lunes a
+/// domingo (en español: «L», «M», «X»…).
+pub fn week_names() -> (u8, [String; 7]) {
+    let info = |ty: u32| {
+        let mut buf = [0u16; 16];
+        // Localizador nulo = LOCALE_NAME_USER_DEFAULT.
+        let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), ty, Some(&mut buf)) };
+        let len = usize::try_from(n).unwrap_or(0).saturating_sub(1);
+        String::from_utf16_lossy(&buf[..len])
+    };
+    let first = info(LOCALE_IFIRSTDAYOFWEEK)
+        .parse::<u8>()
+        .ok()
+        .filter(|d| *d < 7);
+    // Windows los da a veces en mayúsculas («DO», «LU»): como título,
+    // «Do», «Lu».
+    let names = std::array::from_fn(|i| {
+        capitalized(info(LOCALE_SSHORTESTDAYNAME1 + i as u32).to_lowercase())
+    });
+    (first.unwrap_or(0), names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn months() {
+        assert_eq!(weekday(2026, 12, 21), 0, "lunes");
+        assert_eq!(weekday(2027, 1, 1), 4, "viernes");
+        assert_eq!(weekday(2000, 2, 29), 1, "martes");
+        assert_eq!(weekday(2026, 3, 1), 6, "domingo");
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2028, 2), 29);
+        assert_eq!(days_in_month(2100, 2), 28);
+        assert_eq!(days_in_month(2000, 2), 29);
+        assert_eq!(days_in_month(2026, 4), 30);
+        assert_eq!(days_in_month(2026, 12), 31);
+        let (first, names) = week_names();
+        assert!(first < 7);
+        assert!(names.iter().all(|n| !n.is_empty()), "{names:?}");
+    }
 
     fn at(h: u16, m: u16, s: u16, ms: u16) -> SYSTEMTIME {
         SYSTEMTIME {
@@ -171,10 +276,21 @@ mod tests {
     fn first_update_sets_everything() {
         let mut p = TimeProvider::new(1000, None);
         let (mask, delay) = p.update();
-        assert_eq!(mask, 0b1111);
+        assert_eq!(mask, (1 << N) - 1);
         assert!((5..=1005).contains(&delay));
         assert_eq!(p.get(SS).len(), 2);
         assert!(!p.get(DATE_LONG).is_empty());
+        let day: u16 = p.get(DAY).parse().unwrap();
+        let month: u16 = p.get(MONTH).parse().unwrap();
+        assert!((1..=31).contains(&day) && (1..=12).contains(&month));
+        assert!(p.get(YEAR).parse::<u16>().unwrap() >= 2026);
+        for f in [MONTH_NAME, WEEKDAY] {
+            let s = p.get(f);
+            assert!(s.chars().next().is_some_and(char::is_uppercase), "{s}");
+        }
+        // El mes y el día salen en el texto largo de la fecha.
+        let long = p.get(DATE_LONG).to_lowercase();
+        assert!(long.contains(&p.get(MONTH_NAME).to_lowercase()), "{long}");
     }
 
     #[test]

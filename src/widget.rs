@@ -51,6 +51,8 @@ pub const MAX_MAP_TEXT: usize = 64;
 pub const MAX_DOMAINS: usize = 16;
 /// Decimales de `decimals`, como máximo.
 pub const MAX_DECIMALS: u64 = 6;
+/// Columnas de `grid`, como mucho.
+pub const MAX_COLUMNS: u64 = 12;
 /// Lado de la caja de `image`, en DIP.
 pub const MIN_IMAGE: f64 = 8.0;
 pub const MAX_IMAGE: f64 = 256.0;
@@ -333,6 +335,17 @@ pub enum Num {
 pub enum Node {
     Column(Vec<usize>),
     Row(Vec<usize>),
+    /// Cuadrícula de ancho completo: los hijos, de izquierda a derecha y de
+    /// arriba abajo, en `columns` columnas iguales.
+    Grid {
+        columns: usize,
+        kids: Vec<usize>,
+    },
+    /// El mes de la fecha de una fuente `time` (`src`), de ancho completo,
+    /// con los días de la semana del idioma del usuario y hoy marcado.
+    Calendar {
+        src: usize,
+    },
     Text {
         tpl: Vec<Seg>,
         style: Style,
@@ -1139,9 +1152,9 @@ fn build(
     nodes.push(Node::Column(Vec::new())); // se reemplaza abajo
     paints.push(Paint::default());
     let color = v.get("color");
-    if color.is_some() && matches!(ty, "column" | "row" | "input" | "list") {
+    if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list") {
         return Err(format!(
-            "{path}: \"color\" solo vale en \"text\", \"bar\" y \"ring\""
+            "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"image\" y \"calendar\""
         ));
     }
     let node = match ty {
@@ -1218,6 +1231,66 @@ fn build(
             paints[idx] = parse_paint(color, Some(value), sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
             Node::Ring { value, label }
+        }
+        "grid" => {
+            if ctx.in_row {
+                return Err(format!(
+                    "{path}: \"grid\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de otro \"grid\""
+                ));
+            }
+            let columns = v
+                .get("columns")
+                .and_then(Value::as_u64)
+                .filter(|c| (1..=MAX_COLUMNS).contains(c))
+                .ok_or_else(|| {
+                    format!("{path}: \"grid\" necesita \"columns\", un entero de 1 a {MAX_COLUMNS}")
+                })? as usize;
+            let list = v
+                .get("children")
+                .and_then(Value::as_array)
+                .ok_or_else(|| format!("{path}: \"grid\" necesita \"children\""))?;
+            let mut kids = Vec::with_capacity(list.len());
+            for (i, c) in list.iter().enumerate() {
+                kids.push(build(
+                    c,
+                    sources,
+                    nodes,
+                    paints,
+                    &format!("{path}.children[{i}]"),
+                    depth + 1,
+                    // Lo que ocupa todo el ancho no cabe en una celda.
+                    Ctx {
+                        in_row: true,
+                        ..ctx
+                    },
+                )?);
+            }
+            Node::Grid { columns, kids }
+        }
+        "calendar" => {
+            if ctx.in_row {
+                return Err(format!(
+                    "{path}: \"calendar\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
+                ));
+            }
+            let name = v.get("source").and_then(Value::as_str).ok_or_else(|| {
+                format!(
+                    "{path}: \"calendar\" necesita \"source\" (una fuente \"time\" de \"data\")"
+                )
+            })?;
+            let src = sources.iter().position(|s| s.name == name).ok_or_else(|| {
+                format!("{path}: fuente de datos \"{name}\" no declarada en \"data\"")
+            })?;
+            if sources[src].provider != Provider::Time {
+                return Err(format!(
+                    "{path}: \"{name}\" no es una fecha (usa el proveedor \"time\")"
+                ));
+            }
+            sources[src].used = true;
+            sources[src].fields |= time::DATE_FIELDS;
+            paints[idx] = parse_paint(color, None, sources, ctx.settings)
+                .map_err(|e| format!("{path}: {e}"))?;
+            Node::Calendar { src }
         }
         "image" => {
             let src = v.get("src").and_then(Value::as_str).ok_or_else(|| {
@@ -1604,7 +1677,7 @@ mod tests {
 
         // Lo que el formato no conoce pide actualizar Harusaka.
         for (from, to) in [
-            ("\"row\"", "\"grid\""),
+            ("\"row\"", "\"table\""),
             ("\"caption\"", "\"huge\""),
             ("\"time\"", "\"calendar\""),
         ] {
@@ -1779,6 +1852,56 @@ mod tests {
             [r#"{"above":1,"color":"bad"}"#; MAX_RULES + 1].join(",")
         );
         assert!(load(&with_ui(&nine)).unwrap_err().contains("1 a 8"));
+    }
+
+    #[test]
+    fn calendar_and_grid() {
+        let w = load(include_str!("../examples/calendar/widget.json")).unwrap();
+        assert!(
+            w.nodes
+                .iter()
+                .any(|n| matches!(n, Node::Calendar { src: 0 }))
+        );
+        assert_eq!(w.sources[0].fields & time::DATE_FIELDS, time::DATE_FIELDS);
+        let with_ui = |ui: &str| {
+            let start = SYSTEM.find("\"ui\"").unwrap();
+            format!("{}\"ui\": {ui}\n}}", &SYSTEM[..start])
+        };
+        let w = load(&with_ui(
+            r#"{"type":"column","children":[{"type":"grid","columns":2,"children":[
+                {"type":"text","value":"{{sys.cpu}}"},{"type":"ring","value":"{{sys.mem}}"},
+                {"type":"row","children":[{"type":"text","value":"a"}]}]}]}"#,
+        ))
+        .unwrap();
+        assert!(matches!(&w.nodes[1], Node::Grid { columns: 2, kids } if kids.len() == 3));
+        let bad = [
+            (r#"{"type":"grid","children":[]}"#, "columns"),
+            (r#"{"type":"grid","columns":13,"children":[]}"#, "columns"),
+            (r#"{"type":"grid","columns":2}"#, "children"),
+            (
+                r#"{"type":"grid","columns":2,"children":[{"type":"bar","value":"{{sys.cpu}}"}]}"#,
+                "bar",
+            ),
+            (
+                r#"{"type":"row","children":[{"type":"grid","columns":2,"children":[]}]}"#,
+                "grid",
+            ),
+            (r#"{"type":"calendar"}"#, "source"),
+            (r#"{"type":"calendar","source":"sys"}"#, "time"),
+            (r#"{"type":"calendar","source":"otra"}"#, "no declarada"),
+            (
+                r#"{"type":"grid","columns":1,"children":[{"type":"calendar","source":"sys"}]}"#,
+                "calendar",
+            ),
+            (
+                r#"{"type":"grid","columns":1,"color":"good","children":[]}"#,
+                "color",
+            ),
+        ];
+        for (ui, msg) in bad {
+            let e = load(&with_ui(ui)).unwrap_err();
+            assert!(e.contains(msg), "{ui}: {e}");
+        }
     }
 
     #[test]

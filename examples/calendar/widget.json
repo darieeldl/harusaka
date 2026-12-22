@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "dev.harusaka.calendar",
+  "name": "Calendario",
+  "version": "1.0.0",
+  "description": "El mes, con el día de hoy marcado.",
+  "author": "Harusaka",
+  "license": "Apache-2.0",
+  "size": { "w": 260, "h": 250 },
+  "surface": "glass",
+  "data": {
+    "hoy": { "provider": "time", "every": "1m" }
+  },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "row", "children": [
+        { "type": "text", "value": "{{hoy.month_name}}", "style": "title" },
+        { "type": "text", "value": "{{hoy.year}}", "style": "caption" }
+      ]},
+      { "type": "calendar", "source": "hoy" }
+    ]
+  }
+}

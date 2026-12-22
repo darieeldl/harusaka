@@ -54,6 +54,10 @@ fn panel_opacity(opacity: u8) -> f32 {
 /// Barras: grosor y margen vertical (por encima y por debajo).
 const BAR_H: f32 = 6.0;
 const BAR_PAD: f32 = 6.0;
+/// Calendario: alto de cada fila (la de los días de la semana y cada semana).
+const CAL_ROW: f32 = 24.0;
+/// Cuadrícula: espacio entre filas.
+const GRID_GAP: f32 = 8.0;
 /// Anillos: diámetro exterior y grosor del trazo.
 const RING_D: f32 = 64.0;
 const RING_STROKE: f32 = 6.0;
@@ -460,6 +464,37 @@ pub struct View {
     /// qué tamaño se leyó (para no leerla otra vez si no cambia).
     images: Vec<Option<Image>>,
     image_keys: Vec<Option<(PathBuf, u32, u32)>>,
+    /// Mes de cada nodo `calendar`, o `None` si aún no hay fecha.
+    cals: Vec<Option<Month>>,
+}
+
+/// Lo que dibuja un `calendar`: el mes, el día de hoy y la semana del
+/// formato regional.
+#[derive(Debug, PartialEq)]
+struct Month {
+    /// Columna del día 1 (0 = la primera de la semana).
+    offset: u8,
+    days: u8,
+    today: u8,
+    /// Nombres de los días, ya en el orden de las columnas.
+    names: [String; 7],
+}
+
+impl Month {
+    fn new(year: u16, month: u8, today: u8) -> Self {
+        let (first, names) = crate::time::week_names();
+        Self {
+            offset: (crate::time::weekday(year, month, 1) + 7 - first) % 7,
+            days: crate::time::days_in_month(year, month),
+            today,
+            names: std::array::from_fn(|c| names[(usize::from(first) + c) % 7].clone()),
+        }
+    }
+
+    /// Semanas que ocupa (4 a 6).
+    fn weeks(&self) -> u8 {
+        (self.offset + self.days).div_ceil(7)
+    }
 }
 
 impl View {
@@ -491,6 +526,7 @@ impl View {
             inks: vec![Ink::Default; n],
             images: (0..n).map(|_| None).collect(),
             image_keys: vec![None; n],
+            cals: (0..n).map(|_| None).collect(),
         };
         view.set_backdrop(backdrop);
         Ok(view)
@@ -619,6 +655,19 @@ impl View {
         true
     }
 
+    /// Cambia la fecha de un nodo `calendar` (año, mes y día; `None` sin
+    /// fecha). Devuelve `true` si cambió lo que dibuja.
+    pub fn set_calendar(&mut self, node: usize, date: Option<(u16, u8, u8)>) -> bool {
+        let m = date
+            .filter(|&(_, m, d)| (1..=12).contains(&m) && d >= 1)
+            .map(|(y, m, d)| Month::new(y, m, d));
+        if self.cals[node] == m {
+            return false;
+        }
+        self.cals[node] = m;
+        true
+    }
+
     /// Cambia el color de un nodo. Devuelve `true` si era distinto.
     pub fn set_ink(&mut self, node: usize, ink: Ink) -> bool {
         if self.inks[node] == ink {
@@ -721,6 +770,34 @@ impl View {
                 None => Frame::default(),
             },
             Node::Input { .. } | Node::List { .. } => Frame::default(),
+            Node::Calendar { .. } => Frame {
+                w: self.max_text_w.floor(),
+                h: self.cals[i]
+                    .as_ref()
+                    .map_or(0.0, |m| gfx.px(CAL_ROW) * f32::from(1 + m.weeks())),
+                ..Default::default()
+            },
+            // Filas de `columns` celdas iguales; cada fila, tan alta como su
+            // hijo más alto.
+            Node::Grid { columns, kids } => {
+                let mut h = 0.0f32;
+                for (r, row) in kids.chunks(*columns).enumerate() {
+                    let mut rh = 0.0f32;
+                    for &k in row {
+                        self.measure(gfx, widget, k);
+                        rh = rh.max(self.frames[k].h);
+                    }
+                    if r > 0 {
+                        h += gfx.px(GRID_GAP);
+                    }
+                    h += rh;
+                }
+                Frame {
+                    w: self.max_text_w.floor(),
+                    h,
+                    ..Default::default()
+                }
+            }
             Node::Image { w, h, .. } => Frame {
                 w: gfx.px(*w).round(),
                 h: gfx.px(*h).round(),
@@ -805,8 +882,23 @@ impl View {
             | Node::Bar(_)
             | Node::Ring { .. }
             | Node::Image { .. }
+            | Node::Calendar { .. }
             | Node::Input { .. }
             | Node::List { .. } => {}
+            // Cada hijo, centrado en su celda.
+            Node::Grid { columns, kids } => {
+                let cell = (self.frames[i].w / *columns as f32).floor();
+                let mut cy = y;
+                for row in kids.chunks(*columns) {
+                    let rh = row.iter().map(|&k| self.frames[k].h).fold(0.0, f32::max);
+                    for (c, &k) in row.iter().enumerate() {
+                        let f = self.frames[k];
+                        let cx = x + c as f32 * cell + ((cell - f.w) / 2.0).round();
+                        self.place(gfx, widget, k, cx, cy + ((rh - f.h) / 2.0).round());
+                    }
+                    cy += rh + gfx.px(GRID_GAP);
+                }
+            }
             Node::Column(kids) => {
                 let gap = gfx.px(COLUMN_GAP);
                 let mut cy = y;
@@ -843,7 +935,7 @@ impl View {
         let shape = [f.x, f.y, f.x + f.w, f.y + f.h];
         let [l, t, r, b] = match node {
             Node::Text { .. } => text?,
-            Node::Bar(_) | Node::Image { .. } => shape,
+            Node::Bar(_) | Node::Image { .. } | Node::Calendar { .. } => shape,
             Node::Ring { .. } => match text {
                 Some(s) => [
                     s[0].min(shape[0]),
@@ -854,7 +946,11 @@ impl View {
                 None => shape,
             },
             // `input` y `list` solo van en widgets de acción (ver `search`).
-            Node::Column(_) | Node::Row(_) | Node::Input { .. } | Node::List { .. } => return None,
+            Node::Column(_)
+            | Node::Row(_)
+            | Node::Grid { .. }
+            | Node::Input { .. }
+            | Node::List { .. } => return None,
         };
         // Más 1 px de suavizado.
         Some(D2D_RECT_F {
@@ -899,6 +995,13 @@ impl View {
                     Node::Ring { .. } => {
                         if let Err(e) =
                             self.draw_ring(gfx, f, self.values[i], self.shape_brush(self.inks[i]))
+                        {
+                            res = Err(e);
+                        }
+                    }
+                    Node::Calendar { .. } => {
+                        if let Some(m) = &self.cals[i]
+                            && let Err(e) = self.draw_calendar(gfx, f, m, self.inks[i])
                         {
                             res = Err(e);
                         }
@@ -983,6 +1086,56 @@ impl View {
             }
         }
         self.c.present(dirty.map(|_| rect))
+    }
+
+    /// Una fila con los días de la semana y debajo el mes, en 7 columnas;
+    /// hoy, sobre un círculo del color de Harusaka (o el de su `color`).
+    fn draw_calendar(&self, gfx: &Gfx, f: &Frame, m: &Month, ink: Ink) -> Result<()> {
+        let rt = &self.c.t.rt;
+        let (cw, rh) = (f.w / 7.0, gfx.px(CAL_ROW));
+        let cell = |pos: usize| (f.x + (pos % 7) as f32 * cw, f.y + (pos / 7) as f32 * rh);
+        let text = |s: &str, style: Style, (x, y): (f32, f32)| -> Result<()> {
+            let wide: Vec<u16> = s.encode_utf16().collect();
+            unsafe {
+                let l = gfx
+                    .dw
+                    .CreateTextLayout(&wide, &gfx.formats[style as usize], cw, rh)?;
+                l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                rt.DrawTextLayout(
+                    Vector2 { x, y },
+                    &l,
+                    self.text_brush(Ink::Default, style),
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
+            Ok(())
+        };
+        for (c, name) in m.names.iter().enumerate() {
+            text(name, Style::Caption, cell(c))?;
+        }
+        for d in 1..=m.days {
+            let at = cell(7 + usize::from(m.offset + d - 1));
+            if d == m.today {
+                let r = (cw.min(rh) / 2.0 - gfx.px(1.0)).max(1.0);
+                let center = Vector2 {
+                    x: at.0 + cw / 2.0,
+                    y: at.1 + rh / 2.0,
+                };
+                unsafe {
+                    rt.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: center,
+                            radiusX: r,
+                            radiusY: r,
+                        },
+                        self.shape_brush(ink),
+                    );
+                }
+            }
+            text(&d.to_string(), Style::Body, at)?;
+        }
+        Ok(())
     }
 
     fn draw_bar(&self, gfx: &Gfx, f: &Frame, v: f32, fill_brush: &ID2D1SolidColorBrush) {
@@ -1188,6 +1341,54 @@ mod tests {
             assert!(text >= 240, "texto con {o}: {text}");
         }
         assert_eq!(panel_opacity(255), 1.0);
+    }
+
+    /// El calendario marca hoy con un círculo del color de Harusaka, y cabe
+    /// en su widget de ejemplo con el mes más largo (6 semanas).
+    #[test]
+    fn calendar_marks_today() {
+        let widget = crate::widget::load(include_str!("../examples/calendar/widget.json")).unwrap();
+        let gfx = Gfx::new(1.0).unwrap();
+        let size = SIZE { cx: 260, cy: 250 };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                size.cx,
+                size.cy,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut view =
+                View::new(&gfx, hwnd, &widget, size, POINT::default(), None, 100).unwrap();
+            let cal = widget
+                .nodes
+                .iter()
+                .position(|n| matches!(n, Node::Calendar { .. }))
+                .unwrap();
+            // Agosto de 2026: empieza en sábado y ocupa 6 semanas si la
+            // semana empieza en lunes (5 si empieza en domingo).
+            assert!(view.set_calendar(cal, Some((2026, 8, 31))));
+            assert!(!view.set_calendar(cal, Some((2026, 8, 31))), "sin cambios");
+            view.update(&gfx, &widget, &[], true).unwrap();
+            let f = view.frames[cal];
+            assert!(f.y >= 0.0 && f.y + f.h <= size.cy as f32, "{f:?}");
+            let px = std::slice::from_raw_parts(view.c.bits, (size.cx * size.cy) as usize);
+            let accent = px
+                .iter()
+                .filter(|p| *p & 0xFF_FFFF == DEFAULT_ACCENT)
+                .count();
+            assert!(accent > 100, "{accent} píxeles del color de Harusaka");
+            drop(view);
+            let _ = DestroyWindow(hwnd);
+        }
     }
 
     /// Una barra con `color` se rellena con ese color, y sin él, con el
