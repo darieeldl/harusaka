@@ -196,4 +196,9 @@ Cuadrícula y calendario (`grid`, `calendar`, campos de fecha en `time`; ejemplo
 - Los textos del calendario se crean al pintar (49 layouts de DirectWrite), sin guardarlos: solo se pinta al cambiar el día o al repintar la ventana entera.
 - Binario: 1.024.512 B (+16 KB). Sin dependencias ni características nuevas.
 
+Gráficas pequeñas (`sparkline`: últimos valores de un campo de `system`, un punto por lectura), build release, 96 ppp, Windows 11, 21-12-2026. Tanda alterna main (`7c1d5b9`) / rama, con los widgets del usuario (ninguno con gráficas), conjunto de trabajo privado a los 60 s:
+- main: 5.888 y 5.672 KB; rama: 5.904 y 5.984 KB. Los mismos 40 módulos. **Sin coste.** CPU (segundos 5 a 60): main 3,02 y 2,71 M ciclos/s; rama 2,72 y 2,21 M.
+- La rama con una copia de los widgets del usuario, sin y con un widget de 260 × 150 con dos gráficas (CPU de 40 puntos y red de 30, `every: 2s`): sin, 6.080 y 5.768 KB; con, 6.612 y 6.512 KB (**+0,6 MB**: un widget más con glass, ver el P4, e `iphlpapi.dll` por la red, 42 módulos). CPU: sin, 2,51 y 2,20 M ciclos/s; con, 3,30 y 3,31 M (+0,8–1,1 M: las dos gráficas se repintan en cada lectura, cada 2 s, con sus geometrías nuevas, más leer la red; por debajo del umbral, ~5 M).
+- Binario: 1.032.192 B (+7,5 KB). Sin dependencias ni características nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
