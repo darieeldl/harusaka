@@ -9,7 +9,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::settings::{self, Setting, Val};
-use crate::{sys, time};
+use crate::{media, sys, time};
 
 /// La versión del formato que lee este motor. También lee el 0, el borrador
 /// anterior, con las mismas reglas.
@@ -213,6 +213,8 @@ pub enum Provider {
     Apps,
     /// Una URL que devuelve JSON (ver `net`). Necesita permiso de red.
     HttpJson,
+    /// La música que suena (ver `media`). Por evento: Windows avisa.
+    Media,
 }
 
 impl Provider {
@@ -222,6 +224,7 @@ impl Provider {
             "system" => Some(Self::System),
             "apps" => Some(Self::Apps),
             "http-json" => Some(Self::HttpJson),
+            "media" => Some(Self::Media),
             _ => None,
         }
     }
@@ -231,19 +234,20 @@ impl Provider {
         match self {
             Self::Time => time::FIELDS,
             Self::System => sys::FIELDS,
+            Self::Media => media::FIELDS,
             Self::Apps | Self::HttpJson => &[],
         }
     }
     fn is_percent(self, field: usize) -> bool {
         match self {
-            Self::Time | Self::Apps | Self::HttpJson => false,
+            Self::Time | Self::Apps | Self::HttpJson | Self::Media => false,
             Self::System => sys::PERCENT[field],
         }
     }
     /// Intervalo mínimo permitido para este proveedor.
     fn min_every_ms(self) -> u32 {
         match self {
-            Self::Time | Self::System | Self::Apps => 1000,
+            Self::Time | Self::System | Self::Apps | Self::Media => 1000,
             // Cada petición es un proceso hijo y una visita a un servidor
             // ajeno: no más de una cada 5 minutos.
             Self::HttpJson => 5 * 60_000,
@@ -519,7 +523,10 @@ pub fn load(src: &str) -> Result<Widget, String> {
                         "data.{name}: \"apps\" solo está disponible en widgets de acción"
                     ));
                 }
-                (Provider::Time | Provider::System | Provider::HttpJson, true) => {
+                (
+                    Provider::Time | Provider::System | Provider::HttpJson | Provider::Media,
+                    true,
+                ) => {
                     return Err(format!(
                         "data.{name}: en un widget de acción, \"{p}\" aún no implementado"
                     ));
@@ -527,6 +534,9 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 _ => {}
             }
             let every_ms = match def.get("every") {
+                // Va por eventos: `every` no cuenta, y todas las fuentes
+                // `media` comparten un solo proveedor.
+                _ if provider == Provider::Media => provider.min_every_ms(),
                 None => provider.min_every_ms(),
                 Some(v) => v.as_str().and_then(parse_interval).ok_or_else(|| {
                     format!("data.{name}.every: usa p. ej. \"1s\", \"5m\", \"1h\"")

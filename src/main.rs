@@ -35,6 +35,7 @@ mod icons;
 mod image;
 mod jsonpos;
 mod library;
+mod media;
 mod net;
 mod package;
 mod place;
@@ -95,6 +96,7 @@ const DPI_MSG: u32 = WM_APP + 8;
 /// Terminó el proceso hijo que busca versiones nuevas: `wParam` dice cómo
 /// (ver `update`).
 const UPDATE_MSG: u32 = WM_APP + 9;
+// `WM_APP + 10` es `media::MSG`.
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -1146,6 +1148,13 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             NET_MSG => {
                 with_app(App::net_ready);
+                LRESULT(0)
+            }
+            media::MSG => {
+                // Antes de releer: un aviso que llegue durante la lectura
+                // deja otro mensaje.
+                media::PENDING.store(false, std::sync::atomic::Ordering::Release);
+                with_app(App::media_ready);
                 LRESULT(0)
             }
             // Toca buscar versiones nuevas (una vez al día).
