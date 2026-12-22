@@ -1,12 +1,12 @@
 {
   "format": 1,
   "id": "dev.harusaka.system",
-  "name": "System",
-  "version": "1.1.0",
-  "description": "Uso de CPU y memoria, y espacio libre en el disco C:.",
+  "name": "Sistema",
+  "version": "1.2.0",
+  "description": "CPU con su gráfica, memoria, espacio libre en el disco C: y velocidad de la red.",
   "author": "Harusaka",
   "license": "Apache-2.0",
-  "size": { "w": 260, "h": 200 },
+  "size": { "w": 300, "h": 260 },
   "surface": "glass",
   "data": {
     "sys": { "provider": "system", "every": "2s" }
@@ -15,27 +15,28 @@
     "type": "column",
     "children": [
       { "type": "row", "children": [
-        { "type": "text", "value": "CPU", "style": "caption" },
-        { "type": "text", "value": "{{sys.cpu}} %", "style": "caption",
+        { "type": "text", "value": "{{sys.cpu}}%", "style": "display",
           "color": { "from": "{{sys.cpu}}", "when": [
-            { "above": 90, "color": "bad" }, { "above": 70, "color": "warn" } ] } }
+            { "above": 90, "color": "bad" }, { "above": 70, "color": "warn" } ] } },
+        { "type": "text", "value": "CPU", "style": "caption" }
       ]},
-      { "type": "bar", "value": "{{sys.cpu}}",
+      { "type": "sparkline", "value": "{{sys.cpu}}", "points": 40, "h": 48,
         "color": { "when": [ { "above": 90, "color": "bad" }, { "above": 70, "color": "warn" } ] } },
-      { "type": "row", "children": [
-        { "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%",
-          "color": { "when": [ { "above": 90, "color": "bad" }, { "above": 75, "color": "warn" } ] } },
-        { "type": "column", "children": [
-          { "type": "text", "value": "RAM", "style": "caption" },
-          { "type": "text", "value": "{{sys.mem_mb}} MB en uso", "style": "caption" }
-        ]}
-      ]},
-      { "type": "row", "children": [
-        { "type": "text", "value": "Disco C: libre", "style": "caption" },
-        { "type": "text", "value": "{{sys.disk_free}} %", "style": "caption" }
-      ]},
-      { "type": "bar", "value": "{{sys.disk_free}}",
-        "color": { "when": [ { "below": 10, "color": "bad" }, { "below": 20, "color": "warn" } ] } }
+      { "type": "text", "value": " ", "style": "caption" },
+      { "type": "grid", "columns": 2, "children": [
+        { "type": "row", "children": [
+          { "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%",
+            "color": { "when": [ { "above": 90, "color": "bad" }, { "above": 75, "color": "warn" } ] } },
+          { "type": "text", "value": "Memoria", "style": "caption" }
+        ]},
+        { "type": "row", "children": [
+          { "type": "ring", "value": "{{sys.disk_free}}", "label": "{{sys.disk_free}}%",
+            "color": { "when": [ { "below": 10, "color": "bad" }, { "below": 20, "color": "warn" } ] } },
+          { "type": "text", "value": "Disco libre", "style": "caption" }
+        ]},
+        { "type": "text", "value": "↓ {{sys.net_down}} KB/s", "style": "caption", "color": "good" },
+        { "type": "text", "value": "↑ {{sys.net_up}} KB/s", "style": "caption" }
+      ]}
     ]
   }
 }

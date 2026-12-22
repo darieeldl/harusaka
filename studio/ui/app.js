@@ -1116,16 +1116,33 @@ function hotkeyField(w) {
 
 const GAME_NOTE = "Con un juego, un vídeo o una presentación a pantalla completa, los atajos no hacen nada: las teclas llegan a esa aplicación.";
 
+// Los estilos del buscador (src/search.rs, «Look»).
+const LOOKS = [
+  ["lista", "Lista", "Las aplicaciones, una debajo de otra."],
+  ["cuadricula", "Cuadrícula", "Siempre con iconos grandes."],
+  ["mixto", "Mixto", "Tus recientes con iconos grandes y, al escribir, una lista."],
+];
+
 function renderHotkeys() {
   const box = $("hotkeys");
   box.replaceChildren();
   for (const w of state.widgets.filter((w) => w.hotkey)) {
     const f = hotkeyField(w);
     box.append(el("div", { class: "row" },
-      el("div", {}, el("div", { class: "row-title", text: `Atajo de ${w.name}` }), f.help),
+      el("div", {}, el("div", { class: "row-title", text: `Atajo de «${w.name}»` }), f.help),
       f.buttons));
   }
   if (box.childElementCount) {
+    const current = LOOKS.find(([id]) => id === state.search_look) || LOOKS[0];
+    box.append(el("div", { class: "row" },
+      el("div", {},
+        el("div", { class: "row-title", text: "Estilo del buscador" }),
+        el("div", { class: "row-sub", text: current[2] })),
+      el("div", { class: "segmented looks", role: "group", "aria-label": "Estilo del buscador" },
+        ...LOOKS.map((l) => el("button", {
+          text: l[1], "aria-pressed": l === current ? "true" : "false",
+          onclick: () => { if (l !== current) send({ cmd: "search-look", value: l[0] }); },
+        })))));
     box.append(el("div", { class: "row" },
       el("div", {},
         el("div", { class: "row-title", text: "Juegos y pantalla completa" }),

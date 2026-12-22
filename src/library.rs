@@ -269,7 +269,7 @@ mod tests {
         dir.put("a-clock", CLOCK_JSON);
         dir.put("b-broken", "{ \"format\": 0,");
         dir.put("c-system", SYSTEM);
-        dir.put("d-unknown", &SYSTEM.replace("\"bar\"", "\"gauge\""));
+        dir.put("d-unknown", &SYSTEM.replace("\"sparkline\"", "\"gauge\""));
         std::fs::create_dir_all(dir.0.join("e-empty")).unwrap();
         std::fs::write(dir.0.join("notes.txt"), "no es un widget").unwrap();
 
@@ -282,8 +282,8 @@ mod tests {
             })
             .collect();
         assert_eq!(names.len(), 5, "{names:?}");
-        assert_eq!(names[0].1.as_deref(), Ok("Clock"));
-        assert_eq!(names[2].1.as_deref(), Ok("System"));
+        assert_eq!(names[0].1.as_deref(), Ok("Reloj"));
+        assert_eq!(names[2].1.as_deref(), Ok("Sistema"));
         for (i, why) in [(1, "JSON"), (3, "gauge"), (4, "widget.json")] {
             let err = names[i].1.as_ref().unwrap_err();
             assert!(err.contains(&names[i].0), "{err}");
@@ -313,7 +313,7 @@ mod tests {
         let entries = scan(&dir.0).unwrap();
         assert_eq!(entries.len(), 1);
         assert!(entries[0].0.is_absolute());
-        assert_eq!(entries[0].1.as_ref().unwrap().name, "Clock");
+        assert_eq!(entries[0].1.as_ref().unwrap().name, "Reloj");
     }
 
     #[test]
@@ -326,7 +326,7 @@ mod tests {
             .iter()
             .map(|e| e.1.as_ref().unwrap().name.as_str())
             .collect();
-        assert_eq!(names, ["Clock", "Search"]);
+        assert_eq!(names, ["Reloj", "Buscador"]);
         // Si el usuario los borra, no vuelven a aparecer.
         std::fs::remove_dir_all(widgets.join("clock")).unwrap();
         std::fs::remove_dir_all(widgets.join("search")).unwrap();
@@ -348,7 +348,7 @@ mod tests {
         std::fs::write(dir.0.join("a").join("preview.png"), b"x").unwrap();
         assert_eq!(stamps(&dir.0), before);
         // Guardar con otro tamaño, añadir y quitar sí cambian la huella.
-        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj grande"));
+        dir.put("a", &CLOCK_JSON.replace("\"Reloj\"", "\"Reloj grande\""));
         let edited = stamps(&dir.0);
         assert_ne!(edited, before);
         dir.put("b", CLOCK_JSON);
@@ -371,7 +371,7 @@ mod tests {
             unsafe { WaitForSingleObject(watch.event(), 0) },
             WAIT_TIMEOUT
         );
-        dir.put("a", &CLOCK_JSON.replace("Clock", "Reloj grande"));
+        dir.put("a", &CLOCK_JSON.replace("\"Reloj\"", "\"Reloj grande\""));
         assert_eq!(
             unsafe { WaitForSingleObject(watch.event(), 2000) },
             WAIT_OBJECT_0

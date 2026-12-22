@@ -23,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::search::Look;
+
 /// Clase de la ventana de Studio.
 pub const STUDIO_CLASS: PCWSTR = w!("HarusakaStudio");
 /// Ejecutable de Studio, junto a `harusaka.exe`.
@@ -104,6 +106,8 @@ pub enum Command {
     },
     /// El color de Harusaka, 0xRRGGBB (de `"#RRGGBB"`).
     Color(u32),
+    /// El estilo del buscador.
+    SearchLook(Look),
 }
 
 pub fn parse_command(data: &[u8]) -> Option<Command> {
@@ -160,6 +164,7 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
             },
         },
         "color" => Command::Color(crate::desk::parse_color(v.get("value")?.as_str()?)?),
+        "search-look" => Command::SearchLook(Look::parse(v.get("value")?.as_str()?)?),
         "same-opacity" => Command::SameOpacity {
             on: v.get("on")?.as_bool()?,
             copy: index("copy")?,
@@ -349,7 +354,13 @@ mod tests {
             p(r##"{"cmd": "color", "value": "#4DB2EC"}"##),
             Some(Command::Color(0x4DB2EC))
         );
+        assert_eq!(
+            p(r#"{"cmd": "search-look", "value": "mixto"}"#),
+            Some(Command::SearchLook(Look::Mixed))
+        );
         for bad in [
+            r#"{"cmd": "search-look", "value": "otro"}"#,
+            r#"{"cmd": "search-look"}"#,
             r#"{"cmd": "color", "value": "azul"}"#,
             r#"{"cmd": "color", "value": 5091052}"#,
             r#"{"cmd": "opacity", "copy": 0, "widget": "clock", "value": 101}"#,

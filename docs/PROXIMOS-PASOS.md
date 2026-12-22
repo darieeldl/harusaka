@@ -2,7 +2,8 @@
 
 ## Dónde lo dejamos (22-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión publicada:** 0.12.0 («Botones y música», 22-12-2026): botones en los widgets (#62) y el widget «Música» (`dev.harusaka.music` 1.0.0) en el catálogo.
+- **Última versión publicada:** 0.13.0 («Etiquetas y buscador a tu gusto», 22-12-2026): etiquetas en Studio (#64), tres estilos de buscador, «Sistema» rediseñado y nombres en español. En el catálogo: Sistema 1.2.0, Reloj 1.0.3, Clima 1.1.3 y, por primera vez, el Buscador 1.0.3.
+- **Antes, la 0.12.0** («Botones y música», 22-12-2026): botones en los widgets (#62) y el widget «Música» (`dev.harusaka.music` 1.0.0) en el catálogo.
 - **Antes, la 0.11.0** («Más piezas para tus widgets», 21-12-2026): los arreglos del PR #46, la caché de iconos del buscador (#48) y la ampliación de las clases 1 y 2: colores con nombre y condiciones (#53), imágenes (#54), batería y red (#55), cuadrícula y calendario (#56), gráficas (#57) y música (#59). Instalada en el equipo del usuario (a petición suya). En el catálogo: `dev.harusaka.system` 1.1.0 (con colores) y `dev.harusaka.calendar` 1.0.0.
 - **Aviso de actualización, confirmado** (22-12-2026): con la 0.11.0, «Buscar ahora» le ofreció la 0.12.0 al usuario, que ya la tiene instalada.
 - **Pendiente del usuario:** subir la imagen social de los dos repositorios y, si quiere, el avatar (instrucciones dadas; imágenes en `Descargas\harusaka-*.png`; la cuenta es personal).
@@ -11,12 +12,17 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
   - El botón exige una fuente `media` declarada en `data`: así se ve en el `widget.json` lo que usa, y no hay un proveedor que arranque sin declararse.
   - Bajo un botón la ventana responde `HTCLIENT` y sigue el ratón ella misma; al pasar de la distancia de arrastre de Windows, entrega el clic a la barra de título (`WM_NCLBUTTONDOWN`). Así no hay un bucle propio que pare el proceso mientras se mantiene pulsado.
   - Una orden que la app no admite deja el icono tenue: lo dice Windows (`Controls`), por el mismo aviso que ya se escuchaba.
-- **Hecho (22-12-2026, sale con la próxima versión): etiquetas en Explorar e Instalados.** «Básico» o «Conectado» y el sello «Oficial», con sus filtros; aspecto elegido por el usuario (opción C, en las líneas de texto). Solo Studio: el residente no cambia. Decisiones técnicas:
+- **Hecho (22-12-2026, 0.13.0): etiquetas en Explorar e Instalados.** «Básico» o «Conectado» y el sello «Oficial», con sus filtros; aspecto elegido por el usuario (opción C, en las líneas de texto). Solo Studio: el residente no cambia. Decisiones técnicas:
   - La clase sale de `network`, que el motor ya valida: hoy es lo único que separa la 1 de la 2. Si llega otra clase, la calculará el motor.
   - En Explorar, el sello sale del `id` (`dev.harusaka.`), que el catálogo reserva. En Instalados el `id` no basta, porque un paquete suelto puede copiarlo: Studio lleva dentro los oficiales y exige que `widget.json` y `assets/` sean idénticos (`studio/src/official.rs`). Sin internet. Una versión antigua sale sin sello; un ejemplo nuevo hay que añadirlo a `OFFICIAL` (una prueba lo comprueba).
+- **Hecho (22-12-2026, 0.13.0): estilos del buscador, «Sistema» nuevo y nombres en español.** El usuario eligió para Sistema la opción C (CPU en grande con su gráfica, anillos de memoria y disco, red) y para el buscador la C (lista con lupa) por defecto, con la B (cuadrícula) y un mixto como opciones. Decisiones técnicas:
+  - El estilo es un ajuste de Harusaka (Studio > Ajustes), no del widget: vale para cualquier widget de acción y el formato no cambia. Donde la cuadrícula no cabe, se ve la lista.
+  - Al elegir un estilo, un hijo `--list-apps` prepara ya sus iconos (una caché por tamaño: 24 y 40 px).
+  - En la cuadrícula, ← y → eligen solo con el cursor al final del texto; si no, siguen moviendo el cursor.
+  - El Buscador entra en el catálogo: sin él, quien ya lo tenía no recibiría el nombre nuevo y perdería el sello «Oficial».
+  - «Sistema» pasa de 260 × 200 a 300 × 260: al actualizarlo puede pisar un widget vecino.
 - **Siguiente (plan propuesto, lo elige el usuario):**
-  1. **Modernizar System y Search** (pedido por el usuario el 22-12-2026: se quedaron antiguos). El aspecto lo elige él entre varias opciones. Al cambiarlos, publicar el catálogo junto con la versión de Harusaka: el sello «Oficial» compara con los `examples/` que Studio lleva dentro.
-  2. Lo que quede de «Siguiente» y «Sugerencias» (abajo): notas rápidas, la prueba de memoria de 3 h (cuando el usuario deje la PC encendida), la vista previa real del Reloj mundial, «Fondo» en el menú del widget…
+  1. Lo que quede de «Siguiente» y «Sugerencias» (abajo): notas rápidas, la prueba de memoria de 3 h (cuando el usuario deje la PC encendida), la vista previa real del Reloj mundial, «Fondo» en el menú del widget…
 
 ## Hecho
 - Prototipo 0: reloj en una ventana con capas, Direct2D por software.

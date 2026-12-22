@@ -214,4 +214,10 @@ Botones (`button`: pausa, siguiente y anterior de la música; ejemplo `examples/
 - Binario: 1.052.672 B (+10 KB sobre la 0.11.0). Sin dependencias ni características nuevas.
 - Lección: con YouTube en el navegador, `TryTogglePlayPauseAsync` no pausaba; `TryPauseAsync` y `TryPlayAsync`, sí. Se envía la orden concreta según el estado, y la combinada solo si la app no admite la concreta.
 
+Estilos del buscador (`buscador` en `escritorio.json`: lista, cuadrícula con iconos de 40 px o mixto; se elige en Studio) y ejemplo «Sistema» nuevo, build release, 96 ppp, Windows 11, 22-12-2026. Tanda alterna 0.12.0 instalada / rama, con una copia de los widgets del usuario (6 y el buscador cerrado), conjunto de trabajo privado a los 60 s:
+- 0.12.0: 7.200 y 5.664 KB; rama: 7.096 y 7.136 KB. Los mismos 44 módulos. Sin coste claro: la primera pareja coincide y el 5.664 es una bajada suelta. CPU (segundos 5 a 60): 0.12.0 1,87 y 1,95 M ciclos/s; rama 2,03 y 2,07 M.
+- La rama con el «Sistema» nuevo (300 × 260, con gráfica y red) en vez del anterior (una sola tanda): 7.868 KB, 46 módulos (**+0,8 MB**: una ventana más grande e `iphlpapi.dll` por la red). CPU: 2,67 M ciclos/s.
+- Sin medir: el buscador abierto en cuadrícula (los iconos de 40 px son 6,4 KB cada uno, y se ven 10 como mucho).
+- Binario: 1.061.376 B (+9 KB). Sin dependencias ni características nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

@@ -32,7 +32,7 @@ use crate::media::MediaProvider;
 use crate::net::{self, HttpProvider};
 use crate::place;
 use crate::sched::Scheduler;
-use crate::search::{Event, Outcome, Search};
+use crate::search::{Event, Look, Outcome, Search};
 use crate::settings::{self, Val};
 use crate::sys::SystemProvider;
 use crate::time::TimeProvider;
@@ -244,6 +244,8 @@ pub struct App {
     hotkeys: Map<String, Value>,
     /// Cambiar el fondo de una copia lo cambia en todas (ver `desk`).
     same_opacity: bool,
+    /// El estilo del buscador (ver `search::Look`).
+    search_look: Look,
     /// Escala de las posiciones de `desk` en memoria (la de la última carga).
     desk_scale: f32,
     /// Hay un fondo animado (el aviso de ventana activa lo vigila).
@@ -303,6 +305,7 @@ impl App {
             desk_path: None,
             hotkeys: Map::new(),
             same_opacity: false,
+            search_look: Look::List,
             desk_scale,
             live: false,
             game_checks: 0,
@@ -390,6 +393,7 @@ impl App {
                 no_updates: !crate::update::auto(),
                 same_opacity: self.same_opacity,
                 color: Some(crate::view::accent_rgb()),
+                search_look: self.search_look,
             }),
         };
         // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
@@ -477,6 +481,7 @@ impl App {
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
         self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
+        self.search_look = saved.as_ref().map(|s| s.search_look).unwrap_or_default();
         if self.same_opacity {
             desk::even_opacity(&mut self.desk);
         }
@@ -1196,6 +1201,17 @@ impl App {
         self.save_desk();
     }
 
+    /// Orden de Studio: el estilo del buscador. Vale desde la próxima vez que
+    /// se abra; mientras, un hijo prepara sus iconos.
+    pub fn set_search_look(&mut self, look: Look) {
+        if look == self.search_look {
+            return;
+        }
+        self.search_look = look;
+        crate::apps::prepare_icons(&crate::search::icon_sizes(look, self.gfx.scale()));
+        self.save_desk();
+    }
+
     /// Orden de Studio: «Sincronizar» el fondo. Al encenderlo, todas las
     /// copias toman el de la copia `copy`, la que se está viendo.
     pub fn set_same_opacity(&mut self, on: bool, copy: usize, widget: &str) {
@@ -1387,6 +1403,7 @@ impl App {
             "locked": locked(),
             "same_opacity": self.same_opacity,
             "color": desk::color_text(crate::view::accent_rgb()),
+            "search_look": self.search_look.name(),
             "default_color": desk::color_text(crate::view::DEFAULT_ACCENT),
             "game": GAME.load(Ordering::Relaxed),
             "autostart": crate::autostart::enabled(),
@@ -1408,6 +1425,7 @@ impl App {
                 no_updates: !crate::update::auto(),
                 same_opacity: self.same_opacity,
                 color: crate::view::accent_rgb(),
+                search_look: self.search_look,
             };
             let _ = desk::write(p, &self.desk, &self.hotkeys, self.desk_scale, prefs);
         }
@@ -1803,7 +1821,7 @@ impl App {
         let Some(action) = id.checked_sub(1).and_then(|k| self.actions.get(k)) else {
             return Ok(None);
         };
-        self.search = Some(Search::open(&self.gfx, &action.widget)?);
+        self.search = Some(Search::open(&self.gfx, &action.widget, self.search_look)?);
         Ok(None)
     }
 
