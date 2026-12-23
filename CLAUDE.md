@@ -227,4 +227,10 @@ Notas y tonos (componente `note` con su editor, panel claro u oscuro por copia, 
 - Binario: 1.095.680 B (+34 KB). Sin dependencias nuevas.
 - Lección: `PrintWindow` sobre el editor da a veces el campo de texto vacío aunque en pantalla se vea. Para comprobarlo, copiar de la pantalla el rectángulo de la ventana.
 
+Fondo de color (`panel` por copia en `escritorio.json`), build release, 96 ppp, Windows 11, Wallpaper Engine, 23-12-2026. Tres copias a la vez, dos rondas con el orden de arranque invertido, con una copia de los widgets del usuario (7 y el buscador cerrado; los binarios, compilados aparte sin la instancia única), conjunto de trabajo privado a los 60 s:
+- Con cristal: 0.14.0, 7.904 y 8.264 KB; rama, 8.264 y 8.140 KB. Los mismos 47 módulos. **Sin coste.** CPU (segundos 5 a 60): 0.14.0 2,68 y 2,57 M ciclos/s; rama 2,87 y 2,29 M.
+- La rama con los 7 en color liso: 6.576 y 6.656 KB (**−1,6 MB** frente al cristal: no se guarda la capa de fondo de cada ventana). CPU: 2,46 y 2,24 M ciclos/s.
+- En bytes privados, 10.380–10.784 KB con cristal: la cifra de 11,5 MB que se anotó ese día en `docs/PROXIMOS-PASOS.md` encaja con los bytes privados, no con el conjunto de trabajo privado.
+- Binario: 1.100.288 B. Studio: 686.080 B, con los dibujos del mejiro. Sin dependencias nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

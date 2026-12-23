@@ -37,9 +37,12 @@
   <main class="main">
     <!-- Sin Harusaka en marcha -->
     <section class="page" id="page-offline" hidden>
-      <h1>Harusaka no está en marcha</h1>
-      <p class="lead">Studio ajusta los widgets de Harusaka, así que necesita que esté en marcha.</p>
-      <button class="btn primary" id="start">Iniciar Harusaka</button>
+      <div class="bird-note tall">
+        <img class="bird" src="mascota/duerme.svg" alt="">
+        <h1>Harusaka no está en marcha</h1>
+        <p>Studio ajusta los widgets de Harusaka, así que necesita que esté en marcha.</p>
+        <button class="btn primary" id="start">Iniciar Harusaka</button>
+      </div>
     </section>
 
     <!-- Explorar: el catálogo de la comunidad -->
@@ -104,7 +107,7 @@
         <button class="chip" data-filter="action" aria-pressed="false">Accesos rápidos</button>
       </div>
       <div class="grid" id="gallery"></div>
-      <p class="empty" id="gallery-empty" hidden>Ningún widget coincide con la búsqueda.</p>
+      <div class="empty" id="gallery-empty" hidden></div>
     </section>
 
     <!-- Mis widgets -->
@@ -112,15 +115,23 @@
       <div class="head">
         <h1>Mis widgets</h1>
         <label class="check">
-          <input type="checkbox" id="lock">
-          Bloquear posición
+          <span class="switch"><input type="checkbox" id="lock"><span class="sr">Bloquear posición</span><span class="track"></span></span>
+          <span aria-hidden="true">Bloquear posición</span>
         </label>
         <a class="btn primary" href="#instalados">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
           Añadir widget
         </a>
       </div>
-      <div class="mis">
+      <section class="hello" id="hello" aria-label="Bienvenida" hidden>
+        <img class="bird" src="mascota/saluda.svg" alt="">
+        <div class="hello-text">
+          <h2>Hola, soy el mejiro de Harusaka</h2>
+          <p>Aquí ves tu escritorio en pequeño: elige un widget para cambiarle el fondo o los ajustes, y arrástralo para moverlo. En Explorar hay más widgets.</p>
+        </div>
+        <button class="btn" id="hello-ok">Entendido</button>
+      </section>
+      <div class="mis" id="mis-body">
         <section class="desk-wrap" aria-label="Vista del escritorio">
           <div class="hint" id="desk-hint">Haz clic en un widget para ajustarlo. Arrástralo para moverlo.</div>
           <div class="desk" id="desk"><div class="taskbar" id="taskbar"></div></div>
@@ -128,6 +139,7 @@
         </section>
         <aside class="panel" id="panel" aria-label="Ajustes del widget"></aside>
       </div>
+      <div class="empty" id="mis-empty" hidden></div>
     </section>
 
     <!-- Ajustes -->

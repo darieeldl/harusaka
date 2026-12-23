@@ -756,8 +756,10 @@ impl View {
 
     /// Toma del mapa compartido la capa de fondo que queda bajo la ventana
     /// (se calcula una vez por posición). Sin mapa, el panel queda
-    /// translúcido sin fondo. No repinta.
-    pub fn set_backdrop(&mut self, backdrop: Option<&Backdrop>) {
+    /// translúcido sin fondo. No repinta. `false` si no hay nada que repintar:
+    /// ni tenía capa de fondo ni la tiene ahora.
+    pub fn set_backdrop(&mut self, backdrop: Option<&Backdrop>) -> bool {
+        let had = self.glass.is_some();
         let (w, h, r) = (self.c.size.cx as f32, self.c.size.cy as f32, self.radius);
         let o = panel_opacity(self.face.opacity);
         // Con el panel invisible o de color liso, el fondo desenfocado no
@@ -768,6 +770,7 @@ impl View {
                 panel_cover(x, y, w, h, r) * o
             })
         });
+        had || self.glass.is_some()
     }
 
     /// Toma el color de Harusaka actual (ver [`set_accent_rgb`]). No repinta.

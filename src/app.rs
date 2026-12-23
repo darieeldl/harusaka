@@ -1569,6 +1569,12 @@ impl App {
                 self.set_tone(copy, &c.widget, cmd == CMD_LIGHT, false);
                 return CopyAction::None;
             }
+            CMD_COLOR => {
+                return CopyAction::Studio {
+                    widget: c.widget,
+                    copy,
+                };
+            }
             CMD_SAME_FACE => {
                 self.set_same_opacity(!self.same_opacity, copy, &c.widget);
                 return CopyAction::None;
@@ -1730,13 +1736,15 @@ impl App {
         let open = note::Open {
             host: self.host,
             dir,
-            all: shown.iter().map(|i| id_of(i)).collect(),
+            all: shown
+                .iter()
+                .map(|i| (id_of(i), self.desk[i.copy].face))
+                .collect(),
             at,
             over: over.map(|_| item_rect(shown[at])),
             scale: self.gfx.scale(),
-            face: self.desk[shown[at].copy].face,
         };
-        self.last_note = Some(open.all[at]);
+        self.last_note = Some(open.all[at].0);
         Some(open)
     }
 
@@ -1773,10 +1781,18 @@ impl App {
         if !up.changed {
             return Ok(());
         }
-        for item in &mut self.items {
-            item.win.view.set_backdrop(self.backdrop.as_ref());
+        // Los paneles sin cristal (color liso o sin fondo) no cambian: con un
+        // fondo animado, esto pasa cada minuto.
+        let mut res = Ok(());
+        for k in 0..self.items.len() {
+            let view = &mut self.items[k].win.view;
+            if view.set_backdrop(self.backdrop.as_ref())
+                && let Err(e) = self.update_item(k, true)
+            {
+                res = Err(e);
+            }
         }
-        self.refresh(false, true)
+        res
     }
 
     /// Captura de seguimiento tras mostrarse el escritorio.
@@ -2161,6 +2177,8 @@ pub const CMD_LOCK: u32 = 4;
 pub const CMD_LIGHT: u32 = 5;
 pub const CMD_DARK: u32 = 6;
 pub const CMD_SAME_FACE: u32 = 7;
+/// Un color liso: se elige en Studio, en la gama de esa copia.
+pub const CMD_COLOR: u32 = 8;
 pub const CMD_OPACITY: u32 = 100;
 const OPACITIES: [(u8, PCWSTR); 5] = [
     (100, w!("Entero")),
@@ -2332,11 +2350,11 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                     let on = mark(m.face.light && m.face.solid.is_none());
                     AppendMenuW(sub, on, CMD_LIGHT as usize, w!("Claro"))
                 });
-            // Un color liso se elige en Studio: aquí solo se ve que lo hay.
-            if m.face.solid.is_some() {
-                let on = MF_STRING | MF_CHECKED | MF_GRAYED;
-                ok = ok.and_then(|_| AppendMenuW(sub, on, 0, w!("Color (en Studio)")));
-            }
+            // Un color liso se elige en Studio, que se abre en esta copia.
+            ok = ok.and_then(|_| {
+                let on = mark(m.face.solid.is_some());
+                AppendMenuW(sub, on, CMD_COLOR as usize, w!("Color…"))
+            });
             ok = ok.and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None));
             for (v, text) in OPACITIES {
                 let id = (CMD_OPACITY + u32::from(v)) as usize;

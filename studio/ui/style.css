@@ -12,6 +12,7 @@
   --muted: #a6a6ad;
   --accent: #e0709a;
   --accent-ink: #1a1a1e;
+  --accent-line: color-mix(in srgb, var(--accent) 40%, var(--card));
   --danger: #ff9db8;
   /* Tamaños: cuatro de letra (la escala de Windows 11) y tres de redondeo. No
      se usan otros; los círculos van al 50 %. */
@@ -55,9 +56,23 @@ button { cursor: pointer; }
 /* Contenido */
 .main { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 28px 36px 40px; }
 .page { display: flex; flex-direction: column; gap: 20px; max-width: 1280px; }
-.head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; min-height: 40px; }
 h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
-.lead { margin: 0; color: var(--soft); max-width: 520px; line-height: 1.55; }
+/* El mejiro, la mascota: solo en la bienvenida y las pantallas vacías. Los
+   dibujos son de 20 × 20 píxeles: se amplían siempre por un número entero. */
+.bird { flex: none; width: 120px; height: 120px; display: block; }
+.bird-note { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px 24px; text-align: center; }
+.bird-note.tall { padding-top: 88px; }
+.bird-note h1, .bird-note h2 { flex: none; }
+.bird-note h2 { margin: 0; font-size: var(--title); font-weight: 600; color: var(--text); }
+.bird-note p { margin: 0; max-width: 440px; color: var(--soft); line-height: 1.55; }
+.bird-note .btn { margin-top: 8px; }
+.hello { display: flex; align-items: center; gap: 20px; padding: 16px 24px; border-radius: var(--r-card); background: var(--card); border: 1px solid var(--line); }
+.hello .bird { width: 80px; height: 80px; }
+.hello-text { flex: 1 1 auto; min-width: 0; }
+.hello h2 { margin: 0 0 4px; font-size: var(--title); font-weight: 600; }
+.hello p { margin: 0; color: var(--soft); line-height: 1.5; max-width: 640px; }
+.hello .btn { flex: none; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: var(--r-control); border: 1px solid #45454d; background: #33333a; color: var(--text); text-decoration: none; font-size: var(--body); }
 .btn:hover { background: #3a3a42; }
@@ -86,7 +101,7 @@ h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
 .chip { min-height: 36px; padding: 0 16px; border-radius: var(--r-pill); border: 1px solid var(--line2); background: transparent; color: #d6d6db; font-size: var(--body); }
 .chip[aria-pressed="true"] { border-color: transparent; background: var(--line2); color: #fff; font-weight: 600; }
 .chip.tag { min-height: 0; padding: 6px 12px; border: 0; background: var(--card); color: var(--soft); font-size: var(--small); cursor: pointer; }
-.chip.tag.on { background: #3a3036; color: #fff; }
+.chip.tag.on { background: color-mix(in srgb, var(--accent) 18%, var(--card)); color: #fff; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
 .card { border-radius: var(--r-card); background: var(--card); border: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; }
@@ -121,29 +136,29 @@ h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
 .votes { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: var(--body); font-weight: 600; font-variant-numeric: tabular-nums; }
 .votes::before { content: ""; width: 10px; height: 10px; background: var(--accent); clip-path: polygon(50% 15%, 95% 80%, 5% 80%); }
 .card-error { padding: 0 14px 10px; font-size: var(--small); color: var(--danger); line-height: 1.4; }
-#explore-empty p { margin: 0 0 12px; }
 /* Versiones nuevas (Instalados) */
 .count.badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 .count.badge[hidden] { display: none; }
-.updates { padding: 20px 24px; border-radius: var(--r-card); background: linear-gradient(135deg, #3b2531, #2a2a2f 70%); border: 1px solid #6a3550; }
+.updates { padding: 20px 24px; border-radius: var(--r-card); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--card)), var(--card) 70%); border: 1px solid var(--accent-line); }
+.updates.done { display: flex; align-items: center; gap: 20px; }
+.updates.done .bird { width: 80px; height: 80px; }
 .updates-head { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: center; justify-content: space-between; }
 .updates h2 { margin: 6px 0 6px; font-size: var(--title); font-weight: 600; }
 .updates p { margin: 0; color: #c3c3ca; line-height: 1.5; max-width: 560px; font-size: var(--body); }
 .updates .btn.primary { min-width: 170px; }
-.update-row { display: flex; gap: 12px; align-items: baseline; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid #4a3040; font-size: var(--body); }
+.update-row { display: flex; gap: 12px; align-items: baseline; padding: 10px 0 0; margin-top: 10px; border-top: 1px solid color-mix(in srgb, var(--accent) 20%, var(--card)); font-size: var(--body); }
 .update-name { font-weight: 600; }
 .update-ver { color: var(--soft); font-variant-numeric: tabular-nums; }
 .update-state { color: var(--muted); }
 .update-error { color: var(--danger); }
 .card-art { position: relative; }
 .new-badge { position: absolute; top: 10px; left: 10px; padding: 3px 9px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-size: var(--small); font-weight: 700; }
-.card.has-update { border-color: #6a3550; }
+.card.has-update { border-color: var(--accent-line); }
 .card-update { padding: 0 14px 12px; }
 .card-update .btn { width: 100%; }
 
 /* Mis widgets */
-.check { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; font-size: var(--body); color: var(--soft); }
-.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.check { display: inline-flex; align-items: center; gap: 10px; min-height: 40px; font-size: var(--body); color: var(--soft); cursor: pointer; }
 .mis { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
 .desk-wrap { flex: 999 1 440px; min-width: 0; }
 .hint { font-size: var(--body); color: var(--muted); margin-bottom: 10px; }

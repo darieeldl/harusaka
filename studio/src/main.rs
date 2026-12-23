@@ -83,6 +83,26 @@ const STYLE: &str = include_str!("../ui/style.css");
 const SCRIPT: &str = include_str!("../ui/app.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
+/// El mejiro, la mascota: las poses que usa la página, por su nombre.
+const BIRDS: [(&str, &str); 5] = [
+    (
+        "saluda",
+        include_str!("../../assets/mascota/mejiro-saluda.svg"),
+    ),
+    (
+        "duerme",
+        include_str!("../../assets/mascota/mejiro-duerme.svg"),
+    ),
+    (
+        "busca",
+        include_str!("../../assets/mascota/mejiro-busca.svg"),
+    ),
+    (
+        "celebra",
+        include_str!("../../assets/mascota/mejiro-celebra.svg"),
+    ),
+    ("rama", include_str!("../../assets/mascota/mejiro-rama.svg")),
+];
 
 /// Lo que se sabe del último estado, para lo que se pide fuera de la página:
 /// las carpetas de los widgets (vistas previas) y la carpeta de widgets.
@@ -651,12 +671,21 @@ fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
             Cow::Borrowed(SCRIPT.as_bytes()),
         )),
         "/harusaka.svg" => Some(("image/svg+xml", Cow::Borrowed(LOGO.as_bytes()))),
-        p => p
-            .strip_prefix("/preview/")
-            .and_then(percent_decode)
-            .and_then(|f| preview(&f))
-            .map(|png| ("image/png", Cow::Owned(png))),
+        p => match p.strip_prefix("/mascota/") {
+            Some(name) => bird(name).map(|svg| ("image/svg+xml", Cow::Borrowed(svg.as_bytes()))),
+            None => p
+                .strip_prefix("/preview/")
+                .and_then(percent_decode)
+                .and_then(|f| preview(&f))
+                .map(|png| ("image/png", Cow::Owned(png))),
+        },
     }
+}
+
+/// El dibujo del mejiro de `<pose>.svg`.
+fn bird(name: &str) -> Option<&'static str> {
+    let pose = name.strip_suffix(".svg")?;
+    BIRDS.iter().find(|(p, _)| *p == pose).map(|(_, svg)| *svg)
 }
 
 fn response(found: Option<(&'static str, Cow<'static, [u8]>)>) -> Response<Cow<'static, [u8]>> {
@@ -705,4 +734,34 @@ fn preview(folder: &str) -> Option<Vec<u8>> {
         return None;
     }
     std::fs::read(file).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// La página pide los dibujos del mejiro por su nombre: todos los que
+    /// nombra se sirven, y nada más.
+    #[test]
+    fn serves_every_bird() {
+        for (pose, _) in BIRDS {
+            let (kind, svg) = serve_now(&format!("/mascota/{pose}.svg")).unwrap();
+            assert_eq!(kind, "image/svg+xml");
+            assert!(svg.starts_with(b"<svg"), "{pose}");
+        }
+        for text in [INDEX, SCRIPT] {
+            for part in text.split("src=\"mascota/").skip(1) {
+                let name = part.split('"').next().unwrap();
+                assert!(bird(name).is_some(), "{name}");
+            }
+            for call in ["bird(\"", "birdNote(\""] {
+                for part in text.split(call).skip(1) {
+                    let pose = part.split('"').next().unwrap();
+                    assert!(bird(&format!("{pose}.svg")).is_some(), "{pose}");
+                }
+            }
+        }
+        assert!(serve_now("/mascota/otra.svg").is_none());
+        assert!(serve_now("/mascota/../app.js").is_none());
+    }
 }
