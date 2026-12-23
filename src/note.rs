@@ -51,7 +51,6 @@ const EM_LINESCROLL: u32 = 0xB6;
 const EM_SCROLLCARET: u32 = 0xB7;
 const EM_LIMITTEXT: u32 = 0xC5;
 const EM_SETMARGINS: u32 = 0xD3;
-const HELP: &str = "Se guarda sola · Esc para cerrar";
 
 // --- Los archivos --------------------------------------------------------------
 
@@ -66,15 +65,23 @@ pub fn read(path: &Path) -> std::result::Result<String, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
         Err(e) => return Err(e.to_string()),
         Ok(m) if m.len() > MAX_BYTES => {
-            return Err(format!("pesa más de {} KB", MAX_BYTES / 1024));
+            return Err(crate::tr!(
+                "it’s over {} KB",
+                "pesa más de {} KB",
+                MAX_BYTES / 1024
+            ));
         }
         Ok(_) => {}
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let text = String::from_utf8(bytes).map_err(|_| "no es texto UTF-8")?;
+    let text = String::from_utf8(bytes)
+        .map_err(|_| crate::lang::t("it isn’t UTF-8 text", "no es texto UTF-8"))?;
     let text = plain(text.strip_prefix('\u{feff}').unwrap_or(&text));
     if text.encode_utf16().count() > MAX_CHARS {
-        return Err(format!("tiene más de {MAX_CHARS} caracteres"));
+        return Err(crate::tr!(
+            "it has more than {MAX_CHARS} characters",
+            "tiene más de {MAX_CHARS} caracteres"
+        ));
     }
     Ok(text)
 }
@@ -317,7 +324,7 @@ unsafe fn create(o: Open, text: String) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             NOTE_CLASS,
-            w!("Nota"),
+            crate::lang::t(w!("Note"), w!("Nota")),
             WS_POPUP | WS_CLIPCHILDREN,
             x,
             y,
@@ -460,7 +467,10 @@ fn save() -> bool {
                 true
             }
             Err(err) => {
-                e.error = Some(format!("No se pudo guardar: {err}"));
+                e.error = Some(crate::tr!(
+                    "Couldn’t save: {err}",
+                    "No se pudo guardar: {err}"
+                ));
                 false
             }
         }
@@ -549,9 +559,20 @@ fn step(back: bool) {
 /// La línea de abajo.
 fn foot(at: usize, count: usize, error: Option<&str>) -> String {
     match error {
-        Some(e) => format!("Esc: cerrar sin guardar · {e}"),
-        None if count > 1 => format!("Nota {} de {count} · Ctrl+Tab: otra · Esc: cerrar", at + 1),
-        None => HELP.to_owned(),
+        Some(e) => crate::tr!(
+            "Esc: close without saving · {e}",
+            "Esc: cerrar sin guardar · {e}"
+        ),
+        None if count > 1 => crate::tr!(
+            "Note {} of {count} · Ctrl+Tab: next · Esc: close",
+            "Nota {} de {count} · Ctrl+Tab: otra · Esc: cerrar",
+            at + 1
+        ),
+        None => crate::lang::t(
+            "Saves by itself · Esc to close",
+            "Se guarda sola · Esc para cerrar",
+        )
+        .to_owned(),
     }
 }
 
@@ -762,7 +783,7 @@ mod tests {
 
     #[test]
     fn foots() {
-        assert_eq!(foot(0, 1, None), HELP);
+        assert_eq!(foot(0, 1, None), "Se guarda sola · Esc para cerrar");
         assert!(foot(1, 3, None).starts_with("Nota 2 de 3"));
         assert_eq!(foot(0, 3, Some("no")), "Esc: cerrar sin guardar · no");
     }

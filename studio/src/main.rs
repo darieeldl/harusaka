@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 #[path = "../../src/catalog.rs"]
 mod catalog;
 mod explore;
+#[path = "../../src/lang.rs"]
+mod lang;
 mod official;
 mod zones;
 
@@ -171,6 +173,7 @@ impl HasWindowHandle for Parent {
 }
 
 fn main() {
+    lang::init();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // Un solo Studio: si ya está abierto, se trae delante.
@@ -190,7 +193,8 @@ fn main() {
         PENDING_FOCUS.with(|p| *p.borrow_mut() = Some(f));
     }
     if let Err(e) = run() {
-        let msg = HSTRING::from(format!(
+        let msg = HSTRING::from(crate::tr!(
+            "Harusaka Studio couldn’t be opened.\n\n{e}\n\nStudio needs WebView2, which comes with Windows 11.",
             "No se pudo abrir Harusaka Studio.\n\n{e}\n\nStudio necesita WebView2, que viene con Windows 11."
         ));
         unsafe {
@@ -475,6 +479,14 @@ fn show_state(state: &str) {
     let Ok(v) = serde_json::from_str::<Value>(state) else {
         return;
     };
+    // El idioma, antes que la página: si cambió, la vuelve a pedir.
+    if let Some(l) = v
+        .get("lang")
+        .and_then(Value::as_str)
+        .and_then(lang::Lang::parse)
+    {
+        lang::set(l);
+    }
     // Las carpetas de los widgets oficiales, comprobados (ver `official`).
     let mut official: Vec<String> = Vec::new();
     {
@@ -639,7 +651,11 @@ fn launch_harusaka(args: &[&str]) {
     {
         eval(&format!(
             "hk.error({})",
-            Value::from(format!("No se encontró {}", harusaka.display()))
+            Value::from(crate::tr!(
+                "{} wasn’t found",
+                "No se encontró {}",
+                harusaka.display()
+            ))
         ));
     }
 }
@@ -662,9 +678,15 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
     responder.respond(response(serve_now(path)));
 }
 
+/// La página, marcada con el idioma en uso: `app.js` pone los textos.
+fn index() -> String {
+    let lang = format!("<html lang=\"{}\">", lang::get().code());
+    INDEX.replacen("<html lang=\"en\">", &lang, 1)
+}
+
 fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
     match path {
-        "/" | "/index.html" => Some(("text/html; charset=utf-8", Cow::Borrowed(INDEX.as_bytes()))),
+        "/" | "/index.html" => Some(("text/html; charset=utf-8", Cow::Owned(index().into_bytes()))),
         "/style.css" => Some(("text/css; charset=utf-8", Cow::Borrowed(STYLE.as_bytes()))),
         "/app.js" => Some((
             "text/javascript; charset=utf-8",
@@ -760,6 +782,11 @@ mod tests {
                     assert!(bird(&format!("{pose}.svg")).is_some(), "{pose}");
                 }
             }
+        }
+        // La página sale marcada con su idioma.
+        for (l, tag) in [(lang::Lang::En, "en"), (lang::Lang::Es, "es")] {
+            lang::set(l);
+            assert!(index().contains(&format!("<html lang=\"{tag}\">")));
         }
         assert!(serve_now("/mascota/otra.svg").is_none());
         assert!(serve_now("/mascota/../app.js").is_none());

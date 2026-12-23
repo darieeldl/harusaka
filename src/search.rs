@@ -67,8 +67,6 @@ const GRID_ROWS: usize = 2;
 /// Alto del título de la cuadrícula y de la ayuda de teclas de abajo.
 const HEAD_H: f32 = 24.0;
 const FOOT_H: f32 = 36.0;
-/// Pista en la fila elegida de recientes.
-const FORGET_HINT: &str = "Supr: quitar";
 /// Caracteres de la búsqueda, como máximo.
 const MAX_QUERY: usize = 256;
 
@@ -835,13 +833,18 @@ impl Search {
             names.push(l);
         }
         if slots.len() > n_apps {
-            let label = format!("Buscar «{}» en la web", self.query());
+            let label = crate::tr!(
+                "Search the web for “{}”",
+                "Buscar «{}» en la web",
+                self.query()
+            );
             names.push(self.layout(gfx, Style::Body, &label)?);
         }
         let recent = self.query().is_empty() && self.sel < n_apps;
         // En la lista, la reciente elegida dice cómo quitarla. (layout, ancho)
         let hint = if recent && !grid {
-            let l = self.layout(gfx, Style::Caption, FORGET_HINT)?;
+            let forget = crate::lang::t("Del: remove", "Supr: quitar");
+            let l = self.layout(gfx, Style::Caption, forget)?;
             let hw = width(&l)?;
             Some((l, hw))
         } else {
@@ -849,7 +852,11 @@ impl Search {
         };
         // En la cuadrícula, un título arriba y la ayuda de teclas abajo.
         let head = if grid && n_apps > 0 {
-            let title = if recent { "Recientes" } else { "Aplicaciones" };
+            let title = if recent {
+                crate::lang::t("Recent", "Recientes")
+            } else {
+                crate::lang::t("Apps", "Aplicaciones")
+            };
             Some(self.layout(gfx, Style::Caption, title)?)
         } else {
             None
@@ -857,12 +864,15 @@ impl Search {
         let mut keys = Vec::new();
         if grid && !slots.is_empty() {
             for (key, what) in [
-                ("↵", "Abrir"),
-                ("← → ↑ ↓", "Elegir"),
-                ("Supr", "Quitar"),
-                ("Esc", "Cerrar"),
+                ("↵", crate::lang::t("Open", "Abrir")),
+                ("← → ↑ ↓", crate::lang::t("Select", "Elegir")),
+                (
+                    crate::lang::t("Del", "Supr"),
+                    crate::lang::t("Remove", "Quitar"),
+                ),
+                ("Esc", crate::lang::t("Close", "Cerrar")),
             ] {
-                if key == "Supr" && !recent {
+                if key == crate::lang::t("Del", "Supr") && !recent {
                     continue;
                 }
                 let key = self.layout(gfx, Style::Caption, key)?;

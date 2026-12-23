@@ -182,9 +182,35 @@ esté vacía) no la toca.
 | `settings`    | objeto  | no          | Lo que cada copia puede ajustar, como la ciudad o las unidades (§4.2). |
 | `ui`          | nodo    | sí          | Raíz del árbol de componentes (§3). |
 | `action`      | objeto  | no          | Lo convierte en **widget de acción** (§3.1): no va en el escritorio, sino que aparece encima con un atajo. Con un `note` (§3) sí va en el escritorio, y el atajo abre la nota. |
+| `translations` | objeto | no         | Los textos en otros idiomas (ver abajo). Desde Harusaka 0.16.0. |
 
 Los textos que se enseñan (`name`, `description`, `author`, `license`) no
 pueden estar vacíos ni llevar saltos de línea u otros caracteres de control.
+
+**Idiomas.** Harusaka está en inglés o en español, según elija el usuario. Un
+widget puede traer sus textos en varios idiomas: los escribe en uno y añade un
+diccionario por cada otro, del texto original al traducido.
+
+```json
+"name": "Clock",
+"translations": {
+  "es": { "Clock": "Reloj", "Wind {{wx.wind}}": "Viento {{wx.wind}}" }
+}
+```
+
+- El idioma es un código en minúsculas (`en`, `es`, `pt-br`). Si no está el del
+  usuario, se ve el texto original.
+- El texto original va entero y tal cual, con sus plantillas. Se cambia allí
+  donde aparezca igual en `name`, `description`, `label`, `value`,
+  `placeholder` y los valores de `map` (§4.1); también el nombre de la ciudad
+  o la zona por defecto de un ajuste. Lo demás (direcciones, permisos, claves,
+  identificadores) no se traduce nunca.
+- Un texto traducido cumple los mismos límites que el original.
+- Un Harusaka anterior a la 0.16.0 ignora la clave: se ve el texto original.
+- Las fechas de `time` van siempre en el idioma de Harusaka.
+
+Conviene escribir el original en inglés, que es el idioma por defecto. La
+`preview.png` es una sola.
 
 **Nombres.** Las fuentes de `data`, los campos de `http-json` (§4.1) y los
 ajustes de `settings` (§4.2) se nombran con letras ASCII, cifras y `_`, de 1 a
@@ -539,7 +565,7 @@ cuando vence alguna.
 
 | Proveedor   | Campos                                                                      | Intervalo mínimo |
 |-------------|-----------------------------------------------------------------------------|------------------|
-| `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows). Desde Harusaka 0.11.0: `day` (1–31), `month` (1–12), `year`, `month_name` y `weekday` (nombres del mes y del día, en el idioma de Windows y con mayúscula inicial). Desde Harusaka 0.16.0: `diff`, con una zona, lo que va por delante o por detrás de la hora del equipo (`+8 h`, `−3:30 h`, `+10 h · mañana`, `misma hora`); sin zona, vacío. | 1 s |
+| `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga en el idioma de Harusaka, con el formato regional de Windows si es del mismo idioma). Desde Harusaka 0.11.0: `day` (1–31), `month` (1–12), `year`, `month_name` y `weekday` (nombres del mes y del día, en el idioma de Harusaka y con mayúscula inicial). Desde Harusaka 0.16.0: `diff`, con una zona, lo que va por delante o por detrás de la hora del equipo (`+8 h`, `−3:30 h`, `+10 h · mañana`, `misma hora`); sin zona, vacío. | 1 s |
 | `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Desde Harusaka 0.11.0: `battery`\* (carga de la batería, %), `battery_min` (minutos que le quedan), `plugged` (1 si está enchufado, 0 si no), `charging` (1 si está cargando, 0 si no), `net_down` y `net_up` (velocidad de bajada y de subida, KB/s). | 1 s |
 | `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
 | `media`     | Desde Harusaka 0.11.0: la música que suena (la sesión que enseña el panel de volumen de Windows: Spotify, el navegador, el reproductor…): `title`, `artist`, `album`, `playing` (1 si está sonando, 0 si no) y `active` (1 si alguna app tiene una sesión, aunque esté en pausa). | por evento |
@@ -779,6 +805,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Aplicaciones que lee `apps`         | 4000 |
 | Peso total de `assets/`             | 2 MB; no se admiten enlaces simbólicos |
 | Paquete `.hwidget` en disco          | 4 MB |
+| `translations`                      | 32 idiomas de 200 textos |
 | Entradas del zip                    | 256 |
 | `preview.png`                       | 1 MB |
 | Respuesta de `http-json`            | 256 KB, tal como llega (sin compresión) |
@@ -823,7 +850,7 @@ añadido (§8), y cambiar antes de llegar:
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
 - Ajustes en los widgets de acción, y otros widgets de acción.
 - Más acciones para `button`.
-- Textos traducidos según el idioma de Windows.
+- Más idiomas de Harusaka, además del inglés y el español.
 
 ---
 

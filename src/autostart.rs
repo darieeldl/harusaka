@@ -55,7 +55,10 @@ pub fn enabled() -> bool {
 /// Activa o desactiva el inicio con Windows.
 pub fn set(on: bool) -> Result<(), String> {
     let r = if on {
-        let cmd = command().ok_or("no se encontró la ruta de Harusaka")?;
+        let cmd = command().ok_or(crate::lang::t(
+            "Harusaka’s path wasn’t found",
+            "no se encontró la ruta de Harusaka",
+        ))?;
         let data: Vec<u16> = cmd.encode_utf16().chain([0]).collect();
         unsafe {
             RegSetKeyValueW(
@@ -76,7 +79,8 @@ pub fn set(on: bool) -> Result<(), String> {
     if r == ERROR_SUCCESS {
         Ok(())
     } else {
-        Err(format!(
+        Err(crate::tr!(
+            "Windows didn’t allow the change: {}",
             "Windows no dejó cambiarlo: {}",
             windows::core::Error::from(r.to_hresult()).message()
         ))

@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::lang::Lang;
 use crate::search::Look;
 
 /// Clase de la ventana de Studio.
@@ -124,6 +125,8 @@ pub enum Command {
     Color(u32),
     /// El estilo del buscador.
     SearchLook(Look),
+    /// El idioma de Harusaka (`"en"` o `"es"`).
+    Language(Lang),
 }
 
 pub fn parse_command(data: &[u8]) -> Option<Command> {
@@ -195,6 +198,7 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
         },
         "color" => Command::Color(crate::desk::parse_color(v.get("value")?.as_str()?)?),
         "search-look" => Command::SearchLook(Look::parse(v.get("value")?.as_str()?)?),
+        "language" => Command::Language(Lang::parse(v.get("value")?.as_str()?)?),
         "same-opacity" => Command::SameOpacity {
             on: v.get("on")?.as_bool()?,
             copy: index("copy")?,
@@ -213,7 +217,11 @@ fn spawn_with(args: &[&str]) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let studio = exe.with_file_name(STUDIO_EXE);
     if !studio.is_file() {
-        return Err(format!("No se encontró {}", studio.display()));
+        return Err(crate::tr!(
+            "{} wasn’t found",
+            "No se encontró {}",
+            studio.display()
+        ));
     }
     // El residente acaba de recibir el clic: cede a Studio el primer plano.
     unsafe {
@@ -389,6 +397,10 @@ mod tests {
             Some(Command::SearchLook(Look::Mixed))
         );
         assert_eq!(
+            p(r#"{"cmd": "language", "value": "es"}"#),
+            Some(Command::Language(Lang::Es))
+        );
+        assert_eq!(
             p(r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": "claro"}"#),
             Some(Command::Tone {
                 copy: 1,
@@ -413,6 +425,8 @@ mod tests {
             r#"{"cmd": "panel", "copy": 1, "widget": "clock"}"#,
             r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": true}"#,
             r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": "claro", "all": "no"}"#,
+            r#"{"cmd": "language", "value": "fr"}"#,
+            r#"{"cmd": "language"}"#,
             r#"{"cmd": "search-look", "value": "otro"}"#,
             r#"{"cmd": "search-look"}"#,
             r#"{"cmd": "color", "value": "azul"}"#,

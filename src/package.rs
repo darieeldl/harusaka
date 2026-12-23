@@ -161,15 +161,20 @@ fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<Previous>
 pub fn unpack(pkg: &Path, dest: &Path) -> Result<Widget, String> {
     let meta = std::fs::metadata(pkg).map_err(|e| e.to_string())?;
     if meta.len() > MAX_PACKAGE_BYTES {
-        return Err(format!(
+        return Err(crate::tr!(
+            "the package is over the {} MB limit",
             "el paquete supera el límite de {} MB",
             MAX_PACKAGE_BYTES / (1024 * 1024)
         ));
     }
     let file = File::open(pkg).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("no es un zip válido: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file)
+        .map_err(|e| crate::tr!("it isn’t a valid zip: {e}", "no es un zip válido: {e}"))?;
     if zip.len() > MAX_ENTRIES {
-        return Err(format!("el paquete tiene más de {MAX_ENTRIES} entradas"));
+        return Err(crate::tr!(
+            "the package has more than {MAX_ENTRIES} entries",
+            "el paquete tiene más de {MAX_ENTRIES} entradas"
+        ));
     }
 
     // Primera pasada, sin descomprimir: nombres, tipos y repetidos.
@@ -179,19 +184,31 @@ pub fn unpack(pkg: &Path, dest: &Path) -> Result<Widget, String> {
         let e = zip.by_index_raw(i).map_err(|e| e.to_string())?;
         let name = e
             .name()
-            .map_err(|_| "un nombre de archivo no es UTF-8 válido".to_owned())?
+            .map_err(|_| {
+                crate::lang::t(
+                    "a file name isn’t valid UTF-8",
+                    "un nombre de archivo no es UTF-8 válido",
+                )
+                .to_owned()
+            })?
             .into_owned();
         if e.encrypted() {
-            return Err(format!("{name}: no se admiten archivos cifrados"));
+            return Err(crate::tr!(
+                "{name}: encrypted files aren’t allowed",
+                "{name}: no se admiten archivos cifrados"
+            ));
         }
         if e.is_symlink() {
-            return Err(format!("{name}: no se admiten enlaces"));
+            return Err(crate::tr!(
+                "{name}: links aren’t allowed",
+                "{name}: no se admiten enlaces"
+            ));
         }
         let is_dir = e.is_dir() || name.ends_with('\\');
         let parts = check_path(&name, is_dir)?;
         // Windows no distingue mayúsculas: «A.png» y «a.png» chocarían.
         if !seen.insert(parts.join("/").to_ascii_lowercase()) {
-            return Err(format!("{name}: repetido"));
+            return Err(crate::tr!("{name}: duplicated", "{name}: repetido"));
         }
         if !is_dir {
             files.push((i, parts));
@@ -199,7 +216,7 @@ pub fn unpack(pkg: &Path, dest: &Path) -> Result<Widget, String> {
     }
     for required in ["widget.json", "preview.png"] {
         if !files.iter().any(|(_, p)| p == &[required]) {
-            return Err(format!("falta {required}"));
+            return Err(crate::tr!("{required} is missing", "falta {required}"));
         }
     }
 
@@ -225,7 +242,11 @@ pub fn unpack(pkg: &Path, dest: &Path) -> Result<Widget, String> {
             assets_left -= n;
         }
         if parts[0] == "preview.png" && first != PNG_SIGNATURE {
-            return Err("preview.png no es una imagen PNG".into());
+            return Err(crate::lang::t(
+                "preview.png isn’t a PNG image",
+                "preview.png no es una imagen PNG",
+            )
+            .into());
         }
     }
 
@@ -255,7 +276,11 @@ fn copy_limited(
         }
         total += n as u64;
         if total > limit {
-            return Err(format!("supera el límite de {} KB", limit / 1024));
+            return Err(crate::tr!(
+                "it’s over the {} KB limit",
+                "supera el límite de {} KB",
+                limit / 1024
+            ));
         }
         dst.write_all(&buf[..n]).map_err(|e| e.to_string())?;
     }
@@ -273,7 +298,7 @@ fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
     let normal = name.replace('\\', "/");
     let trimmed = normal.strip_suffix('/').unwrap_or(&normal);
     if trimmed.is_empty() {
-        return bad("ruta no válida");
+        return bad(crate::lang::t("invalid path", "ruta no válida"));
     }
     let parts: Vec<String> = trimmed.split('/').map(str::to_owned).collect();
     for p in &parts {
@@ -288,15 +313,24 @@ fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
             || p.ends_with('.')
             || widget::is_device_name(stem)
         {
-            return bad("nombre no válido (usa letras, cifras, «.», «-» y «_»)");
+            return bad(crate::lang::t(
+                "invalid name (use letters, digits, “.”, “-” and “_”)",
+                "nombre no válido (usa letras, cifras, «.», «-» y «_»)",
+            ));
         }
     }
     match (parts[0].as_str(), parts.len(), is_dir) {
         ("widget.json" | "preview.png", 1, false) => Ok(parts),
         ("assets", 1, true) => Ok(parts),
         ("assets", n, _) if n > 1 && n <= MAX_DEPTH + 1 => Ok(parts),
-        ("assets", _, _) => bad("demasiados niveles de carpetas"),
-        _ => bad("solo se admiten widget.json, preview.png y la carpeta assets/"),
+        ("assets", _, _) => bad(crate::lang::t(
+            "too many folder levels",
+            "demasiados niveles de carpetas",
+        )),
+        _ => bad(crate::lang::t(
+            "only widget.json, preview.png and the assets/ folder are allowed",
+            "solo se admiten widget.json, preview.png y la carpeta assets/",
+        )),
     }
 }
 
@@ -317,7 +351,9 @@ pub fn check_here(pkg: Option<PathBuf>) {
     use std::io::Write;
     let res = match pkg {
         Some(pkg) => check(&pkg),
-        None => Err("falta la ruta del paquete".into()),
+        None => {
+            Err(crate::lang::t("the package path is missing", "falta la ruta del paquete").into())
+        }
     };
     let ok = res.is_ok();
     let out = match res {
@@ -334,9 +370,12 @@ pub fn check_here(pkg: Option<PathBuf>) {
 fn check(pkg: &Path) -> Result<serde_json::Value, String> {
     let dest = std::env::temp_dir().join(format!("harusaka-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dest);
-    let res = unpack(pkg, &dest);
+    let res = unpack(pkg, &dest).and_then(|_| {
+        let src = std::fs::read_to_string(dest.join("widget.json")).map_err(|e| e.to_string())?;
+        widget::catalog_texts(&src)
+    });
     let _ = std::fs::remove_dir_all(&dest);
-    let w = res?;
+    let (w, translations) = res?;
     Ok(serde_json::json!({
         "ok": true,
         "id": w.id,
@@ -349,6 +388,7 @@ fn check(pkg: &Path) -> Result<serde_json::Value, String> {
         "size": { "w": w.w, "h": w.h },
         "action": !w.on_desktop(),
         "network": w.network,
+        "translations": translations,
     }))
 }
 
@@ -384,7 +424,13 @@ pub fn install_ui(path: Option<PathBuf>, update: bool) {
         Ok(None) => {}
         Err(e) => {
             let file = pkg.file_name().unwrap_or_default().to_string_lossy();
-            message(&format!("No se pudo instalar {file}:\n\n{e}"), MB_ICONERROR);
+            message(
+                &crate::tr!(
+                    "{file} couldn’t be installed:\n\n{e}",
+                    "No se pudo instalar {file}:\n\n{e}"
+                ),
+                MB_ICONERROR,
+            );
         }
     }
 }
@@ -403,21 +449,27 @@ fn install_with_dialogs(pkg: &Path, update: bool) -> Result<Option<String>, Stri
     }
     let w = &staged.widget;
     let replaces = match &staged.previous {
-        Some(p) => format!("\n\nSustituye a «{}» {}, ya instalado.", p.name, p.version),
+        Some(p) => crate::tr!(
+            "\n\nIt replaces “{}” {}, already installed.",
+            "\n\nSustituye a «{}» {}, ya instalado.",
+            p.name,
+            p.version
+        ),
         None => String::new(),
     };
     // El crédito del autor, siempre visible; la descripción, si la hay.
     let by = w
         .author
         .as_ref()
-        .map(|a| format!(", de {a}"))
+        .map(|a| crate::tr!(", by {a}", ", de {a}"))
         .unwrap_or_default();
     let about = w
         .description
         .as_ref()
         .map(|d| format!("{d}\n\n"))
         .unwrap_or_default();
-    let ask = format!(
+    let ask = crate::tr!(
+        "Install “{}” {}{by}?\n\n{about}{}\n\n{}{replaces}",
         "¿Instalar «{}» {}{by}?\n\n{about}{}\n\n{}{replaces}",
         w.name,
         w.version,
@@ -428,7 +480,8 @@ fn install_with_dialogs(pkg: &Path, update: bool) -> Result<Option<String>, Stri
         return Ok(None);
     }
     let done = w.action.as_ref().map(|a| {
-        format!(
+        crate::tr!(
+            "“{}” installed. Open it with {}.",
             "«{}» instalado. Ábrelo con {}.",
             w.name,
             widget::hotkey_text(a.hotkey)
@@ -442,14 +495,17 @@ fn install_with_dialogs(pkg: &Path, update: bool) -> Result<Option<String>, Stri
 /// Lo que puede hacer el widget, para la confirmación. En el formato 1 el
 /// único permiso es la red (`permissions.network`).
 fn permissions_text(network: &[String]) -> String {
+    const NO_CODE_EN: &str = "Widgets don’t run code";
     const NO_CODE: &str = "Los widgets no ejecutan código";
     if network.is_empty() {
-        return format!(
+        return crate::tr!(
+            "{NO_CODE_EN}: they can’t access the network, your files or other programs.",
             "{NO_CODE}: no tienen acceso a la red, a tus archivos ni a otros programas."
         );
     }
     let list: Vec<String> = network.iter().map(|d| format!("  • {d}")).collect();
-    format!(
+    crate::tr!(
+        "This widget will request data over the internet (HTTPS) only from:\n{}\n\n{NO_CODE_EN} and can’t access your files or other programs.",
         "Este widget pedirá datos por internet (HTTPS) solo a:\n{}\n\n{NO_CODE} ni tienen acceso a tus archivos ni a otros programas.",
         list.join("\n")
     )
@@ -501,11 +557,16 @@ fn pick_file() -> Option<PathBuf> {
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let types = [COMDLG_FILTERSPEC {
-            pszName: w!("Widgets de Harusaka (*.hwidget)"),
+            pszName: crate::lang::t(
+                w!("Harusaka widgets (*.hwidget)"),
+                w!("Widgets de Harusaka (*.hwidget)"),
+            ),
             pszSpec: w!("*.hwidget"),
         }];
         dialog.SetFileTypes(&types).ok()?;
-        dialog.SetTitle(w!("Instalar widget")).ok()?;
+        dialog
+            .SetTitle(crate::lang::t(w!("Install widget"), w!("Instalar widget")))
+            .ok()?;
         dialog.Show(None).ok()?;
         let item = dialog.GetResult().ok()?;
         let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -713,7 +774,7 @@ mod tests {
         std::fs::create_dir_all(widgets.join("clock")).unwrap();
         std::fs::write(widgets.join("clock/widget.json"), CLOCK).unwrap();
         let pkg = t.0.join("reloj.hwidget");
-        let newer = CLOCK.replace("\"1.0.3\"", "\"1.1.0\"");
+        let newer = CLOCK.replace("\"1.1.0\"", "\"1.1.1\"");
         make(
             &pkg,
             &[("widget.json", newer.as_bytes()), ("preview.png", PNG)],
@@ -723,13 +784,13 @@ mod tests {
         let previous = staged.previous.as_ref().unwrap();
         assert_eq!(
             (previous.name.as_str(), previous.version.as_str()),
-            ("Reloj", "1.0.3")
+            ("Reloj", "1.1.0")
         );
         assert!(staged.is_plain_update(), "más nueva y sin permisos nuevos");
         let dir = staged.commit().unwrap();
         assert_eq!(dir, widgets.join("clock"));
         let w = library::read_widget(&dir.join("widget.json")).unwrap();
-        assert_eq!(w.version, "1.1.0");
+        assert_eq!(w.version, "1.1.1");
         // No quedan carpetas provisionales.
         let left: Vec<_> = std::fs::read_dir(t.0.join("instalando")).unwrap().collect();
         assert!(left.is_empty());
@@ -771,10 +832,10 @@ mod tests {
         };
         assert!(!plain(CLOCK), "la misma versión");
         assert!(
-            !plain(&CLOCK.replace("\"1.0.3\"", "\"1.0.0\"")),
+            !plain(&CLOCK.replace("\"1.1.0\"", "\"1.0.0\"")),
             "una más vieja"
         );
-        let newer = CLOCK.replace("\"1.0.3\"", "\"1.2.0\"");
+        let newer = CLOCK.replace("\"1.1.0\"", "\"1.2.0\"");
         assert!(plain(&newer));
         assert!(!plain(&net(&newer)), "pide un sitio nuevo");
         // Si el instalado ya lo tenía, no es nuevo.

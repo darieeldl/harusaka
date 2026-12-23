@@ -39,12 +39,17 @@ pub fn check(path: &Path) -> Result<(), String> {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path).map_err(|_| "no existe".to_string())?;
+    let meta = std::fs::metadata(path)
+        .map_err(|_| crate::lang::t("it doesn’t exist", "no existe").to_string())?;
     if !meta.is_file() {
-        return Err("no es un archivo".into());
+        return Err(crate::lang::t("it isn’t a file", "no es un archivo").into());
     }
     if meta.len() > MAX_FILE {
-        return Err(format!("pesa más de {} KB", MAX_FILE / 1024));
+        return Err(crate::tr!(
+            "it’s over {} KB",
+            "pesa más de {} KB",
+            MAX_FILE / 1024
+        ));
     }
     std::fs::read(path).map_err(|e| e.to_string())
 }
@@ -58,14 +63,15 @@ fn reader(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
     let mut dec = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), limits);
     dec.set_transformations(png::Transformations::normalize_to_color8());
     dec.read_info()
-        .map_err(|e| format!("no es un PNG válido ({e})"))
+        .map_err(|e| crate::tr!("it isn’t a valid PNG ({e})", "no es un PNG válido ({e})"))
 }
 
 fn header(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
     let r = reader(bytes)?;
     let (w, h) = (r.info().width, r.info().height);
     if w > MAX_SIDE || h > MAX_SIDE {
-        return Err(format!(
+        return Err(crate::tr!(
+            "it’s {w} × {h} pixels; the maximum is {MAX_SIDE} × {MAX_SIDE}",
             "mide {w} × {h} píxeles; como mucho {MAX_SIDE} × {MAX_SIDE}"
         ));
     }
@@ -76,21 +82,25 @@ fn header(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
 /// `max_w × max_h` sin deformarlo.
 pub fn decode(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Image, String> {
     let mut r = header(bytes)?;
-    let size = r.output_buffer_size().ok_or("imagen demasiado grande")?;
+    let size = r
+        .output_buffer_size()
+        .ok_or(crate::lang::t("image too large", "imagen demasiado grande"))?;
     let mut buf = vec![0u8; size];
     let info = r
         .next_frame(&mut buf)
-        .map_err(|e| format!("no es un PNG válido ({e})"))?;
+        .map_err(|e| crate::tr!("it isn’t a valid PNG ({e})", "no es un PNG válido ({e})"))?;
     let (sw, sh) = (info.width as usize, info.height as usize);
     let channels = match info.color_type {
         png::ColorType::Grayscale => 1,
         png::ColorType::GrayscaleAlpha => 2,
         png::ColorType::Rgb => 3,
         png::ColorType::Rgba => 4,
-        png::ColorType::Indexed => return Err("paleta sin expandir".into()),
+        png::ColorType::Indexed => {
+            return Err(crate::lang::t("palette not expanded", "paleta sin expandir").into());
+        }
     };
     if sw == 0 || sh == 0 || info.line_size < sw * channels {
-        return Err("imagen vacía".into());
+        return Err(crate::lang::t("empty image", "imagen vacía").into());
     }
     let stride = info.line_size;
     // Premultiplicado, en 0–1: así el borde de una figura no se oscurece al

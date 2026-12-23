@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "dev.harusaka.clock",
-  "name": "Reloj",
-  "version": "1.0.3",
-  "description": "La hora con segundos y la fecha.",
+  "name": "Clock",
+  "version": "1.1.0",
+  "description": "The time with seconds, and the date.",
   "author": "Harusaka",
   "license": "Apache-2.0",
   "size": { "w": 260, "h": 120 },
@@ -20,5 +20,11 @@
       ]},
       { "type": "text", "value": "{{now.date_long}}", "style": "caption" }
     ]
+  },
+  "translations": {
+    "es": {
+      "Clock": "Reloj",
+      "The time with seconds, and the date.": "La hora con segundos y la fecha."
+    }
   }
 }

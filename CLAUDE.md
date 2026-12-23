@@ -249,4 +249,9 @@ Reloj mundial de cuatro ciudades (`divider`, `align` en `grid`, `diff` en `time`
 - La rama con el Reloj mundial nuevo en vez del anterior: 8.932 y 8.900 KB (**+0,55 MB**: la ventana pasa de 260 × 140 a 380 × 200, y su capa de fondo de 142 a 297 KB; el resto, sin separar). CPU: 2,10 y 2,04 M ciclos/s: cambia cada minuto y no cada segundo.
 - Binario: 1.103.360 B (+3 KB). Studio: 684.544 B. Sin dependencias nuevas.
 
+Inglés y español (`src/lang.rs`, el idioma en el registro; `translations` en los widgets), build release, 96 ppp, Windows 11, 23-12-2026. Dos copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario (7 y el buscador cerrado), conjunto de trabajo privado a los 60 s:
+- Antes (`a54655a`): 8.500 y 8.716 KB; con los idiomas: 8.820 y 8.604 KB (+0,1 MB de media, por debajo del umbral). CPU (segundos 5 a 60): antes 3,19 y 3,30 M ciclos/s; después 3,37 y 3,36 M.
+- Cambiar el idioma recarga los widgets, sin reiniciar. Probado con los ocho de serie en una copia aparte.
+- Binario: 1.139.712 B (+36 KB: los textos en los dos idiomas). Studio: 700.416 B (+16 KB). Sin dependencias nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

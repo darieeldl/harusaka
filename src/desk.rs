@@ -214,7 +214,8 @@ pub fn read(path: &Path) -> Result<Option<Saved>, String> {
         Err(e) => return Err(ctx(e.to_string())),
     };
     if meta.len() > MAX_FILE_BYTES {
-        return Err(ctx(format!(
+        return Err(ctx(crate::tr!(
+            "it’s over the {} KB limit",
             "supera el límite de {} KB",
             MAX_FILE_BYTES / 1024
         )));
@@ -224,11 +225,15 @@ pub fn read(path: &Path) -> Result<Option<Saved>, String> {
 }
 
 fn parse(src: &str) -> Result<Saved, String> {
-    let v: Value = serde_json::from_str(src).map_err(|e| format!("JSON no válido: {e}"))?;
+    let v: Value = serde_json::from_str(src)
+        .map_err(|e| crate::tr!("Invalid JSON: {e}", "JSON no válido: {e}"))?;
     let list = v
         .get("copias")
         .and_then(Value::as_array)
-        .ok_or("falta la lista «copias»")?;
+        .ok_or(crate::lang::t(
+            "the “copias” list is missing",
+            "falta la lista «copias»",
+        ))?;
     let locked = v.get("bloqueado").and_then(Value::as_bool).unwrap_or(false);
     let coord = |c: &Value, k: &str| c.get(k)?.as_i64()?.try_into().ok();
     let copies = list

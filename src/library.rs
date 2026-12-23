@@ -26,7 +26,13 @@ pub type Entry = (PathBuf, Result<Widget, String>);
 pub fn default_dir() -> Result<PathBuf, String> {
     std::env::var_os("APPDATA")
         .map(|a| PathBuf::from(a).join("Harusaka").join("widgets"))
-        .ok_or_else(|| "No se encontró la variable APPDATA".into())
+        .ok_or_else(|| {
+            crate::lang::t(
+                "The APPDATA variable wasn’t found",
+                "No se encontró la variable APPDATA",
+            )
+            .into()
+        })
 }
 
 /// Si la carpeta no existe, la crea con el reloj y el buscador de ejemplo. Si
@@ -47,7 +53,13 @@ pub fn ensure_default(dir: &Path) -> Result<(), String> {
             .and_then(|_| std::fs::write(sub.join("widget.json"), json))
             .and_then(|_| std::fs::write(sub.join("preview.png"), png))
     })
-    .map_err(|e| format!("No se pudo crear {}:\n{e}", dir.display()))
+    .map_err(|e| {
+        crate::tr!(
+            "{} couldn’t be created:\n{e}",
+            "No se pudo crear {}:\n{e}",
+            dir.display()
+        )
+    })
 }
 
 /// Lee los widgets de `dir`: cada subcarpeta es uno. Si `dir` contiene un
@@ -73,7 +85,8 @@ pub fn scan(dir: &Path) -> Result<Vec<Entry>, String> {
         .map(|(i, sub)| {
             let json = sub.join("widget.json");
             let w = if i >= MAX_WIDGETS {
-                Err(format!(
+                Err(crate::tr!(
+                    "{}:\nthe maximum of {MAX_WIDGETS} widgets was exceeded",
                     "{}:\nse superó el máximo de {MAX_WIDGETS} widgets",
                     sub.display()
                 ))
@@ -162,7 +175,8 @@ pub fn read_widget(path: &Path) -> Result<Widget, String> {
     let ctx = |e: String| format!("{}:\n{e}", path.display());
     let meta = std::fs::metadata(path).map_err(|e| ctx(e.to_string()))?;
     if meta.len() > widget::MAX_JSON_BYTES {
-        return Err(ctx(format!(
+        return Err(ctx(crate::tr!(
+            "widget.json is over the {} KB limit",
             "widget.json supera el límite de {} KB",
             widget::MAX_JSON_BYTES / 1024
         )));
@@ -172,7 +186,11 @@ pub fn read_widget(path: &Path) -> Result<Widget, String> {
     let w = widget::load(&src).map_err(|e| {
         let text = src.strip_prefix('\u{feff}').unwrap_or(&src);
         match crate::jsonpos::locate(text, &e) {
-            Some((line, col)) => format!("{}, línea {line}, columna {col}:\n{e}", path.display()),
+            Some((line, col)) => crate::tr!(
+                "{}, line {line}, column {col}:\n{e}",
+                "{}, línea {line}, columna {col}:\n{e}",
+                path.display()
+            ),
             None => ctx(e),
         }
     })?;

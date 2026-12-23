@@ -239,7 +239,10 @@ unsafe fn run(
         let tab = WS_TABSTOP.0 as i32;
         let label = child(
             w!("STATIC"),
-            "Escribe el nombre y elige en la lista:",
+            crate::lang::t(
+                "Type the name and choose from the list:",
+                "Escribe el nombre y elige en la lista:",
+            ),
             0,
             WINDOW_EX_STYLE(0),
             0,
@@ -264,7 +267,7 @@ unsafe fn run(
         let now = if current.is_empty() {
             String::new()
         } else {
-            format!("Ahora: {current}")
+            crate::tr!("Now: {current}", "Ahora: {current}")
         };
         let status = child(
             w!("STATIC"),
@@ -276,7 +279,7 @@ unsafe fn run(
         )?;
         let ok = child(
             w!("BUTTON"),
-            "Aceptar",
+            crate::lang::t("OK", "Aceptar"),
             tab | BS_DEFPUSHBUTTON,
             WINDOW_EX_STYLE(0),
             ID_OK,
@@ -284,7 +287,7 @@ unsafe fn run(
         )?;
         let cancel = child(
             w!("BUTTON"),
-            "Cancelar",
+            crate::lang::t("Cancel", "Cancelar"),
             tab | BS_PUSHBUTTON,
             WINDOW_EX_STYLE(0),
             ID_CANCEL,
@@ -317,7 +320,7 @@ unsafe fn run(
             }
         }
         SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(MAX_TEXT)), None);
-        let cue = HSTRING::from("p. ej. Lima");
+        let cue = HSTRING::from(crate::lang::t("e.g. Lima", "p. ej. Lima"));
         SendMessageW(
             edit,
             EM_SETCUEBANNER,
@@ -434,12 +437,12 @@ fn start_search() {
                 if query.is_empty() {
                     &s.current
                 } else {
-                    "Escribe al menos 2 letras."
+                    crate::lang::t("Type at least 2 letters.", "Escribe al menos 2 letras.")
                 },
             );
             return;
         }
-        set_text(s.status, "Buscando…");
+        set_text(s.status, crate::lang::t("Searching…", "Buscando…"));
         let (hwnd, id) = (s.hwnd.0 as isize, s.search);
         std::thread::spawn(move || {
             let outcome = Box::into_raw(Box::new(search(&query)));
@@ -478,9 +481,13 @@ fn show_results(id: usize, outcome: Outcome) {
         }
         clear(s);
         match outcome {
-            Ok(found) if found.is_empty() => {
-                set_text(s.status, "No se encontró ningún lugar con ese nombre.")
-            }
+            Ok(found) if found.is_empty() => set_text(
+                s.status,
+                crate::lang::t(
+                    "No place with that name was found.",
+                    "No se encontró ningún lugar con ese nombre.",
+                ),
+            ),
             Ok(found) => {
                 for f in &found {
                     let line = if f.detail.is_empty() {
@@ -504,7 +511,13 @@ fn show_results(id: usize, outcome: Outcome) {
                 set_text(s.status, "");
                 s.found = found;
             }
-            Err(_) => set_text(s.status, "No se pudo buscar. ¿Hay conexión a internet?"),
+            Err(_) => set_text(
+                s.status,
+                crate::lang::t(
+                    "The search failed. Are you connected to the internet?",
+                    "No se pudo buscar. ¿Hay conexión a internet?",
+                ),
+            ),
         }
     });
 }
@@ -561,7 +574,10 @@ fn accept() {
         if !send_to_resident(msg.as_bytes()) {
             MessageBoxW(
                 Some(hwnd),
-                w!("Harusaka no está en marcha."),
+                crate::lang::t(
+                    w!("Harusaka isn’t running."),
+                    w!("Harusaka no está en marcha."),
+                ),
                 w!("Harusaka"),
                 MB_ICONWARNING,
             );
@@ -593,8 +609,9 @@ fn send_to_resident(data: &[u8]) -> bool {
 fn search(query: &str) -> Outcome {
     let spec = HttpSpec {
         url: format!(
-            "https://{GEO_HOST}/v1/search?name={}&count={RESULTS}&language=es&format=json",
-            settings::url_encode(query)
+            "https://{GEO_HOST}/v1/search?name={}&count={RESULTS}&language={}&format=json",
+            settings::url_encode(query),
+            crate::lang::get().code()
         ),
         host: GEO_HOST.into(),
         fields: Vec::new(),

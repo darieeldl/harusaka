@@ -42,13 +42,24 @@ const CATALOG_VERSION: u64 = 1;
 /// (eso lo hace quien la usa, con lo que necesita).
 pub fn index() -> Result<Vec<Value>, String> {
     let body = get(INDEX_URL, MAX_INDEX, "application/json")?;
-    let v: Value = serde_json::from_slice(&body).map_err(|_| "el índice no es JSON válido")?;
+    let v: Value = serde_json::from_slice(&body)
+        .map_err(|_| crate::lang::t("the index isn’t valid JSON", "el índice no es JSON válido"))?;
     if v.get("catalog").and_then(Value::as_u64) != Some(CATALOG_VERSION) {
-        return Err("el catálogo es de una versión más nueva: actualiza Harusaka".into());
+        return Err(crate::lang::t(
+            "the catalog is for a newer version: update Harusaka",
+            "el catálogo es de una versión más nueva: actualiza Harusaka",
+        )
+        .into());
     }
     let mut list = match v.get("widgets") {
         Some(Value::Array(l)) => l.clone(),
-        _ => return Err("el índice no tiene lista de widgets".into()),
+        _ => {
+            return Err(crate::lang::t(
+                "the index has no widget list",
+                "el índice no tiene lista de widgets",
+            )
+            .into());
+        }
     };
     list.truncate(MAX_WIDGETS);
     Ok(list)
@@ -135,13 +146,16 @@ fn split_url(url: &str) -> Option<(String, String)> {
 pub fn get(url: &str, max: usize, accept: &str) -> Result<Vec<u8>, String> {
     let mut url = url.to_owned();
     for _ in 0..=MAX_REDIRECTS {
-        let (host, path) = split_url(&url).ok_or("dirección no permitida")?;
+        let (host, path) = split_url(&url).ok_or(crate::lang::t(
+            "address not allowed",
+            "dirección no permitida",
+        ))?;
         match unsafe { request(&host, &path, max, accept)? } {
             Reply::Body(b) => return Ok(b),
             Reply::Redirect(to) => url = to,
         }
     }
-    Err("demasiadas redirecciones".into())
+    Err(crate::lang::t("too many redirects", "demasiadas redirecciones").into())
 }
 
 enum Reply {
@@ -153,8 +167,16 @@ unsafe fn request(host: &str, path: &str, max: usize, accept: &str) -> Result<Re
     use windows::Win32::Networking::WinHttp::*;
     use windows::core::{HSTRING, PCWSTR, w};
     let err = |e: windows::core::Error| match e.code().0 as u32 & 0xFFFF {
-        12002 => "tardó demasiado en responder. ¿Hay conexión a internet?".to_owned(),
-        12007 | 12029 => "no hay conexión a internet".to_owned(),
+        12002 => crate::lang::t(
+            "it took too long to respond. Are you connected to the internet?",
+            "tardó demasiado en responder. ¿Hay conexión a internet?",
+        )
+        .to_owned(),
+        12007 | 12029 => crate::lang::t(
+            "there’s no internet connection",
+            "no hay conexión a internet",
+        )
+        .to_owned(),
         _ => e.message(),
     };
     unsafe {
@@ -232,7 +254,10 @@ unsafe fn request(host: &str, path: &str, max: usize, accept: &str) -> Result<Re
             return Ok(Reply::Redirect(String::from_utf16_lossy(&buf)));
         }
         if status != 200 {
-            return Err(format!("el servidor respondió {status}"));
+            return Err(crate::tr!(
+                "the server responded {status}",
+                "el servidor respondió {status}"
+            ));
         }
 
         let mut body = Vec::new();
@@ -243,7 +268,11 @@ unsafe fn request(host: &str, path: &str, max: usize, accept: &str) -> Result<Re
                 break;
             }
             if body.len() + avail as usize > max {
-                return Err(format!("el archivo supera {} KB", max / 1024));
+                return Err(crate::tr!(
+                    "the file is over {} KB",
+                    "el archivo supera {} KB",
+                    max / 1024
+                ));
             }
             let start = body.len();
             body.resize(start + avail as usize, 0);

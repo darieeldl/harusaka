@@ -34,6 +34,7 @@ mod desk;
 mod icons;
 mod image;
 mod jsonpos;
+mod lang;
 mod library;
 mod media;
 mod net;
@@ -133,6 +134,7 @@ thread_local! {
 }
 
 fn main() {
+    lang::init();
     // Procesos hijo (buscador e instalación): hacen una cosa y salen (ver
     // `apps` y `package`). Van antes de la detección de instancia única: no
     // la activan ni la miran.
@@ -202,7 +204,7 @@ fn main() {
         Err(e) => return fail(&e),
     };
     if let Err(e) = run(dir) {
-        fail(&format!("Error de Windows: {e}"));
+        fail(&crate::tr!("Windows error: {e}", "Error de Windows: {e}"));
     }
 }
 
@@ -224,8 +226,13 @@ fn already_running() {
     unsafe {
         MessageBoxW(
             None,
-            w!(
-                "Harusaka ya está en marcha.\n\nSus opciones (recargar widgets, salir) están en su icono de la bandeja del sistema, junto al reloj de Windows. Si no lo ves, abre la flecha de iconos ocultos."
+            crate::lang::t(
+                w!(
+                    "Harusaka is already running.\n\nIts options (reload widgets, exit) are in its icon in the system tray, next to the Windows clock. If you can’t see it, open the hidden icons arrow."
+                ),
+                w!(
+                    "Harusaka ya está en marcha.\n\nSus opciones (recargar widgets, salir) están en su icono de la bandeja del sistema, junto al reloj de Windows. Si no lo ves, abre la flecha de iconos ocultos."
+                ),
             ),
             w!("Harusaka"),
             MB_ICONINFORMATION | MB_OK | MB_SETFOREGROUND,
@@ -386,7 +393,12 @@ fn reload() {
     STAMPS.with(|s| *s.borrow_mut() = library::stamps(&dir));
     let entries = match library::scan(&dir) {
         Ok(e) => e,
-        Err(e) => return warn(&format!("No se pudo leer la carpeta de widgets.\n\n{e}")),
+        Err(e) => {
+            return warn(&crate::tr!(
+                "The widgets folder couldn’t be read.\n\n{e}",
+                "No se pudo leer la carpeta de widgets.\n\n{e}"
+            ));
+        }
     };
     // Con la carpeta de un solo widget (desarrollo) no se escribe nada en ella.
     let desk_path = (!dir.join("widget.json").is_file()).then(|| dir.join(desk::FILE));
@@ -451,13 +463,19 @@ fn studio_commands() {
                 }
                 Command::Autostart(on) => {
                     if let Err(e) = autostart::set(on) {
-                        problems.push(format!("No se pudo cambiar el inicio con Windows.\n\n{e}"));
+                        problems.push(crate::tr!(
+                            "The start with Windows setting couldn’t be changed.\n\n{e}",
+                            "No se pudo cambiar el inicio con Windows.\n\n{e}"
+                        ));
                     }
                     CopyAction::None
                 }
                 Command::Hotkey { widget, keys } => {
                     if let Err(e) = a.set_hotkey(&widget, keys.as_deref()) {
-                        problems.push(format!("No se pudo cambiar el atajo.\n\n{e}"));
+                        problems.push(crate::tr!(
+                            "The shortcut couldn’t be changed.\n\n{e}",
+                            "No se pudo cambiar el atajo.\n\n{e}"
+                        ));
                     }
                     CopyAction::None
                 }
@@ -508,6 +526,14 @@ fn studio_commands() {
                     a.set_same_opacity(on, copy, &widget);
                     CopyAction::None
                 }
+                Command::Language(l) => match lang::save(l) {
+                    // Los textos de los widgets se leen al cargarlos.
+                    Ok(()) => CopyAction::Reload,
+                    Err(e) => {
+                        problems.push(e);
+                        CopyAction::None
+                    }
+                },
                 Command::AutoUpdate(on) => {
                     a.set_auto_update(on);
                     if on {
@@ -529,7 +555,11 @@ fn studio_commands() {
             // Studio ya pidió confirmación.
             Some(CopyAction::Uninstall(r)) => {
                 if let Err(e) = std::fs::remove_dir_all(&r.folder) {
-                    warn(&format!("No se pudo borrar {}:\n{e}", r.folder.display()));
+                    warn(&crate::tr!(
+                        "{} couldn’t be deleted:\n{e}",
+                        "No se pudo borrar {}:\n{e}",
+                        r.folder.display()
+                    ));
                 }
                 reload_after = true;
             }
@@ -555,15 +585,29 @@ fn load_message(errors: &[String], notices: &[String]) -> Option<String> {
     let mut parts = Vec::new();
     if !errors.is_empty() {
         let head = match errors.len() {
-            1 => "Un widget no se pudo cargar:".to_owned(),
-            n => format!("{n} widgets no se pudieron cargar:"),
+            1 => crate::lang::t(
+                "A widget couldn’t be loaded:",
+                "Un widget no se pudo cargar:",
+            )
+            .to_owned(),
+            n => crate::tr!(
+                "{n} widgets couldn’t be loaded:",
+                "{n} widgets no se pudieron cargar:"
+            ),
         };
         parts.push(format!("{head}\n\n{}", errors.join("\n\n")));
     }
     if !notices.is_empty() {
         let head = match notices.len() {
-            1 => "Un widget se cargó, pero con un problema:".to_owned(),
-            n => format!("{n} widgets se cargaron, pero con problemas:"),
+            1 => crate::lang::t(
+                "A widget was loaded, but with a problem:",
+                "Un widget se cargó, pero con un problema:",
+            )
+            .to_owned(),
+            n => crate::tr!(
+                "{n} widgets were loaded, but with problems:",
+                "{n} widgets se cargaron, pero con problemas:"
+            ),
         };
         parts.push(format!("{head}\n\n{}", notices.join("\n\n")));
     }
@@ -683,7 +727,10 @@ fn copy_command(cmd: u32, copy: usize) {
         }) => place::spawn(&widget, copy, &setting, &title, &current),
         Some(CopyAction::Studio { widget, copy }) => {
             if let Err(e) = studio::focus(&widget, copy) {
-                warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
+                warn(&crate::tr!(
+                    "Harusaka Studio couldn’t be opened.\n\n{e}",
+                    "No se pudo abrir Harusaka Studio.\n\n{e}"
+                ));
             }
         }
         Some(CopyAction::None) | None => {}
@@ -693,7 +740,10 @@ fn copy_command(cmd: u32, copy: usize) {
 /// Pide confirmación y quita una copia con su nota. `true` si la quitó (falta
 /// recargar).
 fn remove_note(copy: usize, id: u32) -> bool {
-    if !confirm("¿Quitar esta nota?\n\nSe borrará lo que tiene escrito.") {
+    if !confirm(crate::lang::t(
+        "Remove this note?\n\nWhat’s written in it will be deleted.",
+        "¿Quitar esta nota?\n\nSe borrará lo que tiene escrito.",
+    )) {
         return false;
     }
     let res = APP.with(|a| {
@@ -703,7 +753,10 @@ fn remove_note(copy: usize, id: u32) -> bool {
     match res {
         Some(Ok(done)) => done,
         Some(Err(e)) => {
-            warn(&format!("No se pudo borrar la nota.\n\n{e}"));
+            warn(&crate::tr!(
+                "The note couldn’t be deleted.\n\n{e}",
+                "No se pudo borrar la nota.\n\n{e}"
+            ));
             false
         }
         None => false,
@@ -713,36 +766,52 @@ fn remove_note(copy: usize, id: u32) -> bool {
 /// Abre el editor de una nota (fuera del préstamo de la `App`).
 fn open_note(o: note::Open) {
     if let Err(e) = note::open(o) {
-        warn(&format!("No se pudo abrir la nota.\n\n{e}"));
+        warn(&crate::tr!(
+            "The note couldn’t be opened.\n\n{e}",
+            "No se pudo abrir la nota.\n\n{e}"
+        ));
     }
 }
 
 /// Pide confirmación, borra la carpeta del widget y recarga.
 fn uninstall(r: &app::Removable) {
     let folder = &r.folder;
-    let msg = format!(
+    let msg = crate::tr!(
+        "Remove the widget “{}”?{}{}\n\nIts folder will be deleted:\n{}",
         "¿Quitar el widget «{}»?{}{}\n\nSe borrará su carpeta:\n{}",
         r.name,
         copies_note(r.copies),
-        if r.notes { NOTES_KEPT } else { "" },
+        if r.notes { notes_kept() } else { "" },
         folder.display()
     );
     if confirm(&msg) {
         if let Err(e) = std::fs::remove_dir_all(folder) {
-            warn(&format!("No se pudo borrar {}:\n{e}", folder.display()));
+            warn(&crate::tr!(
+                "{} couldn’t be deleted:\n{e}",
+                "No se pudo borrar {}:\n{e}",
+                folder.display()
+            ));
         }
         reload();
     }
 }
 
 /// Al quitar el widget de notas, los textos se quedan (ver `note::adopt`).
-const NOTES_KEPT: &str = " Lo que has escrito se guarda: vuelve si instalas el widget otra vez.";
+fn notes_kept() -> &'static str {
+    lang::t(
+        " What you’ve written is kept: it comes back if you install the widget again.",
+        " Lo que has escrito se guarda: vuelve si instalas el widget otra vez.",
+    )
+}
 
 /// Aviso de cuántas copias desaparecen al quitar un widget (nada si es una o
 /// ninguna).
 fn copies_note(copies: usize) -> String {
     if copies > 1 {
-        format!(" Se quitarán sus {copies} copias del escritorio.")
+        crate::tr!(
+            " Its {copies} copies will be removed from the desktop.",
+            " Se quitarán sus {copies} copias del escritorio."
+        )
     } else {
         String::new()
     }
@@ -765,8 +834,12 @@ fn update_checked(code: usize) {
         HOST.with(|h| {
             if let Some(h) = h.borrow().as_ref() {
                 h.tray.notify(
-                    &format!("Harusaka {} ya está disponible", update::text(v)),
-                    "Haz clic para descargarla.",
+                    &crate::tr!(
+                        "Harusaka {} is available",
+                        "Harusaka {} ya está disponible",
+                        update::text(v)
+                    ),
+                    crate::lang::t("Click to download it.", "Haz clic para descargarla."),
                 );
             }
         });
@@ -806,12 +879,18 @@ fn tray_menu(host: HWND, x: i32, y: i32) {
         tray::CMD_UPDATE => open_releases(),
         tray::CMD_WIDGETS => {
             if let Err(e) = studio::open_page("instalados") {
-                warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
+                warn(&crate::tr!(
+                    "Harusaka Studio couldn’t be opened.\n\n{e}",
+                    "No se pudo abrir Harusaka Studio.\n\n{e}"
+                ));
             }
         }
         tray::CMD_STUDIO => {
             if let Err(e) = studio::spawn() {
-                warn(&format!("No se pudo abrir Harusaka Studio.\n\n{e}"));
+                warn(&crate::tr!(
+                    "Harusaka Studio couldn’t be opened.\n\n{e}",
+                    "No se pudo abrir Harusaka Studio.\n\n{e}"
+                ));
             }
         }
         tray::CMD_RELOAD => reload(),

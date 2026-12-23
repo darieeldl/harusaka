@@ -156,4 +156,5 @@ Un widget se comparte como archivo `.hwidget`, un zip con la carpeta:
 - Ejemplos completos: [examples/](../examples/) (reloj, monitor del sistema,
   clima con ajustes de ciudad y unidades, reloj mundial y buscador).
 - Ajustes por copia (ciudad, unidades, zona horaria): [§4.2 del formato](hwidget-v1.md).
+- Tu widget en inglés y en español: `translations`, en el [§2 del formato](hwidget-v1.md).
 - Todo lo que admite el formato y sus límites: [hwidget-v1.md](hwidget-v1.md).

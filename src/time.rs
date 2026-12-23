@@ -7,15 +7,15 @@ use std::fmt::Write;
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
-    DATE_LONGDATE, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK,
-    LOCALE_SSHORTESTDAYNAME1,
+    DATE_LONGDATE, GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName,
+    LOCALE_IFIRSTDAYOFWEEK, LOCALE_SSHORTESTDAYNAME1,
 };
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::System::Time::{
     DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation,
     SystemTimeToTzSpecificLocalTimeEx,
 };
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
 
 /// Campos que expone, en el orden de los índices de `widget::Seg::Var`.
 pub const FIELDS: &[&str] = &[
@@ -152,7 +152,7 @@ fn diff_text(t: &SYSTEMTIME, l: &SYSTEMTIME) -> String {
     };
     let d = days * 24 * 60 + minutes(t) - minutes(l);
     if d == 0 {
-        return "misma hora".into();
+        return crate::lang::t("same time", "misma hora").into();
     }
     let sign = if d < 0 { '−' } else { '+' };
     let (h, m) = (d.abs() / 60, d.abs() % 60);
@@ -162,8 +162,8 @@ fn diff_text(t: &SYSTEMTIME, l: &SYSTEMTIME) -> String {
         format!("{sign}{h}:{m:02} h")
     };
     match days {
-        1 => s.push_str(" · mañana"),
-        -1 => s.push_str(" · ayer"),
+        1 => s.push_str(crate::lang::t(" · tomorrow", " · mañana")),
+        -1 => s.push_str(crate::lang::t(" · yesterday", " · ayer")),
         _ => {}
     }
     s
@@ -206,17 +206,35 @@ fn capitalized(s: String) -> String {
     }
 }
 
-/// La fecha en el idioma del usuario: la larga del formato regional (p. ej.
+/// El formato regional para las fechas: el del usuario si es del idioma de
+/// Harusaka (`None`), o el más común de ese idioma. Así un Windows en español
+/// con Harusaka en inglés no mezcla los dos.
+fn locale() -> Option<HSTRING> {
+    let lang = crate::lang::get().code();
+    let mut buf = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+    let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
+    let len = usize::try_from(n).unwrap_or(0).saturating_sub(1);
+    let user = String::from_utf16_lossy(&buf[..len]);
+    let same = user.split('-').next() == Some(lang);
+    (!same).then(|| HSTRING::from(crate::lang::t("en-US", "es-ES")))
+}
+
+/// [`locale`] para las funciones de Windows: nulo es el del usuario.
+fn locale_ptr(l: &Option<HSTRING>) -> PCWSTR {
+    l.as_ref().map_or(PCWSTR::null(), |l| PCWSTR(l.as_ptr()))
+}
+
+/// La fecha en el idioma de Harusaka: la larga del formato regional (p. ej.
 /// «jueves, 17 de diciembre de 2026») o, con `picture`, solo esa parte
 /// (`MMMM`: el mes; `dddd`: el día de la semana).
 fn date_text(t: &SYSTEMTIME, picture: Option<&str>) -> String {
     let mut buf = [0u16; 128];
     let pic: Option<Vec<u16>> =
         picture.map(|p| p.encode_utf16().chain(std::iter::once(0)).collect());
-    // Localizador nulo = LOCALE_NAME_USER_DEFAULT.
+    let locale = locale();
     let n = unsafe {
         GetDateFormatEx(
-            PCWSTR::null(),
+            locale_ptr(&locale),
             if pic.is_some() {
                 Default::default()
             } else {
@@ -254,25 +272,25 @@ pub fn weekday(year: u16, month: u8, day: u8) -> u8 {
     ((sunday0 + 6) % 7) as u8
 }
 
-/// La semana según el formato regional del usuario: el primer día (0 =
-/// lunes … 6 = domingo) y el nombre más corto de cada día, de lunes a
-/// domingo (en español: «L», «M», «X»…).
+/// La semana: el primer día según el formato regional del usuario (0 = lunes
+/// … 6 = domingo) y el nombre más corto de cada día en el idioma de Harusaka,
+/// de lunes a domingo (en español: «L», «M», «X»…).
 pub fn week_names() -> (u8, [String; 7]) {
-    let info = |ty: u32| {
+    let locale = locale();
+    let info = |ty: u32, locale: PCWSTR| {
         let mut buf = [0u16; 16];
-        // Localizador nulo = LOCALE_NAME_USER_DEFAULT.
-        let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), ty, Some(&mut buf)) };
+        let n = unsafe { GetLocaleInfoEx(locale, ty, Some(&mut buf)) };
         let len = usize::try_from(n).unwrap_or(0).saturating_sub(1);
         String::from_utf16_lossy(&buf[..len])
     };
-    let first = info(LOCALE_IFIRSTDAYOFWEEK)
+    let first = info(LOCALE_IFIRSTDAYOFWEEK, PCWSTR::null())
         .parse::<u8>()
         .ok()
         .filter(|d| *d < 7);
     // Windows los da a veces en mayúsculas («DO», «LU»): como título,
     // «Do», «Lu».
     let names = std::array::from_fn(|i| {
-        capitalized(info(LOCALE_SSHORTESTDAYNAME1 + i as u32).to_lowercase())
+        capitalized(info(LOCALE_SSHORTESTDAYNAME1 + i as u32, locale_ptr(&locale)).to_lowercase())
     });
     (first.unwrap_or(0), names)
 }
@@ -390,5 +408,25 @@ mod tests {
         let (mut eve, mut new) = (on(31, 20, 0), on(1, 4, 0));
         (eve.wYear, new.wYear, new.wMonth) = (2026, 2027, 1);
         assert_eq!(diff_text(&new, &eve), "+8 h · mañana");
+    }
+
+    /// Las fechas van en el idioma de Harusaka, sea cual sea el de Windows.
+    #[test]
+    fn dates_follow_the_language() {
+        use crate::lang::{Lang, set};
+        let t = SYSTEMTIME {
+            wYear: 2026,
+            wMonth: 12,
+            wDay: 23,
+            ..Default::default()
+        };
+        let es = |p| date_text(&t, p).to_lowercase();
+        assert_eq!(es(Some("MMMM")), "diciembre");
+        assert!(es(None).contains("diciembre"));
+        set(Lang::En);
+        assert_eq!(date_text(&t, Some("MMMM")), "December");
+        assert!(date_text(&t, None).contains("December"));
+        assert_eq!(week_names().1[0], "Mo");
+        assert_eq!(diff_text(&t, &t), "same time");
     }
 }

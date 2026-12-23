@@ -103,7 +103,9 @@ impl Val {
 const PLACE_FIELDS: &[&str] = &["name", "lat", "lon"];
 const ZONE_FIELDS: &[&str] = &["name", "id"];
 /// Lo que enseña `name` con la hora del equipo.
-pub const LOCAL_NAME: &str = "Hora local";
+pub fn local_name() -> &'static str {
+    crate::lang::t("Local time", "Hora local")
+}
 
 impl Setting {
     /// Índice del campo `name` (`name`, `lat`, `lon`; o `label` y los de las
@@ -150,7 +152,7 @@ impl Setting {
                 _ => z.id.clone(),
             },
             (Kind::Zone { .. }, Val::Zone(None)) => match field {
-                0 => LOCAL_NAME.to_owned(),
+                0 => local_name().to_owned(),
                 _ => String::new(),
             },
             _ => String::new(),
@@ -280,9 +282,13 @@ pub fn parse(v: Option<&Value>) -> Result<Vec<Setting>, String> {
     let Some(v) = v else {
         return Ok(Vec::new());
     };
-    let obj = v.as_object().ok_or("\"settings\" debe ser un objeto")?;
+    let obj = v.as_object().ok_or(crate::lang::t(
+        "\"settings\" must be an object",
+        "\"settings\" debe ser un objeto",
+    ))?;
     if obj.len() > MAX_SETTINGS {
-        return Err(format!(
+        return Err(crate::tr!(
+            "\"settings\" allows at most {MAX_SETTINGS} settings",
             "\"settings\" admite como mucho {MAX_SETTINGS} ajustes"
         ));
     }
@@ -293,32 +299,45 @@ pub fn parse(v: Option<&Value>) -> Result<Vec<Setting>, String> {
 
 fn parse_one(name: &str, def: &Value) -> Result<Setting, String> {
     if !valid_key(name) {
-        return Err("el nombre solo puede llevar letras, cifras y «_»".into());
+        return Err(crate::lang::t(
+            "the name can only have letters, digits and “_”",
+            "el nombre solo puede llevar letras, cifras y «_»",
+        )
+        .into());
     }
-    let label = def
-        .get("label")
-        .and_then(short_text)
-        .ok_or_else(|| format!("falta \"label\" (un texto de hasta {MAX_TEXT} caracteres)"))?;
+    let label = def.get("label").and_then(short_text).ok_or_else(|| {
+        crate::tr!(
+            "\"label\" is missing (text of up to {MAX_TEXT} characters)",
+            "falta \"label\" (un texto de hasta {MAX_TEXT} caracteres)"
+        )
+    })?;
     let kind = match def.get("type").and_then(Value::as_str) {
         Some("place") => {
             let default = def.get("default").and_then(parse_place).ok_or(
-                "\"default\" debe ser { \"name\": \"Madrid\", \"lat\": 40.4168, \"lon\": -3.7038 }",
+                crate::lang::t("\"default\" must be { \"name\": \"Madrid\", \"lat\": 40.4168, \"lon\": -3.7038 }", "\"default\" debe ser { \"name\": \"Madrid\", \"lat\": 40.4168, \"lon\": -3.7038 }"),
             )?;
             Kind::Place { default }
         }
         Some("choice") => parse_choice(def)?,
         Some("zone") => {
             let default = def.get("default").and_then(parse_zone).ok_or(
-                "\"default\" debe ser \"local\" (la hora del equipo) o una zona de Windows: { \"id\": \"Tokyo Standard Time\", \"name\": \"Tokio\" }",
+                crate::lang::t("\"default\" must be \"local\" (the computer’s time) or a Windows time zone: { \"id\": \"Tokyo Standard Time\", \"name\": \"Tokyo\" }", "\"default\" debe ser \"local\" (la hora del equipo) o una zona de Windows: { \"id\": \"Tokyo Standard Time\", \"name\": \"Tokio\" }"),
             )?;
             Kind::Zone { default }
         }
         Some(t) => {
-            return Err(format!(
+            return Err(crate::tr!(
+                "unknown type \"{t}\" (use \"place\", \"choice\" or \"zone\"; if the widget is for a newer version of Harusaka, update Harusaka)",
                 "tipo \"{t}\" desconocido (usa \"place\", \"choice\" o \"zone\"; si el widget es para una versión más nueva de Harusaka, actualiza Harusaka)"
             ));
         }
-        None => return Err("falta \"type\" (\"place\", \"choice\" o \"zone\")".into()),
+        None => {
+            return Err(crate::lang::t(
+                "\"type\" is missing (\"place\", \"choice\" or \"zone\")",
+                "falta \"type\" (\"place\", \"choice\" o \"zone\")",
+            )
+            .into());
+        }
     };
     Ok(Setting {
         name: name.to_owned(),
@@ -333,9 +352,13 @@ fn parse_choice(def: &Value) -> Result<Kind, String> {
     let opts = def
         .get("options")
         .and_then(Value::as_object)
-        .ok_or("falta \"options\"")?;
+        .ok_or(crate::lang::t(
+            "\"options\" is missing",
+            "falta \"options\"",
+        ))?;
     if opts.is_empty() || opts.len() > MAX_OPTIONS {
-        return Err(format!(
+        return Err(crate::tr!(
+            "\"options\" must have between 1 and {MAX_OPTIONS} options",
             "\"options\" debe tener entre 1 y {MAX_OPTIONS} opciones"
         ));
     }
@@ -344,30 +367,41 @@ fn parse_choice(def: &Value) -> Result<Kind, String> {
     for (id, o) in opts {
         let ctx = |e: &str| format!("options.{id}: {e}");
         if !valid_key(id) {
-            return Err(ctx("la clave solo puede llevar letras, cifras y «_»"));
+            return Err(ctx(crate::lang::t(
+                "the key can only have letters, digits and “_”",
+                "la clave solo puede llevar letras, cifras y «_»",
+            )));
         }
-        let o = o
-            .as_object()
-            .ok_or_else(|| ctx("debe ser un objeto con \"label\""))?;
+        let o = o.as_object().ok_or_else(|| {
+            ctx(crate::lang::t(
+                "it must be an object with \"label\"",
+                "debe ser un objeto con \"label\"",
+            ))
+        })?;
         let label = o
             .get("label")
             .and_then(short_text)
-            .ok_or_else(|| ctx("falta \"label\""))?;
+            .ok_or_else(|| ctx(crate::lang::t("\"label\" is missing", "falta \"label\"")))?;
         let mine: Vec<String> = o.keys().filter(|k| *k != "label").cloned().collect();
         if mine.len() > MAX_OPTION_FIELDS || !mine.iter().all(|k| valid_key(k)) {
-            return Err(ctx(&format!(
+            return Err(ctx(&crate::tr!(
+                "up to {MAX_OPTION_FIELDS} fields, with letters, digits and “_”",
                 "hasta {MAX_OPTION_FIELDS} campos, con letras, cifras y «_»"
             )));
         }
         let fields = fields.get_or_insert_with(|| mine.clone());
         if *fields != mine {
-            return Err(ctx("todas las opciones deben tener los mismos campos"));
+            return Err(ctx(crate::lang::t(
+                "all options must have the same fields",
+                "todas las opciones deben tener los mismos campos",
+            )));
         }
         let values = mine
             .iter()
             .map(|k| {
                 o.get(k).and_then(short_text).ok_or_else(|| {
-                    ctx(&format!(
+                    ctx(&crate::tr!(
+                        "\"{k}\" must be text of up to {MAX_TEXT} characters",
                         "\"{k}\" debe ser un texto de hasta {MAX_TEXT} caracteres"
                     ))
                 })
@@ -380,11 +414,19 @@ fn parse_choice(def: &Value) -> Result<Kind, String> {
         });
     }
     let default = match def.get("default").and_then(Value::as_str) {
-        Some(d) => options
-            .iter()
-            .position(|o| o.id == d)
-            .ok_or_else(|| format!("\"default\": «{d}» no es una de las opciones"))?,
-        None => return Err("falta \"default\" (la clave de una opción)".into()),
+        Some(d) => options.iter().position(|o| o.id == d).ok_or_else(|| {
+            crate::tr!(
+                "\"default\": “{d}” isn’t one of the options",
+                "\"default\": «{d}» no es una de las opciones"
+            )
+        })?,
+        None => {
+            return Err(crate::lang::t(
+                "\"default\" is missing (the key of an option)",
+                "falta \"default\" (la clave de una opción)",
+            )
+            .into());
+        }
     };
     Ok(Kind::Choice {
         fields: fields.unwrap_or_default(),

@@ -1,18 +1,18 @@
 {
   "format": 1,
   "id": "dev.harusaka.world-clock",
-  "name": "Reloj mundial",
-  "version": "1.1.0",
-  "description": "La hora en cuatro ciudades: una en grande, con su diferencia, y tres más.",
+  "name": "World clock",
+  "version": "1.2.0",
+  "description": "The time in four cities: a large one, with its time difference, and three more.",
   "author": "Harusaka",
   "license": "Apache-2.0",
   "size": { "w": 380, "h": 200 },
   "surface": "glass",
   "settings": {
-    "zone": { "type": "zone", "label": "Ciudad principal", "default": { "id": "Tokyo Standard Time", "name": "Tokio" } },
-    "zone2": { "type": "zone", "label": "Segunda ciudad", "default": { "id": "Central Standard Time (Mexico)", "name": "México" } },
-    "zone3": { "type": "zone", "label": "Tercera ciudad", "default": { "id": "Eastern Standard Time", "name": "Nueva York" } },
-    "zone4": { "type": "zone", "label": "Cuarta ciudad", "default": { "id": "AUS Eastern Standard Time", "name": "Sídney" } }
+    "zone": { "type": "zone", "label": "Main city", "default": { "id": "Tokyo Standard Time", "name": "Tokyo" } },
+    "zone2": { "type": "zone", "label": "Second city", "default": { "id": "Central Standard Time (Mexico)", "name": "Mexico City" } },
+    "zone3": { "type": "zone", "label": "Third city", "default": { "id": "Eastern Standard Time", "name": "New York" } },
+    "zone4": { "type": "zone", "label": "Fourth city", "default": { "id": "AUS Eastern Standard Time", "name": "Sydney" } }
   },
   "data": {
     "now": { "provider": "time", "every": "1m", "zone": "zone" },
@@ -44,5 +44,19 @@
         ]}
       ]}
     ]
+  },
+  "translations": {
+    "es": {
+      "World clock": "Reloj mundial",
+      "The time in four cities: a large one, with its time difference, and three more.": "La hora en cuatro ciudades: una en grande, con su diferencia, y tres más.",
+      "Main city": "Ciudad principal",
+      "Second city": "Segunda ciudad",
+      "Third city": "Tercera ciudad",
+      "Fourth city": "Cuarta ciudad",
+      "Tokyo": "Tokio",
+      "Mexico City": "México",
+      "New York": "Nueva York",
+      "Sydney": "Sídney"
+    }
   }
 }
