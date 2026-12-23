@@ -91,7 +91,7 @@ Prototipo 5 (buscador: widget de acción con `action`, `input`, `list` y proveed
   - Conjunto de trabajo privado: 5.356 KB en el minuto 1; desde el minuto 16, entre 2.564 y 3.012 KB, por el recorte de Windows. No crece.
   - Bytes privados: 7.416 → 8.228 KB (+812 KB), a escalones (+170 KB hasta el minuto 6, +60 en el 16, +60 en el 31, +200 en el 41, +270 en el 46) y quietos en los últimos 15 min (8.256 → 8.228). Handles estables en 219.
   - CPU media: 1,90 M ciclos/s (el P3 con la misma mezcla: 2,07 M).
-  - **Pregunta abierta: no se puede afirmar ni descartar una fuga.** El patrón a escalones es el mismo que en el P3 y coincide con un montón que crece por fragmentación y se estabiliza, pero 1 h no basta. El recorte del conjunto de trabajo no lo descarta: las páginas de una fuga tampoco se tocan. Ver `docs/PROXIMOS-PASOS.md`.
+  - **Resuelta el 23-12-2026: es fragmentación, no una fuga (ver la prueba de 3 h, al final).** Lo que se escribió entonces: no se puede afirmar ni descartar una fuga. El patrón a escalones es el mismo que en el P3 y coincide con un montón que crece por fragmentación y se estabiliza, pero 1 h no basta. El recorte del conjunto de trabajo no lo descarta: las páginas de una fuga tampoco se tocan. Ver `docs/PROXIMOS-PASOS.md`.
 - Sin medir todavía: monitor donde aparece el panel y escalado 125/150 %.
 
 Prototipo 6 (instalar paquetes `.hwidget`: crate `zip`, proceso hijo `--install`, «Instalar widget…» en la bandeja), build release, 96 ppp, Windows 11, 18-12-2026. Tanda alterna main (`c3c79f4`, mismo código que el P5) / P6, 1 reloj + 1 monitor, conjunto de trabajo privado a los 60 s:
@@ -232,5 +232,16 @@ Fondo de color (`panel` por copia en `escritorio.json`), build release, 96 ppp, 
 - La rama con los 7 en color liso: 6.576 y 6.656 KB (**−1,6 MB** frente al cristal: no se guarda la capa de fondo de cada ventana). CPU: 2,46 y 2,24 M ciclos/s.
 - En bytes privados, 10.380–10.784 KB con cristal: la cifra de 11,5 MB que se anotó ese día en `docs/PROXIMOS-PASOS.md` encaja con los bytes privados, no con el conjunto de trabajo privado.
 - Binario: 1.100.288 B. Studio: 686.080 B, con los dibujos del mejiro. Sin dependencias nuevas.
+
+Prueba de 3 h y diagnóstico del montón (build release, 96 ppp, Windows 11, Wallpaper Engine, 23-12-2026), que responden a la pregunta abierta del P5:
+- 2 relojes + 1 monitor (código del commit `7f07621`, compilado aparte sin la instancia única), 180 min. Conjunto de trabajo privado: 4.828 KB en el minuto 1 y 4.272 en el 180 (entre 3.512 y 5.952). Bytes privados: 6.676 → 11.376 (1 h) → 13.004 (2 h) → 13.416 KB (3 h; +116 KB en los últimos 40 min). Handles 200–202 y GDI 19, estables. CPU media: 2,50 M ciclos/s.
+- El Harusaka instalado del usuario, en uso normal a la vez: bytes privados de 11.988 a 19.040 KB, quietos los últimos 75 min; conjunto de trabajo privado, 5.528 KB al final, con un máximo de 10.872.
+- Diagnóstico: cuatro copias del código de la 0.15.0 que recorren su montón (`HeapWalk`) cada 20 s, durante 21 min. En uso / libre, en KB, a los 20 s y al final:
+  - 2 relojes + 1 monitor: 2.364 / 623 → 2.344 / 1.799.
+  - 20 relojes (unas 3 h de repintados de 2 relojes): 3.538 / 967 → 3.520 / 2.615, sin subir desde el minuto 10.
+  - 1 reloj + 8 monitores: 3.290 / 1.031 → 3.289 / 2.896.
+  - 2 relojes + 1 monitor capturando el fondo cada segundo (más de 1.000 capturas): 3.159 / 1.328 → 3.159 / 3.276.
+- **Conclusión: repintar, leer el sistema y capturar el fondo no tienen fuga.** Lo que está en uso no crece, ni en KB ni en número de bloques; crecen los huecos libres del montón (fragmentación), que Windows amplía en bloques cada vez mayores (1, 2, 4, 8 MB). Por eso los bytes privados suben a escalones sin que suba el conjunto de trabajo. Sin probar así: música, red, notas y el buscador.
+- Lección: los bytes privados no distinguen una fuga de la fragmentación. Se distingue recorriendo el montón y comparando los bloques en uso.
 
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
