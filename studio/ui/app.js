@@ -8,10 +8,9 @@ let state = null;      // último estado de Harusaka
 let memory = null;     // su memoria (conjunto de trabajo privado, bytes)
 let official = new Set();  // carpetas de los widgets oficiales, comprobados por Studio
 let offline = false;
-let selected = null;   // { copy, widget } elegido en «Mis widgets»
+let selected = null;   // { copy, widget } elegido en «Escritorio»
 let pending = null;    // copia que se espera tras «Añadir»: { widget, copy, ask }
 let ask = null;        // copia a la que se pregunta la ciudad: { copy, widget }
-let filter = "all";
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
@@ -57,10 +56,12 @@ function noResults(clear) {
     el("button", { class: "btn", text: "Ver todos", onclick: clear }));
 }
 
-// Quita la búsqueda y el filtro de una página.
-function clearFilters(search, filters) {
-  $(search).value = "";
-  document.querySelector(`#${filters} [data-filter="all"]`).click();
+// Quita la búsqueda y los filtros, y enseña todos los widgets.
+function clearFilters() {
+  $("widget-search").value = "";
+  filters.clear();
+  view = "all";
+  render();
 }
 
 // --- Etiquetas: clase y sello ------------------------------------------------
@@ -112,15 +113,6 @@ function authorLine(w, isOfficial) {
   return w.author ? el("div", { class: "card-sub", text: `De ${w.author}` + (w.license ? ` · ${w.license}` : "") }) : null;
 }
 
-// Los filtros que comparten «Explorar» e «Instalados».
-function passes(f, w, isOfficial, isAction) {
-  if (f === "official") return isOfficial;
-  if (f === "basic" || f === "net") return kindOf(w) === f;
-  if (f === "desk") return !isAction;
-  if (f === "action") return isAction;
-  return true;
-}
-
 // --- Lo que llama Studio (Rust) ---------------------------------------------
 
 window.hk = {
@@ -149,25 +141,23 @@ window.hk = {
   error(msg) {
     $("status").textContent = msg;
   },
-  // Desde el menú de un widget: enseñar esa copia en «Mis widgets».
+  // Desde el menú de un widget: enseñar esa copia en «Escritorio».
   focus(f) {
     // Una página (p. ej. «Actualizar widgets…» de la bandeja).
     if (f.page) {
-      if (location.hash !== "#" + f.page) location.hash = "#" + f.page;
-      else render();
+      go(f.page);
       return;
     }
     selected = { copy: f.copy, widget: f.widget };
     ask = null;
-    if (location.hash !== "#mis") location.hash = "#mis";
-    else render();
+    go("escritorio");
   },
   // Las zonas horarias de Windows, para el buscador de zonas.
   zones(list) {
     zones = list;
     const a = document.activeElement;
     if (a?.classList.contains("city") && $("panel").contains(a)) a.dispatchEvent(new Event("zones"));
-    else if (page() === "mis") renderPanel();
+    else if (page() === "escritorio") renderPanel();
   },
 };
 
@@ -175,12 +165,24 @@ let zones = null;  // [{ id, display }] de Windows, al pedirlas la primera vez
 
 // --- Páginas ----------------------------------------------------------------
 
-const PAGES = ["explorar", "instalados", "mis", "ajustes"];
+const PAGES = ["escritorio", "widgets", "ajustes"];
+// Los nombres de antes. «instalados» es lo que pide Harusaka desde el aviso
+// de versiones nuevas de la bandeja.
+const OLD_PAGES = { mis: "escritorio", explorar: "widgets", instalados: "widgets", galeria: "widgets" };
 
 function page() {
   const p = location.hash.slice(1);
-  if (p === "galeria") return "instalados";  // el nombre de antes
-  return PAGES.includes(p) ? p : "mis";
+  return PAGES.includes(p) ? p : "escritorio";
+}
+
+// Va a una página, también por su nombre de antes. En «Widgets», `v` es la
+// vista (ver VIEWS).
+function go(p, v) {
+  if (p === "instalados") v = withUpdates().length ? "new" : "mine";
+  if (v) view = v;
+  const hash = "#" + (OLD_PAGES[p] ?? p);
+  if (location.hash !== hash) location.hash = hash;
+  else render();
 }
 
 function render() {
@@ -199,9 +201,8 @@ function render() {
   $("nav-updates").hidden = updates === 0;
   $("nav-updates").textContent = String(updates);
   $("nav-updates").title = updates === 1 ? "Un widget tiene versión nueva" : `${updates} widgets tienen versión nueva`;
-  if (current === "explorar") renderExplore();
-  if (current === "instalados") renderGallery();
-  if (current === "mis") renderMine();
+  if (current === "widgets") renderWidgets();
+  if (current === "escritorio") renderDesktop();
   if (current === "ajustes") renderSettings();
 }
 
@@ -221,15 +222,18 @@ function renderStatus() {
   s.append(el("br"), "Studio no gasta nada cerrado.");
 }
 
-// --- Explorar -----------------------------------------------------------------
+// --- Widgets --------------------------------------------------------------------
 
-// El catálogo de la comunidad. Lo descarga Studio (Rust) al abrir la página
-// por primera vez; las vistas previas llegan por «explore/<id>.png».
+// El catálogo de la comunidad. Lo descarga Studio (Rust) la primera vez que se
+// ven todos los widgets; las vistas previas llegan por «explore/<id>.png».
 const CATALOG_REPO = "https://github.com/darieeldl/harusaka-widgets";
 let catalog = null;         // { widgets }
 let catalogError = null;    // texto, si no se pudo cargar
 let catalogLoading = false;
-let exploreFilter = "all";
+// Qué se ve: todos, los instalados o los que tienen versión nueva.
+const VIEWS = [["all", "Todos"], ["mine", "Instalados"], ["new", "Con versión nueva"]];
+let view = "all";
+const filters = new Set();  // «Más votados», «Oficiales» y «Sin internet», a la vez
 const getting = new Set();  // id que se están descargando o instalando
 const getErrors = {};       // id → error de la última instalación
 
@@ -244,12 +248,12 @@ Object.assign(window.hk, {
   catalog(c) {
     catalog = c;
     catalogLoading = false;
-    if (page() === "explorar") render();
+    if (page() === "widgets") render();
   },
   catalogError(msg) {
     catalogError = msg;
     catalogLoading = false;
-    if (page() === "explorar") render();
+    if (page() === "widgets") render();
   },
   // Terminó una instalación (instalada, cancelada en la confirmación o con
   // un error). Si se instaló, Harusaka recarga y llega un estado nuevo.
@@ -273,108 +277,166 @@ function newer(a, b) {
 const officialId = (id) => id.startsWith("dev.harusaka.");
 const installedOf = (id) => state?.widgets.find((w) => w.id === id);
 
-function exploreEmpty(...content) {
-  const box = $("explore-empty");
-  box.replaceChildren(...content);
-  box.hidden = content.length === 0;
+// Una lista con los del catálogo y los instalados, sin repetir: `cat` es su
+// entrada del catálogo y `have`, el instalado (una de las dos puede faltar).
+// Primero los que tienen versión nueva; luego, el orden del catálogo, y al
+// final los instalados que no están en él.
+function allWidgets() {
+  const list = (catalog?.widgets ?? []).map((cat) => ({ cat, have: installedOf(cat.id) }));
+  const known = new Set(list.map((x) => x.have?.folder));
+  for (const have of state.widgets) if (!known.has(have.folder)) list.push({ cat: null, have });
+  // La portada de cada tarjeta es siempre la misma, aunque se filtre.
+  list.forEach((x, i) => {
+    x.art = i % 4;
+    x.newer = x.have?.newer || (x.have && x.cat && newer(x.cat.version, x.have.version) ? x.cat.version : null);
+  });
+  return list.sort((a, b) => !!b.newer - !!a.newer);
 }
 
-function renderExplore() {
-  if (!catalog && !catalogError) loadCatalog();
-  const grid = $("explore");
-  grid.replaceChildren();
-  if (!catalog) {
-    $("explore-art").replaceChildren();
-    if (catalogError) {
-      exploreEmpty(birdNote("duerme", "No se pudo cargar el catálogo", `${catalogError[0].toLocaleUpperCase("es")}${catalogError.slice(1)}.`,
-        el("button", { class: "btn", text: "Reintentar", onclick: () => { loadCatalog(); render(); } })));
-    } else {
-      exploreEmpty(el("p", { text: "Cargando el catálogo…" }));
-    }
+function renderViews(list) {
+  const counts = { all: 0, mine: state.widgets.length, new: list.filter((x) => x.newer).length };
+  $("views").replaceChildren(...VIEWS.filter(([id]) => id !== "new" || counts.new || view === "new").map(([id, name]) => {
+    const b = el("button", { id: "view-" + id, "aria-pressed": id === view ? "true" : "false", onclick: () => { view = id; allUpdated = false; render(); $("view-" + id)?.focus(); } }, name);
+    if (counts[id]) b.append(" ", el("span", { class: "n", text: String(counts[id]) }));
+    return b;
+  }));
+  for (const b of document.querySelectorAll("#filters .chip")) {
+    b.setAttribute("aria-pressed", filters.has(b.dataset.filter) ? "true" : "false");
+  }
+}
+
+// El estado del catálogo, sin tapar los widgets instalados.
+function renderCatalogNote() {
+  const box = $("catalog-note");
+  box.replaceChildren();
+  box.hidden = view !== "all" || !!catalog;
+  if (box.hidden) return;
+  if (!catalogError) {
+    box.append("Cargando el catálogo…");
     return;
   }
-  const list = catalog.widgets;
-  // En la portada, el primero que aún no tienes (o el primero).
-  const featured = list.find((w) => w.preview && !installedOf(w.id)) || list.find((w) => w.preview);
-  $("explore-art").replaceChildren(...(featured ? [explorePreview(featured)] : []));
-
-  const q = fold($("explore-search").value.trim());
-  let shown = 0;
-  // «Más votados»: todos, de más a menos votos (a igualdad, el orden del índice).
-  const order = exploreFilter === "top" ? [...list].sort((a, b) => b.votes - a.votes) : list;
-  order.forEach((w) => {
-    const i = list.indexOf(w);
-    const have = installedOf(w.id);
-    if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
-    if (!passes(exploreFilter, w, officialId(w.id), w.action)) return;
-    if (exploreFilter === "new" && have) return;
-    shown++;
-    grid.append(exploreCard(w, have, i));
-  });
-  if (!list.length) exploreEmpty(el("p", { text: "El catálogo todavía está vacío." }));
-  else if (!shown) exploreEmpty(noResults(() => clearFilters("explore-search", "explore-filters")));
-  else exploreEmpty();
+  box.append(
+    el("span", { text: `No se pudo cargar el catálogo: ${catalogError}. Aquí solo están los instalados.` }),
+    el("button", { class: "btn small", text: "Reintentar", onclick: () => { loadCatalog(); render(); } }));
 }
 
-function explorePreview(w) {
-  if (!w.preview) return el("span", { class: "noart", text: w.name });
-  const img = el("img", { src: "explore/" + encodeURIComponent(w.id) + ".png", alt: "", loading: "lazy" });
-  img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: w.name })));
+function renderWidgets() {
+  if (view === "all" && !catalog && !catalogError) loadCatalog();
+  const list = allWidgets();
+  renderViews(list);
+  renderUpdates();
+  renderCatalogNote();
+  $("publish").hidden = view !== "all" || !catalog;
+
+  const q = fold($("widget-search").value.trim());
+  const shown = list.filter(({ cat, have, newer }) => {
+    const w = have ?? cat;
+    if (view === "mine" && !have) return false;
+    if (view === "new" && !newer) return false;
+    if (filters.has("official") && !isOfficial(cat, have)) return false;
+    if (filters.has("basic") && kindOf(w) !== "basic") return false;
+    return !q || [w.name, w.description, w.author].some((t) => t && fold(t).includes(q));
+  });
+  if (filters.has("top")) shown.sort((a, b) => (b.cat?.votes ?? 0) - (a.cat?.votes ?? 0));
+  $("widgets").replaceChildren(...shown.map(widgetCard));
+
+  const empty = $("widgets-empty");
+  empty.replaceChildren();
+  empty.hidden = shown.length > 0;
+  if (shown.length) return;
+  const filtered = q || filters.size;
+  if (view === "new" && !filtered) {
+    if (!allUpdated) empty.append(birdNote("celebra", "Todo al día", "Tus widgets ya tienen la última versión."));
+  } else if (view === "mine" && !state.widgets.length) empty.append(noWidgets());
+  else if (view === "all" && !catalog && !filtered) {
+    // Sin nada instalado y sin catálogo: el aviso de arriba ya dice por qué.
+    if (catalogError) empty.append(bird("duerme"));
+  } else empty.append(noResults(clearFilters));
+}
+
+// El sello. De uno instalado lo comprueba Studio; de uno del catálogo basta
+// su `id`, que está reservado.
+const isOfficial = (cat, have) => (have ? official.has(have.folder) : officialId(cat.id));
+
+function widgetArt(cat, have) {
+  if (have) return preview(have);
+  if (!cat.preview) return el("span", { class: "noart", text: cat.name });
+  const img = el("img", { src: "explore/" + encodeURIComponent(cat.id) + ".png", alt: "", loading: "lazy" });
+  img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: cat.name })));
   return img;
 }
 
-function exploreCard(w, have, i) {
+// Dónde está: en el escritorio, con su atajo o sin instalar.
+function whereText(have) {
+  if (!have) return "Sin instalar";
+  if (isQuick(have)) return "Atajo: " + have.hotkey;
+  const n = copiesOf(have.folder).length;
+  return n === 0 ? "Instalado" : n === 1 ? "En el escritorio" : `${n} en el escritorio`;
+}
+
+function widgetCard({ cat, have, newer, art }) {
+  const w = have ?? cat;
   const busy = getting.has(w.id);
-  const update = have && newer(w.version, have.version);
-  let button;
-  if (busy) {
-    button = el("button", { class: "btn small", text: "Instalando…", disabled: true });
-  } else if (have && !update) {
-    button = el("span", { class: "installed", text: "Instalado", title: `Versión ${have.version}` });
-  } else {
-    button = el("button", {
-      class: "btn small primary",
-      text: update ? "Actualizar" : "Instalar",
-      title: update ? `De la ${have.version} a la ${w.version}` : `Versión ${w.version}`,
+  const buttons = [];
+  if (!have) {
+    buttons.push(el("button", {
+      class: "btn small primary", text: busy ? "Instalando…" : "Instalar", disabled: busy, title: `Versión ${cat.version}`,
       onclick: () => {
-        getting.add(w.id);
-        delete getErrors[w.id];
-        send({ cmd: "get", id: w.id });
+        getting.add(cat.id);
+        delete getErrors[cat.id];
+        send({ cmd: "get", id: cat.id });
         render();
       },
-    });
+    }));
+  } else {
+    if (!isQuick(have)) {
+      buttons.push(el("button", {
+        class: "btn small", text: "Añadir", title: "Añadir otra copia al escritorio", onclick: () => addCopy(have.folder, null),
+      }));
+    }
+    if (newer) {
+      buttons.push(el("button", {
+        class: "btn small primary", text: busy ? "Actualizando…" : "Actualizar", disabled: busy, title: `De la ${have.version} a la ${newer}`,
+        onclick: () => { updateWidget(have); render(); },
+      }));
+    }
   }
 
+  const link = (text, title, onclick) => el("button", { class: "link", text, title, onclick });
+  const open = (url) => () => send({ cmd: "open", url });
   const links = [];
-  if (w.homepage) links.push(el("button", { class: "link", text: "Página del widget", title: w.homepage, onclick: () => send({ cmd: "open", url: w.homepage }) }));
-  if (w.source) links.push(el("button", { class: "link", text: "Ver en el catálogo", title: w.source, onclick: () => send({ cmd: "open", url: w.source }) }));
+  const homepage = have?.homepage || cat?.homepage;
+  if (homepage) links.push(link("Página del widget", homepage, open(homepage)));
+  if (cat?.source) links.push(link("Código", cat.source, open(cat.source)));
   // Comentarios y votos: un hilo de GitHub Discussions, en el navegador.
-  if (w.discussion) links.push(el("button", { class: "link", text: "Opiniones", title: "Comentarios y valoraciones en GitHub", onclick: () => send({ cmd: "open", url: w.discussion }) }));
+  if (cat?.discussion) links.push(link("Opiniones", "Comentarios y valoraciones en GitHub", open(cat.discussion)));
+  if (have?.removable) links.push(link("Quitar…", null, () => confirmUninstall(have)));
 
-  return el("article", { class: "card" },
-    el("div", { class: "card-art alt" + (i % 4) }, explorePreview(w)),
+  const votes = cat?.votes ?? 0;
+  return el("article", { class: "card" + (newer ? " has-update" : "") },
+    el("div", { class: "card-art alt" + art },
+      newer ? el("span", { class: "new-badge", text: "Versión nueva" }) : null,
+      widgetArt(cat, have)),
     el("div", { class: "card-body" },
-      el("div", { class: "card-info" },
+      el("div", { class: "card-title" },
+        el("h3", { text: w.name, title: w.name }),
         // Los votos (⬆) de su hilo en GitHub; sin votos, nada (ni «0»).
-        w.votes > 0
-          ? el("div", { class: "card-title" },
-              el("h3", { text: w.name }),
-              el("span", { class: "votes", text: String(w.votes), title: `${w.votes} ${w.votes === 1 ? "voto" : "votos"} en GitHub` }))
-          : el("h3", { text: w.name }),
-        w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
-        authorLine(w, officialId(w.id)),
-        el("div", { class: "card-sub", text: w.action ? "Acceso rápido, con su atajo de teclado" : "Para el escritorio" })),
-      button),
-    kindLine(w),
-    getErrors[w.id] ? el("div", { class: "card-error", text: "No se pudo instalar: " + getErrors[w.id] }) : null,
+        votes > 0 ? el("span", { class: "votes", text: String(votes), title: `${votes} ${votes === 1 ? "voto" : "votos"} en GitHub` }) : null),
+      w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
+      authorLine(w, isOfficial(cat, have)),
+      kindLine(w)),
+    getErrors[w.id] ? el("div", { class: "card-error", text: `No se pudo ${have ? "actualizar" : "instalar"}: ${getErrors[w.id]}` }) : null,
+    el("div", { class: "card-actions" },
+      el("span", { class: "card-where", text: whereText(have) }),
+      ...buttons),
     links.length ? el("div", { class: "card-foot" }, ...links) : null);
 }
 
-// --- Instalados ----------------------------------------------------------------
-
 // Widgets instalados con una versión más nueva en el catálogo (lo sabe
 // Harusaka, que lo comprueba una vez al día: ver src/update.rs).
-const withUpdates = () => state ? state.widgets.filter((w) => w.newer) : [];
+function withUpdates() {
+  return state ? state.widgets.filter((w) => w.newer) : [];
+}
 
 // Widgets que se están actualizando desde esta página, y si ya han acabado
 // todos: entonces el mejiro lo celebra, hasta cambiar de página.
@@ -405,99 +467,31 @@ function updateWidget(w) {
   send({ cmd: "get", id: w.id });
 }
 
+// Al acabar de actualizar, el mejiro lo celebra. Con versiones nuevas y en su
+// vista, qué pasa con las copias y el botón para actualizarlas todas.
 function renderUpdates() {
   const box = $("updates");
-  const list = withUpdates();
+  const list = allWidgets().filter((x) => x.newer).map((x) => x.have);
   const done = !list.length && allUpdated;
-  box.hidden = !list.length && !done;
+  box.hidden = !done && (!list.length || view !== "new");
   box.classList.toggle("done", done);
   box.replaceChildren();
+  if (box.hidden) return;
   if (done) {
     box.append(bird("celebra"), el("div", {},
       el("h2", { text: "Todo al día" }),
       el("p", { text: "Tus widgets ya tienen la última versión." })));
+    return;
   }
-  if (!list.length) return;
   const busy = list.every((w) => getting.has(w.id));
-  box.append(
-    el("div", { class: "updates-head" },
-      el("div", {},
-        el("div", { class: "eyebrow", text: "Versiones nuevas" }),
-        el("h2", { text: list.length === 1 ? "Hay una versión nueva de un widget" : `Hay versiones nuevas de ${list.length} widgets` }),
-        el("p", { text: "Tus copias en el escritorio y sus ajustes se quedan como están. Si una versión nueva quiere conectarse a otro sitio de internet, Harusaka te preguntará antes." })),
-      el("button", {
-        class: "btn primary",
-        text: busy ? "Actualizando…" : (list.length === 1 ? "Actualizar" : "Actualizar todos"),
-        disabled: busy,
-        onclick: () => { list.forEach(updateWidget); render(); },
-      })),
-    ...list.map((w) => el("div", { class: "update-row" },
-      el("span", { class: "update-name", text: w.name }),
-      el("span", { class: "update-ver", text: `${w.version} → ${w.newer}` }),
-      getErrors[w.id]
-        ? el("span", { class: "update-error", text: "No se pudo actualizar: " + getErrors[w.id] })
-        : el("span", { class: "update-state", text: getting.has(w.id) ? "Actualizando…" : "" }))));
-}
-
-function renderGallery() {
-  renderUpdates();
-  const q = fold($("gallery-search").value.trim());
-  const grid = $("gallery");
-  grid.replaceChildren();
-  const featured = state.widgets.find((w) => w.network.length) || state.widgets[0];
-  $("featured-art").replaceChildren(...(featured ? [preview(featured)] : []));
-  let shown = 0;
-  state.widgets.forEach((w, i) => {
-    if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
-    if (!passes(filter, w, official.has(w.folder), isQuick(w))) return;
-    shown++;
-    let where = w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`;
-    if (isQuick(w)) where = "Atajo: " + w.hotkey;
-    else if (w.hotkey) where += " · Atajo: " + w.hotkey;
-    const add = isQuick(w) ? null : el("button", {
-      class: "btn small",
-      text: "Añadir",
-      title: "Añadir otra copia al escritorio",
-      onclick: () => addCopy(w.folder, null),
-    });
-    const remove = w.removable ? el("button", {
-      class: "link",
-      text: "Quitar…",
-      onclick: () => confirmUninstall(w),
-    }) : null;
-    const update = w.newer ? el("button", {
-      class: "btn small primary",
-      text: getting.has(w.id) ? "Actualizando…" : `Actualizar a ${w.newer}`,
-      disabled: getting.has(w.id),
-      onclick: () => { updateWidget(w); render(); },
-    }) : null;
-    grid.append(el("article", { class: "card" + (w.newer ? " has-update" : "") },
-      el("div", { class: "card-art alt" + (i % 4) },
-        w.newer ? el("span", { class: "new-badge", text: "Versión nueva" }) : null,
-        preview(w)),
-      el("div", { class: "card-body" },
-        el("div", { class: "card-info" },
-          el("h3", { text: w.name }),
-          w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
-          // El crédito del autor, siempre visible (con la licencia, si la declara).
-          authorLine(w, official.has(w.folder)),
-          el("div", { class: "card-sub", text: where })),
-        add),
-      kindLine(w),
-      update ? el("div", { class: "card-update" }, update) : null,
-      remove || w.homepage ? el("div", { class: "card-foot" },
-        w.homepage ? el("button", {
-          class: "link",
-          text: "Página del widget",
-          title: w.homepage,
-          onclick: () => send({ cmd: "open", url: w.homepage }),
-        }) : null,
-        remove) : null));
-  });
-  const empty = $("gallery-empty");
-  empty.hidden = shown > 0;
-  if (!state.widgets.length) empty.replaceChildren(noWidgets());
-  else if (!shown) empty.replaceChildren(noResults(() => clearFilters("gallery-search", "filters")));
+  box.append(el("div", { class: "updates-head" },
+    el("p", { text: "Tus copias en el escritorio y sus ajustes se quedan como están. Si una versión nueva quiere conectarse a otro sitio de internet, Harusaka te preguntará antes." }),
+    list.length > 1 ? el("button", {
+      class: "btn primary",
+      text: busy ? "Actualizando…" : "Actualizar todos",
+      disabled: busy,
+      onclick: () => { list.forEach(updateWidget); render(); },
+    }) : null));
 }
 
 function addCopy(folder, anchor) {
@@ -509,14 +503,14 @@ function addCopy(folder, anchor) {
   const hasPlace = w.settings.some((s) => s.type === "place");
   pending = { widget: folder, copy: after + 1, ask: hasPlace };
   send({ cmd: "add", widget: folder, copy: after });
-  location.hash = "#mis";
+  go("escritorio");
 }
 
 function confirmUninstall(w) {
   const copies = w.copies > 1 ? ` Desaparecerán sus ${w.copies} copias del escritorio.` : "";
   confirmDialog(
     `¿Quitar «${w.name}»?`,
-    `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo ${official.has(w.folder) ? "desde Explorar" : "desde Explorar, si está allí, o desde su archivo .hwidget"}.` +
+    `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo ${official.has(w.folder) ? "desde Widgets" : "desde Widgets, si está en el catálogo, o desde su archivo .hwidget"}.` +
       (w.note ? "\nLo que has escrito en tus notas se guarda: vuelve si lo instalas otra vez." : ""),
     "Quitar widget",
     () => {
@@ -525,11 +519,11 @@ function confirmUninstall(w) {
     });
 }
 
-// --- Mis widgets -----------------------------------------------------------
+// --- Escritorio -----------------------------------------------------------
 
 // Sin ningún widget instalado.
-const noWidgets = () => birdNote("rama", "Todavía no tienes widgets", "Elige el primero en Explorar: se instala con un clic.",
-  el("a", { class: "btn primary", href: "#explorar", text: "Ir a Explorar" }));
+const noWidgets = () => birdNote("rama", "Todavía no tienes widgets", "Elige el primero: se instala con un clic.",
+  el("button", { class: "btn primary", text: "Ver widgets", onclick: () => go("widgets", "all") }));
 
 // La bienvenida sale una vez, hasta pulsar «Entendido». Lo recuerda la propia
 // página (en la carpeta de Studio); si no puede, no la enseña.
@@ -537,7 +531,7 @@ function greeted() {
   try { return localStorage.getItem("saludo") !== null; } catch { return true; }
 }
 
-function renderMine() {
+function renderDesktop() {
   const none = !state.widgets.length;
   $("hello").hidden = none || greeted();
   $("mis-body").hidden = none;
@@ -707,7 +701,7 @@ function renderPanel() {
   const c = selected && state.copies.find((x) => x.copy === selected.copy && x.widget === selected.widget);
   const w = c && widgetOf(c.widget);
   if (!w) {
-    panel.append(el("div", { class: "note", text: "No hay widgets en el escritorio. Añade uno desde Instalados o Explorar." }));
+    panel.append(el("div", { class: "note", text: "No hay widgets en el escritorio. Añade uno desde Widgets." }));
     return;
   }
   const copies = copiesOf(w.folder);
@@ -1154,7 +1148,6 @@ function renderColor() {
 
 function renderSettings() {
   renderColor();
-  $("lock2").checked = state.locked;
   $("autostart").checked = !!state.autostart;
   $("dir").textContent = state.dir ?? "—";
   $("open-dir").disabled = !state.dir;
@@ -1217,7 +1210,7 @@ function stopCapture() {
 function refreshHotkeys() {
   if (!state) return;
   if (page() === "ajustes") renderHotkeys();
-  if (page() === "mis") renderPanel();
+  if (page() === "escritorio") renderPanel();
 }
 
 // El botón del atajo de `w`, con «Restablecer» y la línea de ayuda.
@@ -1389,28 +1382,14 @@ window.addEventListener("DOMContentLoaded", () => {
     if (u?.newer) send({ cmd: "open", url: RELEASES_URL });
     else send({ cmd: "check-update" });
   });
-  for (const id of ["lock", "lock2"]) {
-    $(id).addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
-  }
-  $("gallery-search").addEventListener("input", renderGallery);
-  $("explore-search").addEventListener("input", renderExplore);
+  $("lock").addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
+  $("add-widget").addEventListener("click", (e) => { e.preventDefault(); go("widgets", "mine"); });
+  $("widget-search").addEventListener("input", renderWidgets);
   $("propose").addEventListener("click", () => send({ cmd: "open", url: CATALOG_REPO + "#proponer-un-widget" }));
-  for (const b of document.querySelectorAll("#explore-filters .chip")) {
-    b.addEventListener("click", () => {
-      exploreFilter = b.dataset.filter;
-      for (const o of document.querySelectorAll("#explore-filters .chip")) {
-        o.setAttribute("aria-pressed", o === b ? "true" : "false");
-      }
-      renderExplore();
-    });
-  }
   for (const b of document.querySelectorAll("#filters .chip")) {
     b.addEventListener("click", () => {
-      filter = b.dataset.filter;
-      for (const o of document.querySelectorAll("#filters .chip")) {
-        o.setAttribute("aria-pressed", o === b ? "true" : "false");
-      }
-      renderGallery();
+      if (!filters.delete(b.dataset.filter)) filters.add(b.dataset.filter);
+      renderWidgets();
     });
   }
   // Sin el menú del navegador, salvo en los campos de texto.

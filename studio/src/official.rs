@@ -1,4 +1,4 @@
-//! El sello «Oficial» de «Instalados».
+//! El sello «Oficial» de los widgets instalados.
 //!
 //! El `id` lo escribe el autor, así que un paquete cualquiera podría decir
 //! que es `dev.harusaka.clock`. Por eso no basta: Studio lleva dentro los
@@ -7,7 +7,7 @@
 //! idénticos. Sin internet. Una versión anterior (o una más nueva que este
 //! Studio) sale sin sello, nunca al revés.
 //!
-//! En «Explorar» no hace falta: el catálogo no admite un `id` de
+//! En los del catálogo no hace falta: el catálogo no admite un `id` de
 //! `dev.harusaka.` de otro autor.
 
 use std::path::Path;

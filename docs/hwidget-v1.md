@@ -352,8 +352,12 @@ de que el componente es desconocido y pide actualizar Harusaka).
   su celda; cada fila mide lo que su hijo más alto, con 8 px entre filas.
   Como `bar`, ocupa todo el ancho: no puede ir dentro de `row` ni de otro
   `grid`, y dentro de una celda no caben `bar`, `grid` ni `calendar`. Un
-  texto más ancho que su celda no se recorta: elige textos cortos o menos
-  columnas.
+  texto más ancho que su celda acaba en «…» si va directo o dentro de un
+  `column`; dentro de un `row` no se recorta: elige textos cortos o menos
+  columnas. (Antes de Harusaka 0.16.0 no se recortaba en ningún caso.)
+- `align` de `grid` (opcional, desde Harusaka 0.16.0): `"center"` (por
+  defecto) o `"start"`, que pone cada hijo a la izquierda de su celda. Un motor
+  anterior lo ignora y los centra.
 - `calendar` dibuja el mes de la fecha de una fuente `time` (`source`,
   obligatorio; con su zona, si la tiene, §4): una fila con los días de la
   semana y debajo las semanas, en 7 columnas de todo el ancho y filas de
@@ -363,6 +367,18 @@ de que el componente es desconocido y pide actualizar Harusaka).
   para 6 (7 filas, 168 px). Cambia solo al cambiar el día, así que un
   `every` de `1m` basta. El mes y el año, como título, van en un `text` con
   `{{hoy.month_name}}` y `{{hoy.year}}`.
+
+### `divider`
+
+Desde Harusaka 0.16.0 (un añadido al formato 1, §8: un motor anterior avisa
+de que el componente es desconocido y pide actualizar Harusaka).
+
+```json
+{ "type": "divider" }
+```
+
+Una línea fina y tenue para separar partes de un widget. Ocupa todo el ancho,
+como `bar`: no puede ir dentro de `row` ni de `grid`. No tiene opciones.
 
 ### `note`
 
@@ -523,7 +539,7 @@ cuando vence alguna.
 
 | Proveedor   | Campos                                                                      | Intervalo mínimo |
 |-------------|-----------------------------------------------------------------------------|------------------|
-| `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows). Desde Harusaka 0.11.0: `day` (1–31), `month` (1–12), `year`, `month_name` y `weekday` (nombres del mes y del día, en el idioma de Windows y con mayúscula inicial). | 1 s |
+| `time`      | `hh` (00–23), `mm`, `ss`, `date_long` (fecha larga según el formato regional de Windows). Desde Harusaka 0.11.0: `day` (1–31), `month` (1–12), `year`, `month_name` y `weekday` (nombres del mes y del día, en el idioma de Windows y con mayúscula inicial). Desde Harusaka 0.16.0: `diff`, con una zona, lo que va por delante o por detrás de la hora del equipo (`+8 h`, `−3:30 h`, `+10 h · mañana`, `misma hora`); sin zona, vacío. | 1 s |
 | `system`    | `cpu`\* (CPU total, %), `mem`\* (memoria física usada, %), `mem_mb` (memoria usada, MB), `disk_free`\* (espacio libre en C:, %). Desde Harusaka 0.11.0: `battery`\* (carga de la batería, %), `battery_min` (minutos que le quedan), `plugged` (1 si está enchufado, 0 si no), `charging` (1 si está cargando, 0 si no), `net_down` y `net_up` (velocidad de bajada y de subida, KB/s). | 1 s |
 | `http-json` | Los que declara la fuente en `fields`: rutas dentro del JSON que devuelve una URL `https://`. Requiere permiso (§6). Ver §4.1. | 5 min |
 | `media`     | Desde Harusaka 0.11.0: la música que suena (la sesión que enseña el panel de volumen de Windows: Spotify, el navegador, el reproductor…): `title`, `artist`, `album`, `playing` (1 si está sonando, 0 si no) y `active` (1 si alguna app tiene una sesión, aunque esté en pausa). | por evento |
@@ -660,8 +676,9 @@ widget pueden mostrar ciudades distintas.
     `label` y los mismos campos de texto (hasta 8, de hasta 64 caracteres);
     sus campos son `label` y esos. Se elige en el menú del widget (clic
     derecho) o en Studio.
-  - `zone`: una zona horaria, para la fuente `time` (§4). `default` solo
-    puede ser `"local"` (la hora del equipo). Campos `name` (lo que se
+  - `zone`: una zona horaria, para la fuente `time` (§4). `default` es
+    `"local"` (la hora del equipo) o, desde Harusaka 0.16.0, una zona:
+    `{ "id": "Tokyo Standard Time", "name": "Tokio" }`. Campos `name` (lo que se
     enseña: «Lima», o «Hora local» con la del equipo) e `id` (la clave de
     Windows, p. ej. `SA Pacific Standard Time`). Se elige en Studio,
     buscando por ciudad o por desfase («UTC+01»); el menú del widget

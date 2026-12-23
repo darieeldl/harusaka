@@ -862,6 +862,7 @@ impl App {
                 Node::Column(_)
                 | Node::Row(_)
                 | Node::Grid { .. }
+                | Node::Divider
                 | Node::Input { .. }
                 | Node::List { .. } => {}
                 Node::Note { placeholder, h } => {

@@ -10,7 +10,7 @@
 //! Lo único que hace Studio por su cuenta es lo que no toca el escritorio:
 //! abrir el instalador de paquetes, la carpeta de widgets o un enlace,
 //! buscar ciudades (la página, en el buscador de Open-Meteo) y descargar el
-//! catálogo de «Explorar» (ver `explore`), cuyos paquetes instala el
+//! catálogo de «Widgets» (ver `explore`), cuyos paquetes instala el
 //! instalador de siempre.
 
 #![windows_subsystem = "windows"]
@@ -69,7 +69,7 @@ const CHANGED_MSG: u32 = WM_APP + 1;
 const MAX_COMMAND: usize = 4096;
 /// Órdenes de la página pendientes de enviar (ver `OUTBOX`).
 const OUTBOX_MSG: u32 = WM_APP + 2;
-/// JavaScript que piden los hilos de «Explorar» (ver `SCRIPTS`).
+/// JavaScript que piden los hilos de «Widgets» (ver `SCRIPTS`).
 const SCRIPT_MSG: u32 = WM_APP + 3;
 /// Estado más grande que se acepta del residente.
 const MAX_STATE: usize = 1 << 20;
@@ -139,7 +139,7 @@ thread_local! {
 fn focus_json(raw: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(raw).ok()?;
     if let Some(page) = v.get("page").and_then(Value::as_str) {
-        const PAGES: [&str; 4] = ["explorar", "instalados", "mis", "ajustes"];
+        const PAGES: [&str; 4] = ["escritorio", "widgets", "instalados", "ajustes"];
         return PAGES
             .contains(&page)
             .then(|| serde_json::json!({ "page": page }).to_string());
@@ -560,7 +560,7 @@ fn handle_page(msg: &str) {
             }
         }
         Some("install") => launch_harusaka(&["--install"]),
-        // «Explorar»: el índice del catálogo, en un hilo aparte.
+        // «Widgets»: el índice del catálogo, en un hilo aparte.
         Some("catalog") => {
             std::thread::spawn(|| {
                 let js = match explore::load() {

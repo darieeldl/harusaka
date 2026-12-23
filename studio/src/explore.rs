@@ -1,11 +1,11 @@
-//! «Explorar»: el catálogo de widgets de la comunidad (ver `src/catalog.rs`
+//! El catálogo de widgets de la comunidad (ver `src/catalog.rs`
 //! del motor, que descarga el índice y lo comparte con el aviso diario de
 //! versiones nuevas de Harusaka). Todo es anónimo: Studio no envía nada del
 //! usuario ni guarda cuentas o tokens.
 //!
 //! Lo hace Studio, que no es residente, en hilos aparte para no parar la
 //! ventana:
-//! - el índice, al abrir «Explorar» o al actualizar un widget;
+//! - el índice, al ver todos los widgets o al actualizar un widget;
 //! - las vistas previas, en una caché en disco (`%LOCALAPPDATA%\Harusaka\
 //!   Studio\explorar`), que guarda solo las del índice actual;
 //! - los paquetes, al pulsar «Instalar» o «Actualizar»: se comprueba el
@@ -246,8 +246,8 @@ pub fn preview(id: &str) -> Option<Vec<u8>> {
 /// Descarga el paquete del widget `id`, lo comprueba contra el índice y lo
 /// instala con `harusaka` (`--install <archivo> --update`), esperando a que
 /// termine. El instalador enseña sus propios avisos (confirmación, errores
-/// del paquete). Si aún no hay índice (actualizar desde «Instalados» sin
-/// haber abierto «Explorar»), se descarga antes.
+/// del paquete). Si aún no hay índice (actualizar uno sin
+/// haber visto el catálogo), se descarga antes.
 pub fn install(id: &str, harusaka: &std::path::Path) -> Result<(), String> {
     let find = || -> Option<(String, [u8; 32], usize, String)> {
         let catalog = CATALOG.lock().ok()?;

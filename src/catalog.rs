@@ -5,7 +5,7 @@
 //! Lo comparten dos programas, sin depender de nada más de ninguno:
 //! - Harusaka, en el proceso hijo `--check-update`, que una vez al día
 //!   apunta la versión publicada de cada widget (ver `update`);
-//! - Studio, en «Explorar» (lo incluye con `#[path]`, ver `studio/src/explore.rs`).
+//! - Studio, en «Widgets» (lo incluye con `#[path]`, ver `studio/src/explore.rs`).
 //!
 //! Todo es anónimo: solo se descargan archivos públicos, sin cuentas ni
 //! tokens. Se usa WinHTTP del sistema y solo se piden URL del catálogo;

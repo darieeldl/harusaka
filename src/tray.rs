@@ -26,7 +26,7 @@ pub const CMD_STUDIO: u32 = 5;
 /// «Descargar Harusaka x.y.z…» (hay una versión nueva, ver `update`).
 pub const CMD_UPDATE: u32 = 6;
 /// «Actualizar widgets (n)…»: hay widgets con versión nueva en el catálogo.
-/// Abre Studio en «Instalados».
+/// Abre Studio en los widgets con versión nueva.
 pub const CMD_WIDGETS: u32 = 7;
 /// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
 pub const CMD_REMOVE: u32 = 100;

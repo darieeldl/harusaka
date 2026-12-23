@@ -377,11 +377,15 @@ pub enum Node {
     Column(Vec<usize>),
     Row(Vec<usize>),
     /// Cuadrícula de ancho completo: los hijos, de izquierda a derecha y de
-    /// arriba abajo, en `columns` columnas iguales.
+    /// arriba abajo, en `columns` columnas iguales. Cada uno, centrado en su
+    /// celda o, con `start`, a su izquierda.
     Grid {
         columns: usize,
+        start: bool,
         kids: Vec<usize>,
     },
+    /// Línea fina de ancho completo, para separar partes.
+    Divider,
     /// Gráfica de línea de ancho completo con los últimos `points` valores
     /// de un campo de `system`, uno por lectura. `percent`: escala fija de
     /// 0 a 100; si no, de 0 al mayor valor que se ve.
@@ -619,7 +623,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
                     let z = z.as_str().unwrap_or_default();
                     let k = settings
                         .iter()
-                        .position(|s| s.name == z && s.kind == settings::Kind::Zone)
+                        .position(|s| s.name == z && matches!(s.kind, settings::Kind::Zone { .. }))
                         .filter(|_| provider == Provider::Time)
                         .ok_or_else(|| {
                             format!("data.{name}.zone: con \"time\", el nombre de un ajuste de tipo \"zone\"")
@@ -1388,7 +1392,26 @@ fn build(
                     },
                 )?);
             }
-            Node::Grid { columns, kids }
+            let start = match v.get("align").map(Value::as_str) {
+                None | Some(Some("center")) => false,
+                Some(Some("start")) => true,
+                _ => {
+                    return Err(format!("{path}: \"align\" debe ser \"center\" o \"start\""));
+                }
+            };
+            Node::Grid {
+                columns,
+                start,
+                kids,
+            }
+        }
+        "divider" => {
+            if ctx.in_row {
+                return Err(format!(
+                    "{path}: \"divider\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
+                ));
+            }
+            Node::Divider
         }
         "sparkline" => {
             if ctx.in_row {
@@ -2179,7 +2202,9 @@ mod tests {
                 {"type":"row","children":[{"type":"text","value":"a"}]}]}]}"#,
         ))
         .unwrap();
-        assert!(matches!(&w.nodes[1], Node::Grid { columns: 2, kids } if kids.len() == 3));
+        assert!(
+            matches!(&w.nodes[1], Node::Grid { columns: 2, start: false, kids } if kids.len() == 3)
+        );
         let bad = [
             (r#"{"type":"grid","children":[]}"#, "columns"),
             (r#"{"type":"grid","columns":13,"children":[]}"#, "columns"),
@@ -2674,6 +2699,21 @@ mod tests {
     fn loads_world_clock_example() {
         let w = load(WORLD_CLOCK).unwrap();
         assert_eq!(w.sources[0].zone, Some(0));
+        // Cuatro ciudades, cada una con su ajuste y ya elegida.
+        let zones: Vec<_> = w.sources.iter().map(|s| s.zone).collect();
+        assert_eq!(zones, [Some(0), Some(1), Some(2), Some(3)]);
+        assert!(w.settings.iter().all(|s| s.default_val().zone().is_some()));
+        assert!(w.nodes.iter().any(|n| matches!(n, Node::Divider)));
+        assert!(w.nodes.iter().any(|n| matches!(
+            n,
+            Node::Grid {
+                columns: 3,
+                start: true,
+                ..
+            }
+        )));
+        let e = load(&WORLD_CLOCK.replace("\"start\"", "\"end\"")).unwrap_err();
+        assert!(e.contains("align"), "{e}");
         // `zone` solo con `time` y con el nombre de un ajuste de tipo `zone`.
         let bad = [
             WORLD_CLOCK.replace("\"zone\": \"zone\"", "\"zone\": \"otra\""),

@@ -49,8 +49,10 @@ pub enum Kind {
         options: Vec<Choice>,
         default: usize,
     },
-    /// Por defecto, siempre la hora local.
-    Zone,
+    /// Por defecto, la hora local (`None`) o una zona del autor.
+    Zone {
+        default: Option<Zone>,
+    },
 }
 
 /// Una zona horaria de Windows elegida para una copia.
@@ -109,7 +111,7 @@ impl Setting {
     pub fn field_index(&self, name: &str) -> Option<usize> {
         match &self.kind {
             Kind::Place { .. } => PLACE_FIELDS.iter().position(|f| *f == name),
-            Kind::Zone => ZONE_FIELDS.iter().position(|f| *f == name),
+            Kind::Zone { .. } => ZONE_FIELDS.iter().position(|f| *f == name),
             Kind::Choice { fields, .. } => {
                 if name == "label" {
                     Some(0)
@@ -124,7 +126,7 @@ impl Setting {
         match &self.kind {
             Kind::Place { default } => Val::Place(default.clone()),
             Kind::Choice { default, .. } => Val::Choice(*default),
-            Kind::Zone => Val::Zone(None),
+            Kind::Zone { default } => Val::Zone(default.clone()),
         }
     }
 
@@ -143,11 +145,11 @@ impl Setting {
                     f => o.values[f - 1].clone(),
                 }
             }
-            (Kind::Zone, Val::Zone(Some(z))) => match field {
+            (Kind::Zone { .. }, Val::Zone(Some(z))) => match field {
                 0 => z.name.clone(),
                 _ => z.id.clone(),
             },
-            (Kind::Zone, Val::Zone(None)) => match field {
+            (Kind::Zone { .. }, Val::Zone(None)) => match field {
                 0 => LOCAL_NAME.to_owned(),
                 _ => String::new(),
             },
@@ -163,7 +165,7 @@ impl Setting {
                 let id = saved.as_str()?;
                 options.iter().position(|o| o.id == id).map(Val::Choice)
             }
-            Kind::Zone => parse_zone(saved).map(Val::Zone),
+            Kind::Zone { .. } => parse_zone(saved).map(Val::Zone),
         }
     }
 
@@ -174,7 +176,7 @@ impl Setting {
             Kind::Place { .. } => {
                 json!({ "name": self.name, "label": self.label, "type": "place" })
             }
-            Kind::Zone => json!({ "name": self.name, "label": self.label, "type": "zone" }),
+            Kind::Zone { .. } => json!({ "name": self.name, "label": self.label, "type": "zone" }),
             Kind::Choice { options, .. } => json!({
                 "name": self.name,
                 "label": self.label,
@@ -306,10 +308,10 @@ fn parse_one(name: &str, def: &Value) -> Result<Setting, String> {
         }
         Some("choice") => parse_choice(def)?,
         Some("zone") => {
-            if def.get("default").and_then(Value::as_str) != Some("local") {
-                return Err("\"default\" debe ser \"local\" (la hora del equipo)".into());
-            }
-            Kind::Zone
+            let default = def.get("default").and_then(parse_zone).ok_or(
+                "\"default\" debe ser \"local\" (la hora del equipo) o una zona de Windows: { \"id\": \"Tokyo Standard Time\", \"name\": \"Tokio\" }",
+            )?;
+            Kind::Zone { default }
         }
         Some(t) => {
             return Err(format!(
@@ -540,12 +542,18 @@ mod tests {
             let saved: Map<String, Value> = serde_json::from_str(bad).unwrap();
             assert_eq!(values(&s, &saved)[0], Val::Zone(None), "{bad}");
         }
-        assert!(
+        let with = |default: Value| {
             parse(Some(
-                &json!({ "z": { "type": "zone", "label": "Z", "default": "UTC" } })
+                &json!({ "z": { "type": "zone", "label": "Z", "default": default } }),
             ))
-            .is_err()
-        );
+        };
+        assert!(with(json!("UTC")).is_err());
+        assert!(with(json!({ "id": "Marte Standard Time", "name": "Marte" })).is_err());
+        // Una zona del autor: sale sin nada guardado, y «local» la cambia.
+        let s = with(json!({ "id": "Tokyo Standard Time", "name": "Tokio" })).unwrap();
+        assert_eq!(s[0].text(&values(&s, &Map::new())[0], 0), "Tokio");
+        let saved: Map<String, Value> = serde_json::from_str(r#"{ "z": "local" }"#).unwrap();
+        assert_eq!(values(&s, &saved)[0], Val::Zone(None));
     }
 
     #[test]

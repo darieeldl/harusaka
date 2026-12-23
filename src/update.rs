@@ -19,7 +19,7 @@
 //! versión nueva, además, un aviso de Windows (globo de la bandeja). Los
 //! widgets con versión nueva no avisan solos (decisión del usuario): el
 //! menú de la bandeja ofrece «Actualizar widgets» y Studio los señala en
-//! «Instalados». Se puede apagar desde Studio (`"versiones": false` en
+//! «Widgets». Se puede apagar desde Studio (`"versiones": false` en
 //! `escritorio.json`), para las dos cosas; «Buscar ahora» funciona igual.
 
 use std::cell::RefCell;

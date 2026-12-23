@@ -2,27 +2,47 @@
   "format": 1,
   "id": "dev.harusaka.world-clock",
   "name": "Reloj mundial",
-  "version": "1.0.2",
-  "description": "La hora de otra ciudad del mundo, o la de tu equipo.",
+  "version": "1.1.0",
+  "description": "La hora en cuatro ciudades: una en grande, con su diferencia, y tres más.",
   "author": "Harusaka",
   "license": "Apache-2.0",
-  "size": { "w": 260, "h": 140 },
+  "size": { "w": 380, "h": 200 },
   "surface": "glass",
   "settings": {
-    "zone": { "type": "zone", "label": "Zona horaria", "default": "local" }
+    "zone": { "type": "zone", "label": "Ciudad principal", "default": { "id": "Tokyo Standard Time", "name": "Tokio" } },
+    "zone2": { "type": "zone", "label": "Segunda ciudad", "default": { "id": "Central Standard Time (Mexico)", "name": "México" } },
+    "zone3": { "type": "zone", "label": "Tercera ciudad", "default": { "id": "Eastern Standard Time", "name": "Nueva York" } },
+    "zone4": { "type": "zone", "label": "Cuarta ciudad", "default": { "id": "AUS Eastern Standard Time", "name": "Sídney" } }
   },
   "data": {
-    "now": { "provider": "time", "every": "1s", "zone": "zone" }
+    "now": { "provider": "time", "every": "1m", "zone": "zone" },
+    "now2": { "provider": "time", "every": "1m", "zone": "zone2" },
+    "now3": { "provider": "time", "every": "1m", "zone": "zone3" },
+    "now4": { "provider": "time", "every": "1m", "zone": "zone4" }
   },
   "ui": {
     "type": "column",
     "children": [
-      { "type": "text", "value": "{{settings.zone.name}}", "style": "caption" },
+      { "type": "text", "value": "{{settings.zone.name}}", "style": "caption", "color": "accent" },
       { "type": "row", "children": [
         { "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display" },
-        { "type": "text", "value": "{{now.ss}}", "style": "caption" }
+        { "type": "text", "value": "{{now.diff}}", "style": "caption" }
       ]},
-      { "type": "text", "value": "{{now.date_long}}", "style": "caption" }
+      { "type": "divider" },
+      { "type": "grid", "columns": 3, "align": "start", "children": [
+        { "type": "column", "children": [
+          { "type": "text", "value": "{{settings.zone2.name}}", "style": "caption" },
+          { "type": "text", "value": "{{now2.hh}}:{{now2.mm}}", "style": "title" }
+        ]},
+        { "type": "column", "children": [
+          { "type": "text", "value": "{{settings.zone3.name}}", "style": "caption" },
+          { "type": "text", "value": "{{now3.hh}}:{{now3.mm}}", "style": "title" }
+        ]},
+        { "type": "column", "children": [
+          { "type": "text", "value": "{{settings.zone4.name}}", "style": "caption" },
+          { "type": "text", "value": "{{now4.hh}}:{{now4.mm}}", "style": "title" }
+        ]}
+      ]}
     ]
   }
 }

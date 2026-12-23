@@ -304,7 +304,7 @@ fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
 
 /// Argumento del proceso hijo que instala un paquete.
 pub const INSTALL_FLAG: &str = "--install";
-/// Valida un paquete sin instalarlo, para el catálogo de «Explorar».
+/// Valida un paquete sin instalarlo, para el catálogo de «Widgets».
 pub const CHECK_FLAG: &str = "--check";
 /// Tras `--install <archivo>`: actualizar sin preguntar si no hay permisos nuevos.
 pub const UPDATE_FLAG: &str = "--update";

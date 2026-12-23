@@ -244,4 +244,9 @@ Prueba de 3 h y diagnóstico del montón (build release, 96 ppp, Windows 11, Wal
 - **Conclusión: repintar, leer el sistema y capturar el fondo no tienen fuga.** Lo que está en uso no crece, ni en KB ni en número de bloques; crecen los huecos libres del montón (fragmentación), que Windows amplía en bloques cada vez mayores (1, 2, 4, 8 MB). Por eso los bytes privados suben a escalones sin que suba el conjunto de trabajo. Sin probar así: música, red, notas y el buscador.
 - Lección: los bytes privados no distinguen una fuga de la fragmentación. Se distingue recorriendo el montón y comparando los bloques en uso.
 
+Reloj mundial de cuatro ciudades (`divider`, `align` en `grid`, `diff` en `time`) y Studio con una sola página de widgets, build release, 96 ppp, Windows 11, 23-12-2026. Tres copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario (7 y el buscador cerrado), conjunto de trabajo privado a los 60 s:
+- 0.15.0: 8.112 y 8.284 KB; rama, con los mismos widgets: 8.368 y 8.360 KB (+0,2 MB, por debajo del umbral). Los mismos 46 módulos. CPU (segundos 5 a 60): 0.15.0 2,18 y 2,41 M ciclos/s; rama 2,88 y 2,48 M.
+- La rama con el Reloj mundial nuevo en vez del anterior: 8.932 y 8.900 KB (**+0,55 MB**: la ventana pasa de 260 × 140 a 380 × 200, y su capa de fondo de 142 a 297 KB; el resto, sin separar). CPU: 2,10 y 2,04 M ciclos/s: cambia cada minuto y no cada segundo.
+- Binario: 1.103.360 B (+3 KB). Studio: 684.544 B. Sin dependencias nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
