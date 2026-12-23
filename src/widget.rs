@@ -1799,11 +1799,11 @@ mod tests {
             assert!(!valid_version(v), "{v}");
         }
         let with = |from: &str, to: &str| load(&base.replacen(from, to, 1));
-        assert!(with("\"1.0.2\"", "\"1.0\"").is_err());
-        assert!(with("\"Clock\"", "\"\"").is_err());
-        assert!(with("\"Clock\"", "\"   \"").is_err());
-        assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(65))).is_err());
-        assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(64))).is_ok());
+        assert!(with("\"1.0.3\"", "\"1.0\"").is_err());
+        assert!(with("\"Reloj\"", "\"\"").is_err());
+        assert!(with("\"Reloj\"", "\"   \"").is_err());
+        assert!(with("\"Reloj\"", &format!("\"{}\"", "x".repeat(65))).is_err());
+        assert!(with("\"Reloj\"", &format!("\"{}\"", "x".repeat(64))).is_ok());
         assert!(with("\"Harusaka\"", "\"Ana\\nB\"").is_err());
         assert!(with("\"Harusaka\"", "3").is_err());
         let home = |url: &str| {
@@ -1917,8 +1917,9 @@ mod tests {
         assert_eq!(w.sources.len(), 1);
         assert_eq!(w.sources[0].provider, Provider::System);
         assert!(w.sources[0].used);
-        let bars = w.nodes.iter().filter(|n| matches!(n, Node::Bar(_))).count();
-        assert_eq!(bars, 2);
+        let count = |f: fn(&Node) -> bool| w.nodes.iter().filter(|n| f(n)).count();
+        assert_eq!(count(|n| matches!(n, Node::Sparkline { .. })), 1);
+        assert_eq!(count(|n| matches!(n, Node::Ring { .. })), 2);
         let ring = w.nodes.iter().find_map(|n| match n {
             Node::Ring { value, label } => Some((*value, label.len())),
             _ => None,
@@ -2345,7 +2346,7 @@ mod tests {
     fn json_escapes_and_utf8() {
         let src = format!(
             "\u{feff}{}",
-            BASE.replace("\"Clock\"", r#""Rel\u00f3j \ud83d\ude00""#)
+            BASE.replace("\"Reloj\"", r#""Rel\u00f3j \ud83d\ude00""#)
         );
         assert_eq!(load(&src).unwrap().name, "Relój 😀");
     }
@@ -2367,11 +2368,11 @@ mod tests {
         for bad in [
             String::new(),
             "{".into(),
-            BASE.replace("\"name\": \"Clock\",", "\"name\": \"Clock\",,"),
+            BASE.replace("\"name\": \"Reloj\",", "\"name\": \"Reloj\",,"),
             BASE.replace("\"1s\" }", "\"1s\", }"),
-            BASE.replace("\"Clock\"", "\"Cl\\xock\""),
-            BASE.replace("\"Clock\"", "\"Cl\nock\""),
-            BASE.replace("\"Clock\"", r#""\ud800""#),
+            BASE.replace("\"Reloj\"", "\"Cl\\xock\""),
+            BASE.replace("\"Reloj\"", "\"Cl\nock\""),
+            BASE.replace("\"Reloj\"", r#""\ud800""#),
             format!("{BASE} 2"),
         ] {
             assert!(load(&bad).is_err(), "{bad:?}");

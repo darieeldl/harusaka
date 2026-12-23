@@ -443,6 +443,13 @@ clic fuera o al volver a pulsar el atajo, y al cerrarse se libera entero.
   aplicación lleva su icono; la primera vez, mientras se crea la caché de
   iconos, salen sin él y aparecen en cuanto está lista (unos segundos), sin
   cerrar el buscador.
+- El usuario elige en Harusaka Studio (Ajustes) cómo se ven las aplicaciones
+  de `list`, y se guarda en `escritorio.json` (`buscador`) sin tocar el
+  widget: en lista (por defecto), en cuadrícula con iconos grandes, o las
+  recientes en cuadrícula y los resultados en lista. La cuadrícula enseña dos
+  filas como mucho, sin contar `max`; en un widget donde no cabe (menos de
+  unos 220 × 270) se ve la lista. En ella, ←/→ también eligen, con el cursor
+  al final del texto.
 - `size.h` es el alto máximo: la ventana crece y encoge con las filas que
   hay. Con el campo vacío y sin recientes, solo se ve el campo.
 - Con el campo vacío, `list` enseña las últimas aplicaciones abiertas desde
@@ -785,7 +792,8 @@ Por eso lo hace un proceso hijo de corta vida, que se lleva esa memoria al
 salir: `harusaka.exe --list-apps` escribe `nombre\tdestino` por línea;
 `--list-apps` también pone al día, después de entregar la lista y con
 prioridad de segundo plano, una caché de iconos en
-`%LOCALAPPDATA%\Harusaka\iconos-<px>.bin`. El residente lee de ella solo los
+`%LOCALAPPDATA%\Harusaka\iconos-<px>.bin` por cada tamaño que usa el estilo
+elegido. El residente lee de ella solo los
 iconos de las filas que se ven y los compone a mano en la DIB, sin bitmaps de
 Direct2D. La primera vez, mientras se crea la caché, las filas salen sin
 icono. `--open-app` abre una aplicación solo si su identificador está, igual y

@@ -29,7 +29,10 @@ use std::time::Duration;
 const MAGIC: &[u8; 4] = b"HIC1";
 /// Tamaño del icono en DIP; el residente pide `ICON_DIP × escala` píxeles.
 pub const ICON_DIP: f32 = 24.0;
-/// Tamaños admitidos, en píxeles (24 DIP van de 24 a 72 entre 100 y 300 %).
+/// El de la cuadrícula del buscador (ver `search::Look`).
+pub const GRID_ICON_DIP: f32 = 40.0;
+/// Tamaños admitidos, en píxeles (24 DIP van de 24 a 72 entre 100 y 300 %, y
+/// 40, de 40 a 120).
 const MIN_PX: u32 = 8;
 const MAX_PX: u32 = 128;
 const MAX_ICONS: u32 = 4000;
@@ -114,10 +117,6 @@ impl Cache {
                 .map(|c| u32::from_le_bytes(*c))
                 .collect(),
         )
-    }
-
-    pub fn px(&self) -> u32 {
-        self.px
     }
 }
 

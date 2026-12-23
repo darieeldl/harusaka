@@ -171,6 +171,8 @@ h1 { margin: 0; font-size: 28px; font-weight: 600; flex: 1 1 auto; }
 .segmented { display: flex; padding: 3px; border-radius: 8px; background: var(--field); gap: 2px; }
 .segmented button { flex: 1; min-height: 36px; border: 0; border-radius: 6px; background: transparent; color: #b8b8c0; font-size: 13px; }
 .segmented button[aria-pressed="true"] { background: #3a3a42; color: #fff; font-weight: 600; }
+.segmented.looks { flex: none; }
+.segmented.looks button { padding: 0 16px; }
 select.input { appearance: auto; }
 .note { font-size: 12px; line-height: 1.5; color: #b4b4bb; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }

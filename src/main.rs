@@ -173,7 +173,7 @@ fn main() {
         }
         let value = raw.and_then(|v| v.into_string().ok());
         if flag == apps::LIST_FLAG {
-            return apps::print_list(value.and_then(|v| v.parse().ok()));
+            return apps::print_list(&apps::icon_sizes(value.as_deref()));
         }
         if flag == apps::OPEN_APP_FLAG {
             if let Some(id) = value {
@@ -477,6 +477,10 @@ fn studio_commands() {
                 }
                 Command::Color(rgb) => {
                     a.set_color(rgb);
+                    CopyAction::None
+                }
+                Command::SearchLook(look) => {
+                    a.set_search_look(look);
                     CopyAction::None
                 }
                 Command::SameOpacity { on, copy, widget } => {

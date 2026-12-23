@@ -9,6 +9,9 @@
 //! La DIB tiene el tamaño del widget, pero al compositor solo se entrega la
 //! parte de arriba que hace falta: el campo de texto y las filas que haya.
 //! Así la ventana crece y encoge con los resultados sin rehacer la DIB.
+//!
+//! El usuario elige en Studio cómo se ven las aplicaciones (ver [`Look`]): en
+//! una lista, en una cuadrícula con iconos grandes o en las dos.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,10 +57,118 @@ const SELECTED_ALPHA: f32 = 0.28;
 /// Alfa del fondo del texto seleccionado: el mismo color que la fila
 /// elegida, más visible.
 const HIGHLIGHT_ALPHA: f32 = 0.5;
+/// Cuadrícula: alto y ancho mínimo de una celda, margen de arriba, separación
+/// entre el icono y el nombre, y filas de celdas como máximo.
+const CELL_H: f32 = 100.0;
+const CELL_W: f32 = 100.0;
+const CELL_PAD: f32 = 10.0;
+const CELL_GAP: f32 = 6.0;
+const GRID_ROWS: usize = 2;
+/// Alto del título de la cuadrícula y de la ayuda de teclas de abajo.
+const HEAD_H: f32 = 24.0;
+const FOOT_H: f32 = 36.0;
 /// Pista en la fila elegida de recientes.
 const FORGET_HINT: &str = "Supr: quitar";
 /// Caracteres de la búsqueda, como máximo.
 const MAX_QUERY: usize = 256;
+
+/// Cómo se ven las aplicaciones.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Look {
+    /// Una debajo de otra.
+    #[default]
+    List,
+    /// En cuadrícula, con iconos grandes.
+    Grid,
+    /// Las recientes en cuadrícula y, al escribir, los resultados en lista.
+    Mixed,
+}
+
+impl Look {
+    /// Nombre en `escritorio.json` y en las órdenes de Studio.
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::List => "lista",
+            Look::Grid => "cuadricula",
+            Look::Mixed => "mixto",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Look::List, Look::Grid, Look::Mixed]
+            .into_iter()
+            .find(|l| l.name() == s)
+    }
+}
+
+/// Tamaños de icono, en píxeles, que usa un estilo.
+pub fn icon_sizes(look: Look, scale: f32) -> Vec<u32> {
+    let px = |dip: f32| (dip * scale).round() as u32;
+    let (row, cell) = (px(icons::ICON_DIP), px(icons::GRID_ICON_DIP));
+    match look {
+        Look::List => vec![row],
+        Look::Grid => vec![cell],
+        Look::Mixed => vec![row, cell],
+    }
+}
+
+/// Celdas por fila y filas de celdas que caben en un widget de `w × h` DIP, o
+/// `None` si es pequeño para la cuadrícula: se ve la lista.
+fn grid_fit(w: f32, h: f32) -> Option<(usize, usize)> {
+    let cols = ((w - 2.0 * ROW_INSET) / CELL_W) as usize;
+    let rows = ((h - INPUT_H - 2.0 * ROW_INSET - HEAD_H - ROW_H - FOOT_H) / CELL_H) as usize;
+    (cols >= 2 && rows >= 1).then_some((cols, rows.min(GRID_ROWS)))
+}
+
+/// La celda a la que llevan las flechas desde `sel`. `n` son las aplicaciones,
+/// en filas de `cols`; detrás va la búsqueda web, si la hay, en su propia fila.
+fn grid_step(sel: usize, n: usize, web: bool, cols: usize, key: Key) -> usize {
+    let total = n + usize::from(web);
+    if total == 0 {
+        return 0;
+    }
+    let last_row = n.saturating_sub(1) / cols;
+    match key {
+        Key::Right => (sel + 1) % total,
+        Key::Left => (sel + total - 1) % total,
+        Key::Down if sel >= n => 0,
+        Key::Down if sel / cols < last_row => (sel + cols).min(n - 1),
+        Key::Down if web => n,
+        Key::Down => sel % cols,
+        Key::Up if sel >= n => last_row * cols,
+        Key::Up if sel >= cols => sel - cols,
+        Key::Up if web => n,
+        Key::Up => (last_row * cols + sel).min(n - 1),
+        _ => sel,
+    }
+}
+
+/// Los iconos de un tamaño: su caché en disco, si existe, y los ya leídos.
+struct IconSet {
+    px: u32,
+    cache: Option<icons::Cache>,
+    pixels: HashMap<String, Option<Vec<u32>>>,
+}
+
+impl IconSet {
+    fn open(px: u32) -> Self {
+        Self {
+            px,
+            cache: icons::Cache::open(px),
+            pixels: HashMap::new(),
+        }
+    }
+
+    /// Lee el icono de `target`, si no se leyó ya.
+    fn read(&mut self, target: &str) {
+        if let Some(cache) = self.cache.as_mut()
+            && !self.pixels.contains_key(target)
+        {
+            let p = cache.read(target);
+            self.pixels.insert(target.to_owned(), p);
+        }
+    }
+}
 
 /// Teclas que no escriben (`WM_KEYDOWN`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,11 +230,13 @@ pub struct Search {
     apps: Vec<AppItem>,
     recent: Vec<AppItem>,
     recent_path: Option<PathBuf>,
-    /// Caché de iconos (ver `icons`), si existe, y los ya leídos de ella.
-    icons: Option<icons::Cache>,
-    icon_px: u32,
-    pixels: HashMap<String, Option<Vec<u32>>>,
-    /// Lupa de la fila de la web (Segoe Fluent Icons), si hay iconos.
+    look: Look,
+    /// Columnas y filas de la cuadrícula, si el estilo la usa y cabe.
+    grid: Option<(usize, usize)>,
+    /// Iconos de la lista y de la cuadrícula (ver `icons`).
+    row_icons: Option<IconSet>,
+    cell_icons: Option<IconSet>,
+    /// Lupa del campo de texto y de la búsqueda web (Segoe Fluent Icons).
     glyph: Option<IDWriteTextLayout>,
     field: TextField,
     /// El último clic fue en el texto: arrastrar selecciona.
@@ -154,7 +267,39 @@ impl Drop for Search {
 impl Search {
     /// Crea la ventana, la muestra encima con el foco del teclado y lee las
     /// aplicaciones (si el widget tiene `list`).
-    pub fn open(gfx: &Gfx, widget: &Widget) -> Result<Self> {
+    pub fn open(gfx: &Gfx, widget: &Widget, look: Look) -> Result<Self> {
+        let mut s = Self::create(gfx, widget, look)?;
+        s.research();
+        s.paint(gfx)?;
+        unsafe {
+            let _ = ShowWindow(s.c.hwnd, SW_SHOW);
+            // Lo permite Windows: el proceso acaba de recibir el atajo.
+            let _ = SetForegroundWindow(s.c.hwnd);
+        }
+        // Se leen después de mostrar la ventana, que así aparece antes: con la
+        // búsqueda vacía solo se ven las recientes, ya guardadas.
+        if s.max.is_some() {
+            let sizes: Vec<u32> = [&s.row_icons, &s.cell_icons]
+                .into_iter()
+                .flatten()
+                .map(|i| i.px)
+                .collect();
+            let list = apps::load(&sizes);
+            // Si el hijo falla, al menos quedan las recientes.
+            if !list.is_empty() {
+                let before = s.shown();
+                s.apps = list;
+                s.research();
+                if s.shown() != before {
+                    s.paint(gfx)?;
+                }
+            }
+        }
+        Ok(s)
+    }
+
+    /// La ventana, sin mostrar, con las aplicaciones recientes.
+    fn create(gfx: &Gfx, widget: &Widget, look: Look) -> Result<Self> {
         let action = widget.action.as_ref().expect("widget de acción");
         let mut placeholder = String::new();
         let mut max = None;
@@ -173,7 +318,10 @@ impl Search {
         let pos = place(full);
         let list_h = full.cy as f32 - gfx.px(INPUT_H) - 2.0 * gfx.px(ROW_INSET);
         let fit = (list_h / gfx.px(ROW_H)).floor().max(0.0) as usize;
-        let icon_px = (icons::ICON_DIP * scale).round() as u32;
+        let grid = grid_fit(widget.w, widget.h).filter(|_| max.is_some() && look != Look::List);
+        let icons_of = |dip: f32, used: bool| {
+            (used && max.is_some()).then(|| IconSet::open((dip * scale).round() as u32))
+        };
         unsafe {
             let instance = GetModuleHandleW(None)?;
             let title = HSTRING::from(widget.name.as_str());
@@ -223,10 +371,11 @@ impl Search {
                 apps: recent.clone(),
                 recent,
                 recent_path,
-                icons: max.and_then(|_| icons::Cache::open(icon_px)),
-                icon_px,
-                pixels: HashMap::new(),
-                glyph: None,
+                look,
+                grid,
+                row_icons: icons_of(icons::ICON_DIP, grid.is_none() || look != Look::Grid),
+                cell_icons: icons_of(icons::GRID_ICON_DIP, grid.is_some()),
+                glyph: search_glyph(gfx, gfx.px(icons::ICON_DIP) * 0.7).ok(),
                 field: TextField::default(),
                 dragging: false,
                 scroll: 0.0,
@@ -241,28 +390,6 @@ impl Search {
             s.title_h = s.line_height(gfx, Style::Title)?;
             s.body_h = s.line_height(gfx, Style::Body)?;
             s.caption_h = s.line_height(gfx, Style::Caption)?;
-            if s.icons.is_some() {
-                s.glyph = search_glyph(gfx, s.icon_px as f32 * 0.7).ok();
-            }
-            s.research();
-            s.paint(gfx)?;
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            // Lo permite Windows: el proceso acaba de recibir el atajo.
-            let _ = SetForegroundWindow(hwnd);
-            // Se leen después de mostrar la ventana, que así aparece antes:
-            // con la búsqueda vacía solo se ven las recientes, ya guardadas.
-            if s.max.is_some() {
-                let list = apps::load(s.icon_px);
-                // Si el hijo falla, al menos quedan las recientes.
-                if !list.is_empty() {
-                    let before = s.shown();
-                    s.apps = list;
-                    s.research();
-                    if s.shown() != before {
-                        s.paint(gfx)?;
-                    }
-                }
-            }
             Ok(s)
         }
     }
@@ -277,6 +404,10 @@ impl Search {
         match ev {
             Event::Deactivate => return Ok(Outcome::Close),
             Event::Key(Key::Up | Key::Down, _) if rows == 0 => return Ok(Outcome::Keep),
+            Event::Key(k, m) if self.moves_in_grid(k, m) => {
+                let (n, web) = (self.hits.len(), self.has_web());
+                self.sel = grid_step(self.sel, n, web, self.columns().unwrap_or(1), k);
+            }
             Event::Key(Key::Up, _) => self.sel = (self.sel + rows - 1) % rows,
             Event::Key(Key::Down, _) => self.sel = (self.sel + 1) % rows,
             Event::Key(Key::Left, m) => self.field.arrow(false, m.ctrl, m.shift),
@@ -297,7 +428,7 @@ impl Search {
                     self.field.move_to(pos, shift);
                     self.dragging = true;
                 } else {
-                    return Ok(match self.row_at(gfx, y) {
+                    return Ok(match self.row_at(gfx, x, y) {
                         Some(r) => self.activate(r),
                         None => Outcome::Keep,
                     });
@@ -368,6 +499,15 @@ impl Search {
         let Some(max) = self.max else {
             return;
         };
+        if let (Some((cols, rows)), true) = (self.grid, self.columns().is_some()) {
+            if self.query().is_empty() {
+                apps::recent_hits(&self.apps, &self.recent, cols * rows, &mut self.hits);
+            } else {
+                let q = apps::fold(self.query());
+                apps::search(&self.apps, &self.recent, &q, cols * rows, &mut self.hits);
+            }
+            return;
+        }
         if self.query().is_empty() {
             apps::recent_hits(&self.apps, &self.recent, max.min(self.fit), &mut self.hits);
             return;
@@ -391,9 +531,76 @@ impl Search {
         self.web.is_some() && self.max.is_some() && !self.query().is_empty()
     }
 
-    /// Filas visibles: aplicaciones y, al final, la búsqueda web.
+    /// Columnas de la cuadrícula, si es lo que se ve ahora.
+    fn columns(&self) -> Option<usize> {
+        let now = match self.look {
+            Look::List => false,
+            Look::Grid => true,
+            Look::Mixed => self.query().is_empty(),
+        };
+        self.grid.filter(|_| now).map(|(cols, _)| cols)
+    }
+
+    /// Si la tecla mueve la elección por la cuadrícula. ← y → son también del
+    /// cursor del texto: solo eligen con el cursor al final, donde → no hace
+    /// nada, y ← cuando ya se ha elegido otra que la primera.
+    fn moves_in_grid(&self, key: Key, m: Mods) -> bool {
+        if self.columns().is_none() || m.ctrl || m.shift {
+            return false;
+        }
+        let f = &self.field;
+        let at_end = f.caret == f.text.len() && f.selection().is_none();
+        match key {
+            Key::Up | Key::Down => true,
+            Key::Right => at_end,
+            Key::Left => at_end && (self.sel > 0 || f.text.is_empty()),
+            _ => false,
+        }
+    }
+
+    /// Filas (o celdas) visibles: aplicaciones y, al final, la búsqueda web.
     fn rows(&self) -> usize {
-        (self.hits.len() + usize::from(self.has_web())).min(self.fit)
+        let n = self.hits.len() + usize::from(self.has_web());
+        if self.columns().is_some() {
+            n
+        } else {
+            n.min(self.fit)
+        }
+    }
+
+    /// Dónde va cada fila o celda, en el orden de `rows`, y dónde acaban.
+    fn slots(&self, gfx: &Gfx) -> (Vec<D2D_RECT_F>, f32) {
+        let inset = gfx.px(ROW_INSET);
+        let right = self.full.cx as f32 - inset;
+        let mut y = gfx.px(INPUT_H) + inset;
+        let mut out = Vec::with_capacity(self.rows());
+        if let Some(cols) = self.columns()
+            && !self.hits.is_empty()
+        {
+            y += gfx.px(HEAD_H);
+            let (cw, ch) = ((right - inset) / cols as f32, gfx.px(CELL_H));
+            for k in 0..self.hits.len() {
+                let (col, row) = ((k % cols) as f32, (k / cols) as f32);
+                out.push(D2D_RECT_F {
+                    left: (inset + col * cw).round(),
+                    top: y + row * ch,
+                    right: (inset + (col + 1.0) * cw).round(),
+                    bottom: y + (row + 1.0) * ch,
+                });
+            }
+            y += self.hits.len().div_ceil(cols) as f32 * ch;
+        }
+        // La lista y, en la cuadrícula, la búsqueda web.
+        while out.len() < self.rows() {
+            out.push(D2D_RECT_F {
+                left: inset,
+                top: y,
+                right,
+                bottom: y + gfx.px(ROW_H),
+            });
+            y += gfx.px(ROW_H);
+        }
+        (out, y)
     }
 
     fn activate(&mut self, row: usize) -> Outcome {
@@ -412,37 +619,56 @@ impl Search {
         }
     }
 
-    fn row_at(&self, gfx: &Gfx, y: i32) -> Option<usize> {
-        let top = gfx.px(INPUT_H) + gfx.px(ROW_INSET);
-        let y = y as f32 - top;
-        if y < 0.0 {
-            return None;
-        }
-        let r = (y / gfx.px(ROW_H)) as usize;
-        (r < self.rows()).then_some(r)
+    fn row_at(&self, gfx: &Gfx, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = (x as f32, y as f32);
+        self.slots(gfx)
+            .0
+            .iter()
+            .position(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
     }
 
-    /// Compone los iconos de las filas de aplicaciones sobre la DIB, encima
-    /// de lo que ha dibujado Direct2D (sin bitmaps de Direct2D: ver `icons`).
-    fn blend_icons(&mut self, gfx: &Gfx, top: f32, n_rows: usize) {
-        let Some(cache) = &self.icons else {
+    /// Los iconos de lo que se ve ahora.
+    fn icons(&mut self) -> Option<&mut IconSet> {
+        if self.columns().is_some() {
+            self.cell_icons.as_mut()
+        } else {
+            self.row_icons.as_mut()
+        }
+    }
+
+    /// Compone los iconos de las aplicaciones sobre la DIB, encima de lo que
+    /// ha dibujado Direct2D (sin bitmaps de Direct2D: ver `icons`).
+    fn blend_icons(&mut self, gfx: &Gfx, slots: &[D2D_RECT_F]) {
+        let grid = self.columns().is_some();
+        let set = if grid {
+            &self.cell_icons
+        } else {
+            &self.row_icons
+        };
+        let Some(set) = set else {
             return;
         };
-        let px = cache.px() as usize;
+        let px = set.px as usize;
         let (w, h) = (self.full.cx as usize, self.full.cy as usize);
         // SAFETY: `bits` es la DIB de la ventana, de `w × h` píxeles, y nadie
         // más la toca mientras se pinta (Direct2D ya terminó con `EndDraw`).
         let dib = unsafe { std::slice::from_raw_parts_mut(self.c.bits, w * h) };
-        let x = gfx.px(PADDING).round() as i32;
-        let row_h = gfx.px(ROW_H);
-        for (k, &i) in self.hits.iter().take(n_rows).enumerate() {
-            let Some(Some(icon)) = self.pixels.get(&self.apps[i].target) else {
+        for (&i, r) in self.hits.iter().zip(slots) {
+            let Some(Some(icon)) = set.pixels.get(&self.apps[i].target) else {
                 continue;
             };
-            let y = (top + k as f32 * row_h + (row_h - px as f32) / 2.0).round() as i32;
-            icons::blend(dib, w, x, y, icon, px);
+            let (x, y) = if grid {
+                (
+                    (r.left + r.right - px as f32) / 2.0,
+                    r.top + gfx.px(CELL_PAD),
+                )
+            } else {
+                (gfx.px(PADDING), (r.top + r.bottom - px as f32) / 2.0)
+            };
+            icons::blend(dib, w, x.round() as i32, y.round() as i32, icon, px);
         }
     }
+
     /// Con la búsqueda vacía: quita de recientes la app de la fila elegida y
     /// la guarda. `false` si no había ninguna.
     fn forget_recent(&mut self) -> bool {
@@ -468,7 +694,7 @@ impl Search {
         }
         let text = self.field.text.clone();
         let layout = self.layout(gfx, Style::Title, &text)?;
-        let local = x - gfx.px(PADDING) + self.scroll;
+        let local = x - text_left(gfx) + self.scroll;
         let (mut trailing, mut inside) = (BOOL(0), BOOL(0));
         let mut m = DWRITE_HIT_TEST_METRICS::default();
         unsafe { layout.HitTestPoint(local, 1.0, &mut trailing, &mut inside, &mut m)? };
@@ -488,13 +714,11 @@ impl Search {
         if self.max.is_none() {
             return Ok(());
         }
-        let Some(cache) = icons::Cache::open(self.icon_px) else {
-            return Ok(());
-        };
-        self.icons = Some(cache);
-        self.pixels.clear();
-        if self.glyph.is_none() {
-            self.glyph = search_glyph(gfx, self.icon_px as f32 * 0.7).ok();
+        for set in [&mut self.row_icons, &mut self.cell_icons]
+            .into_iter()
+            .flatten()
+        {
+            *set = IconSet::open(set.px);
         }
         self.paint(gfx)
     }
@@ -515,18 +739,32 @@ impl Search {
         }
     }
 
+    /// Nombre de una celda de `w` píxeles: centrado, en dos líneas como mucho.
+    fn cell_name(&mut self, gfx: &Gfx, name: &str, w: f32) -> Result<IDWriteTextLayout> {
+        let l = self.layout(gfx, Style::Caption, name)?;
+        unsafe {
+            l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            l.SetMaxWidth((w - 2.0 * gfx.px(CELL_GAP)).max(1.0))?;
+            l.SetMaxHeight(2.0 * self.caption_h + 1.0)?;
+        }
+        Ok(l)
+    }
+
     /// Dibuja la ventana entera, con el alto justo para lo que se ve, y la
     /// entrega al compositor.
     fn paint(&mut self, gfx: &Gfx) -> Result<()> {
         let w = self.full.cx as f32;
         let pad = gfx.px(PADDING);
         let input_h = gfx.px(INPUT_H);
-        let (inset, row_h) = (gfx.px(ROW_INSET), gfx.px(ROW_H));
-        let n_rows = self.rows();
-        let h = if n_rows == 0 {
-            input_h
-        } else {
-            input_h + 2.0 * inset + n_rows as f32 * row_h
+        let left = text_left(gfx);
+        let (slots, end) = self.slots(gfx);
+        let grid = self.columns().is_some();
+        let n_apps = self.hits.len().min(slots.len());
+        let h = match (slots.is_empty(), grid) {
+            (true, _) => input_h,
+            (_, false) => end + gfx.px(ROW_INSET),
+            (_, true) => end + gfx.px(ROW_INSET) + gfx.px(FOOT_H),
         };
         let size = SIZE {
             cx: self.full.cx,
@@ -567,7 +805,7 @@ impl Search {
             _ => None,
         };
         // Desplaza el texto lo justo para que el cursor quede a la vista.
-        let avail = w - 2.0 * pad - gfx.px(CARET_W);
+        let avail = w - left - pad - gfx.px(CARET_W);
         if caret_in_text - self.scroll > avail {
             self.scroll = caret_in_text - avail;
         }
@@ -578,43 +816,61 @@ impl Search {
         let shift = if empty { 0.0 } else { self.scroll };
         let ty = ((input_h - line_h) / 2.0).round();
 
-        // Iconos de las filas que se ven, leídos de la caché una sola vez.
-        if let Some(cache) = self.icons.as_mut() {
-            for &i in self.hits.iter().take(n_rows) {
-                let target = &self.apps[i].target;
-                if !self.pixels.contains_key(target) {
-                    let p = cache.read(target);
-                    self.pixels.insert(target.clone(), p);
-                }
+        // Iconos de lo que se ve, leídos de la caché una sola vez.
+        for k in 0..n_apps {
+            let target = self.apps[self.hits[k]].target.clone();
+            if let Some(set) = self.icons() {
+                set.read(&target);
             }
         }
-        let text_x = if self.icons.is_some() {
-            pad + self.icon_px as f32 + gfx.px(ICON_GAP)
-        } else {
-            pad
-        };
 
-        let mut rows: Vec<IDWriteTextLayout> = Vec::with_capacity(n_rows);
-        for k in 0..self.hits.len().min(n_rows) {
+        let mut names: Vec<IDWriteTextLayout> = Vec::with_capacity(slots.len());
+        for (k, slot) in slots.iter().enumerate().take(n_apps) {
             let name = self.apps[self.hits[k]].name.clone();
-            let l = self.layout(gfx, Style::Body, &name)?;
-            rows.push(l);
+            let l = if grid {
+                self.cell_name(gfx, &name, slot.right - slot.left)?
+            } else {
+                self.layout(gfx, Style::Body, &name)?
+            };
+            names.push(l);
         }
-        if self.has_web() && rows.len() < n_rows {
+        if slots.len() > n_apps {
             let label = format!("Buscar «{}» en la web", self.query());
-            let l = self.layout(gfx, Style::Body, &label)?;
-            rows.push(l);
+            names.push(self.layout(gfx, Style::Body, &label)?);
         }
-        // Con la búsqueda vacía, las filas son recientes: la elegida dice
-        // cómo quitarla. (layout, ancho)
-        let hint = if self.query().is_empty() && self.sel < self.hits.len().min(n_rows) {
+        let recent = self.query().is_empty() && self.sel < n_apps;
+        // En la lista, la reciente elegida dice cómo quitarla. (layout, ancho)
+        let hint = if recent && !grid {
             let l = self.layout(gfx, Style::Caption, FORGET_HINT)?;
-            let mut hm = DWRITE_TEXT_METRICS::default();
-            unsafe { l.GetMetrics(&mut hm)? };
-            Some((l, hm.width.ceil()))
+            let hw = width(&l)?;
+            Some((l, hw))
         } else {
             None
         };
+        // En la cuadrícula, un título arriba y la ayuda de teclas abajo.
+        let head = if grid && n_apps > 0 {
+            let title = if recent { "Recientes" } else { "Aplicaciones" };
+            Some(self.layout(gfx, Style::Caption, title)?)
+        } else {
+            None
+        };
+        let mut keys = Vec::new();
+        if grid && !slots.is_empty() {
+            for (key, what) in [
+                ("↵", "Abrir"),
+                ("← → ↑ ↓", "Elegir"),
+                ("Supr", "Quitar"),
+                ("Esc", "Cerrar"),
+            ] {
+                if key == "Supr" && !recent {
+                    continue;
+                }
+                let key = self.layout(gfx, Style::Caption, key)?;
+                let what = self.layout(gfx, Style::Caption, what)?;
+                let (kw, ww) = (width(&key)?, width(&what)?);
+                keys.push((key, kw, what, ww));
+            }
+        }
         let caption_h = self.caption_h;
 
         let t = &self.c.t;
@@ -626,8 +882,11 @@ impl Search {
             rt.DrawGeometry(&panel, &t.edge, 1.0, None);
 
             // Campo de texto.
+            if let Some(glyph) = &self.glyph {
+                draw_glyph(gfx, rt, glyph, (0.0, input_h), &t.accent)?;
+            }
             let field = D2D_RECT_F {
-                left: pad,
+                left,
                 top: 0.0,
                 right: w - pad,
                 bottom: input_h,
@@ -636,9 +895,9 @@ impl Search {
             if let Some((x0, x1)) = selection {
                 rt.FillRectangle(
                     &D2D_RECT_F {
-                        left: (pad + x0 - shift).round(),
+                        left: (left + x0 - shift).round(),
                         top: ty,
-                        right: (pad + x1 - shift).round(),
+                        right: (left + x1 - shift).round(),
                         bottom: ty + self.title_h,
                     },
                     &self.highlight,
@@ -646,27 +905,29 @@ impl Search {
             }
             rt.DrawTextLayout(
                 windows_numerics::Vector2 {
-                    x: pad - shift,
+                    // El texto de ayuda, sin que el cursor lo pise.
+                    x: left - shift + if empty { gfx.px(2.0 * CARET_W) } else { 0.0 },
                     y: ty,
                 },
                 &typed,
                 &t.brushes[style as usize],
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
-            let caret_x = (pad + caret_in_text - shift).round();
+            let caret_y = ((input_h - self.title_h) / 2.0).round();
+            let caret_x = (left + caret_in_text - shift).round();
             rt.FillRectangle(
                 &D2D_RECT_F {
                     left: caret_x,
-                    top: ty + 2.0,
+                    top: caret_y + 2.0,
                     right: caret_x + gfx.px(CARET_W),
-                    bottom: ty + self.title_h - 2.0,
+                    bottom: caret_y + self.title_h - 2.0,
                 },
                 &t.accent,
             );
             rt.PopAxisAlignedClip();
 
             // Resultados, con una línea de separación si hay alguno.
-            if !rows.is_empty() {
+            if !slots.is_empty() {
                 rt.FillRectangle(
                     &D2D_RECT_F {
                         left: pad,
@@ -677,79 +938,105 @@ impl Search {
                     &t.edge,
                 );
             }
-            let mut y = input_h + inset;
-            for (k, layout) in rows.iter().enumerate() {
-                let row = D2D_RECT_F {
-                    left: inset,
-                    top: y,
-                    right: w - inset,
-                    bottom: y + row_h,
-                };
+            let muted = &t.brushes[Style::Caption as usize];
+            let text = |x: f32, y: f32, l: &IDWriteTextLayout, brush: &ID2D1SolidColorBrush| {
+                rt.DrawTextLayout(
+                    windows_numerics::Vector2 {
+                        x: x.round(),
+                        y: y.round(),
+                    },
+                    l,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            };
+            if let Some(head) = &head {
+                let y = input_h + gfx.px(ROW_INSET) + (gfx.px(HEAD_H) - caption_h) / 2.0;
+                text(pad, y, head, muted);
+            }
+            for (k, (slot, name)) in slots.iter().zip(&names).enumerate() {
                 if k == self.sel {
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
-                            rect: row,
+                            rect: *slot,
                             radiusX: gfx.px(ROW_RADIUS),
                             radiusY: gfx.px(ROW_RADIUS),
                         },
                         &self.selected,
                     );
                 }
-                let is_web = k >= self.hits.len();
-                let brush = &t.brushes[if is_web { Style::Caption } else { Style::Body } as usize];
+                let is_web = k >= n_apps;
+                let brush = if is_web {
+                    muted
+                } else {
+                    &t.brushes[Style::Body as usize]
+                };
+                if grid && !is_web {
+                    let y = slot.top + gfx.px(CELL_PAD + icons::GRID_ICON_DIP + CELL_GAP);
+                    text(slot.left + gfx.px(CELL_GAP), y, name, brush);
+                    continue;
+                }
+                let middle = |h: f32| (slot.top + slot.bottom - h) / 2.0;
                 // La pista, a la derecha de la fila elegida; el nombre se
                 // corta antes de llegar a ella.
                 let mut name_right = w - pad;
                 if let (true, Some((hl, hw))) = (k == self.sel, &hint) {
-                    let hx = (w - pad - hw).round();
-                    rt.DrawTextLayout(
-                        windows_numerics::Vector2 {
-                            x: hx,
-                            y: y + ((row_h - caption_h) / 2.0).round(),
-                        },
-                        hl,
-                        &t.brushes[Style::Caption as usize],
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                    );
-                    name_right = hx - gfx.px(ICON_GAP);
+                    let hx = w - pad - hw;
+                    text(hx, middle(caption_h), hl, muted);
+                    name_right = hx.round() - gfx.px(ICON_GAP);
                 }
                 rt.PushAxisAlignedClip(
                     &D2D_RECT_F {
                         left: pad,
                         right: name_right,
-                        ..row
+                        ..*slot
                     },
                     D2D1_ANTIALIAS_MODE_ALIASED,
                 );
-                rt.DrawTextLayout(
-                    windows_numerics::Vector2 {
-                        x: text_x,
-                        y: y + ((row_h - self.body_h) / 2.0).round(),
-                    },
-                    layout,
-                    brush,
-                    D2D1_DRAW_TEXT_OPTIONS_NONE,
-                );
-                if let (true, Some(glyph)) = (is_web, &self.glyph) {
-                    let mut gm = DWRITE_TEXT_METRICS::default();
-                    glyph.GetMetrics(&mut gm)?;
-                    let slot = self.icon_px as f32;
-                    rt.DrawTextLayout(
-                        windows_numerics::Vector2 {
-                            x: (pad + (slot - gm.width) / 2.0).round(),
-                            y: (y + (row_h - gm.height) / 2.0).round(),
-                        },
-                        glyph,
-                        brush,
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
-                    );
-                }
+                text(left, middle(self.body_h), name, brush);
+                let drawn = match &self.glyph {
+                    Some(g) if is_web => draw_glyph(gfx, rt, g, (slot.top, slot.bottom), brush),
+                    _ => Ok(()),
+                };
                 rt.PopAxisAlignedClip();
-                y += row_h;
+                drawn?;
+            }
+            if !keys.is_empty() {
+                let top = size.cy as f32 - gfx.px(FOOT_H);
+                let y = top + (gfx.px(FOOT_H) - caption_h) / 2.0;
+                rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: pad,
+                        top: top.round(),
+                        right: w - pad,
+                        bottom: top.round() + 1.0,
+                    },
+                    &t.edge,
+                );
+                let mut x = pad;
+                for (key, kw, what, ww) in &keys {
+                    let cap = kw + gfx.px(12.0);
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: x.round(),
+                                top: y.round() - 1.0,
+                                right: (x + cap).round(),
+                                bottom: (y + caption_h).round() + 1.0,
+                            },
+                            radiusX: gfx.px(4.0),
+                            radiusY: gfx.px(4.0),
+                        },
+                        &t.edge,
+                    );
+                    text(x + gfx.px(6.0), y, key, muted);
+                    text(x + cap + gfx.px(6.0), y, what, muted);
+                    x += cap + ww + gfx.px(22.0);
+                }
             }
             rt.EndDraw(None, None)?;
         }
-        self.blend_icons(gfx, input_h + inset, n_rows);
+        self.blend_icons(gfx, &slots);
         // Solo la parte de arriba de la DIB: la ventana toma ese tamaño.
         self.c.size = size;
         self.c.present(None)
@@ -989,8 +1276,44 @@ fn copy(owner: HWND, text: &str) {
     }
 }
 
+/// Donde empiezan el texto de la búsqueda y los nombres de la lista: a la
+/// derecha de la lupa y de los iconos.
+fn text_left(gfx: &Gfx) -> f32 {
+    gfx.px(PADDING) + gfx.px(icons::ICON_DIP).round() + gfx.px(ICON_GAP)
+}
+
+fn width(l: &IDWriteTextLayout) -> Result<f32> {
+    let mut m = DWRITE_TEXT_METRICS::default();
+    unsafe { l.GetMetrics(&mut m)? };
+    Ok(m.width.ceil())
+}
+
+/// La lupa, centrada en la columna de los iconos y entre `top` y `bottom`.
+fn draw_glyph(
+    gfx: &Gfx,
+    rt: &ID2D1DCRenderTarget,
+    glyph: &IDWriteTextLayout,
+    (top, bottom): (f32, f32),
+    brush: &ID2D1SolidColorBrush,
+) -> Result<()> {
+    let mut m = DWRITE_TEXT_METRICS::default();
+    unsafe {
+        glyph.GetMetrics(&mut m)?;
+        rt.DrawTextLayout(
+            windows_numerics::Vector2 {
+                x: (gfx.px(PADDING) + (gfx.px(icons::ICON_DIP) - m.width) / 2.0).round(),
+                y: ((top + bottom - m.height) / 2.0).round(),
+            },
+            glyph,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+        );
+    }
+    Ok(())
+}
+
 /// Lupa (U+E721 de Segoe Fluent Icons, la fuente de iconos de Windows 11)
-/// para la fila de la búsqueda web. Es texto: no cuesta un bitmap.
+/// para el campo y la fila de la búsqueda web. Es texto: no cuesta un bitmap.
 fn search_glyph(gfx: &Gfx, size: f32) -> Result<IDWriteTextLayout> {
     unsafe {
         let format = gfx.dw.CreateTextFormat(
@@ -1045,6 +1368,43 @@ mod tests {
             caret,
             anchor: None,
         }
+    }
+
+    #[test]
+    fn moving_in_the_grid() {
+        use Key::*;
+        // 7 aplicaciones en filas de 5, y la web (la 7) debajo.
+        let go = |sel, key| grid_step(sel, 7, true, 5, key);
+        assert_eq!((go(0, Right), go(7, Right), go(0, Left)), (1, 0, 7));
+        assert_eq!((go(1, Down), go(4, Down)), (6, 6)); // la fila corta
+        assert_eq!((go(6, Down), go(7, Down)), (7, 0));
+        assert_eq!((go(7, Up), go(6, Up), go(2, Up)), (5, 1, 7));
+        // Sin web, da la vuelta por la misma columna.
+        let go = |sel, key| grid_step(sel, 7, false, 5, key);
+        assert_eq!((go(6, Down), go(1, Up), go(4, Up)), (1, 6, 6));
+        // Solo la web, o nada.
+        for key in [Up, Down, Left, Right] {
+            assert_eq!(grid_step(0, 0, true, 5, key), 0);
+            assert_eq!(grid_step(0, 0, false, 5, key), 0);
+        }
+    }
+
+    #[test]
+    fn grid_size() {
+        assert_eq!(grid_fit(560.0, 372.0), Some((5, 2)));
+        assert_eq!(grid_fit(560.0, 300.0), Some((5, 1)));
+        // Pequeño para la cuadrícula: se ve la lista.
+        assert_eq!(grid_fit(200.0, 372.0), None);
+        assert_eq!(grid_fit(560.0, 200.0), None);
+    }
+
+    #[test]
+    fn looks() {
+        for l in [Look::List, Look::Grid, Look::Mixed] {
+            assert_eq!(Look::parse(l.name()), Some(l));
+        }
+        assert_eq!(Look::parse("otro"), None);
+        assert_eq!(icon_sizes(Look::Mixed, 1.5), [36, 60]);
     }
 
     #[test]

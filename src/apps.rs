@@ -59,21 +59,10 @@ impl AppItem {
 /// ninguna): el buscador sigue sirviendo para la web.
 ///
 /// El hijo termina la lista con una línea vacía y después, ya sin que nadie
-/// le espere, pone al día la caché de iconos de `icon_px` píxeles (ver
-/// `icons`). Por eso se lee hasta esa línea y no hasta que el hijo sale.
-pub fn load(icon_px: u32) -> Vec<AppItem> {
-    let Ok(exe) = std::env::current_exe() else {
-        return Vec::new();
-    };
-    let child = Command::new(exe)
-        .arg(LIST_FLAG)
-        .arg(icon_px.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn();
-    let Ok(mut child) = child else {
+/// le espere, pone al día las cachés de iconos de los tamaños `icon_px`, en
+/// píxeles (ver `icons`). Por eso se lee hasta esa línea y no hasta que el hijo sale.
+pub fn load(icon_px: &[u32]) -> Vec<AppItem> {
+    let Ok(mut child) = list_child(icon_px, Stdio::piped()) else {
         return Vec::new();
     };
     let Some(stdout) = child.stdout.take() else {
@@ -105,10 +94,38 @@ pub fn load(icon_px: u32) -> Vec<AppItem> {
     list
 }
 
-/// En el proceso hijo (`--list-apps [px]`): escribe una aplicación por
+/// Lanza el hijo que lista las aplicaciones y pone al día sus iconos.
+fn list_child(icon_px: &[u32], out: Stdio) -> std::io::Result<std::process::Child> {
+    let sizes: Vec<String> = icon_px.iter().map(u32::to_string).collect();
+    Command::new(std::env::current_exe()?)
+        .arg(LIST_FLAG)
+        .arg(sizes.join(","))
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+}
+
+/// Prepara las cachés de iconos sin leer la lista ni esperar al hijo: al
+/// elegir otro estilo de buscador, para que se abra ya con sus iconos.
+pub fn prepare_icons(icon_px: &[u32]) {
+    let _ = list_child(icon_px, Stdio::null());
+}
+
+/// Los tamaños de icono del argumento de `--list-apps` («24» o «24,40»).
+pub fn icon_sizes(arg: Option<&str>) -> Vec<u32> {
+    arg.unwrap_or_default()
+        .split(',')
+        .filter_map(|s| s.parse().ok())
+        .take(2)
+        .collect()
+}
+
+/// En el proceso hijo (`--list-apps [px[,px]]`): escribe una aplicación por
 /// línea, `nombre\tdestino`, y una línea vacía al final. Con `px`, después
-/// pone al día la caché de iconos de ese tamaño, en segundo plano.
-pub fn print_list(icon_px: Option<u32>) {
+/// pone al día las cachés de iconos de esos tamaños, en segundo plano.
+pub fn print_list(icon_px: &[u32]) {
     let _com = ComScope::new();
     let mut out = Vec::new();
     let _ = read_folder(&mut out);
@@ -124,11 +141,13 @@ pub fn print_list(icon_px: Option<u32>) {
     let _ = stdout.write_all(text.as_bytes());
     let _ = stdout.flush();
     drop(stdout);
-    // Si la caché es nueva, se avisa al residente: si el buscador sigue
+    // Si alguna caché es nueva, se avisa al residente: si el buscador sigue
     // abierto (la primera vez, mientras se creaba), muestra ya los iconos.
-    if let Some(px) = icon_px
-        && crate::icons::refresh(&out, px)
-    {
+    let mut fresh = false;
+    for &px in icon_px {
+        fresh |= crate::icons::refresh(&out, px);
+    }
+    if fresh {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
         unsafe {

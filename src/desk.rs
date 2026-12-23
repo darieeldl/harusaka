@@ -27,6 +27,8 @@
 //! en todas («Sincronizar» en Studio).
 //! `color` (opcional): el color de Harusaka, `"#RRGGBB"` (ver `view::accent`);
 //! sin él, el de por defecto.
+//! `buscador` (opcional): el estilo del buscador, `"cuadricula"` o `"mixto"`
+//! (ver `search::Look`); sin él, la lista.
 
 use std::path::Path;
 
@@ -34,6 +36,7 @@ use serde_json::{Map, Value, json};
 use windows::Win32::Foundation::RECT;
 
 use crate::library::MAX_WIDGETS;
+use crate::search::Look;
 
 /// Lo que guarda el archivo.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,6 +54,8 @@ pub struct Saved {
     pub same_opacity: bool,
     /// El color de Harusaka (`"color"`, 0xRRGGBB), si se eligió uno.
     pub color: Option<u32>,
+    /// El estilo del buscador (`"buscador"`).
+    pub search_look: Look,
 }
 
 /// Lo que se guarda aparte de las copias, los atajos y la escala.
@@ -61,6 +66,8 @@ pub struct Prefs {
     pub same_opacity: bool,
     /// El color de Harusaka; no se escribe si es el de por defecto.
     pub color: u32,
+    /// El estilo del buscador; no se escribe si es la lista.
+    pub search_look: Look,
 }
 
 /// Un color `"#RRGGBB"` (de un archivo o de Studio) como 0xRRGGBB.
@@ -203,6 +210,11 @@ fn parse(src: &str) -> Result<Saved, String> {
     let no_updates = v.get("versiones").and_then(Value::as_bool) == Some(false);
     let same_opacity = v.get("fondo_igual").and_then(Value::as_bool) == Some(true);
     let color = v.get("color").and_then(Value::as_str).and_then(parse_color);
+    let search_look = v
+        .get("buscador")
+        .and_then(Value::as_str)
+        .and_then(Look::parse)
+        .unwrap_or_default();
     let scale = v
         .get("escala")
         .and_then(Value::as_f64)
@@ -216,6 +228,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         no_updates,
         same_opacity,
         color,
+        search_look,
     })
 }
 
@@ -245,8 +258,8 @@ pub fn write(
             o
         })
         .collect();
-    // `bloqueado`, `atajos`, `versiones`, `fondo`, `fondo_igual` y `color`
-    // solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
+    // `bloqueado`, `atajos`, `versiones`, `fondo`, `fondo_igual`, `color`
+    // y `buscador` solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if prefs.locked {
         doc["bloqueado"] = json!(true);
@@ -262,6 +275,9 @@ pub fn write(
     }
     if prefs.color != crate::view::DEFAULT_ACCENT {
         doc["color"] = json!(color_text(prefs.color));
+    }
+    if prefs.search_look != Look::List {
+        doc["buscador"] = json!(prefs.search_look.name());
     }
     let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
@@ -554,6 +570,7 @@ mod tests {
                 } else {
                     crate::view::DEFAULT_ACCENT
                 },
+                search_look: if on { Look::Mixed } else { Look::List },
             };
             write(&path, &copies, &hotkeys, 1.25, prefs).unwrap();
             let saved = read(&path).unwrap().unwrap();
@@ -564,6 +581,7 @@ mod tests {
             assert_eq!(saved.no_updates, on);
             assert_eq!(saved.same_opacity, on);
             assert_eq!(saved.color, on.then_some(0x4DB2EC));
+            assert_eq!(saved.search_look, prefs.search_look);
         }
         // Con el panel entero, `fondo` no se escribe.
         let prefs = Prefs {
@@ -572,7 +590,9 @@ mod tests {
         };
         write(&path, &[p("clock", None)], &Map::new(), 1.0, prefs).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("fondo") && !text.contains("color"), "{text}");
+        for key in ["fondo", "color", "buscador"] {
+            assert!(!text.contains(key), "{text}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
