@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "dev.harusaka.calendar",
-  "name": "Calendario",
-  "version": "1.0.0",
-  "description": "El mes, con el día de hoy marcado.",
+  "name": "Calendar",
+  "version": "1.1.0",
+  "description": "The month, with today highlighted.",
   "author": "Harusaka",
   "license": "Apache-2.0",
   "size": { "w": 260, "h": 250 },
@@ -20,5 +20,11 @@
       ]},
       { "type": "calendar", "source": "hoy" }
     ]
+  },
+  "translations": {
+    "es": {
+      "Calendar": "Calendario",
+      "The month, with today highlighted.": "El mes, con el día de hoy marcado."
+    }
   }
 }

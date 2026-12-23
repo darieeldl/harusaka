@@ -31,8 +31,11 @@ DefaultDirName={autopf}\Harusaka
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
-; El idioma de Windows; la pregunta solo si no es ninguno de estos.
-ShowLanguageDialog=auto
+; Siempre se pregunta, con el inglés elegido (el primero de [Languages]). Al
+; actualizar sale el que se use: el residente lo apunta donde lo recuerda Inno
+; Setup (ver src/lang.rs).
+ShowLanguageDialog=yes
+LanguageDetectionMethod=none
 ; Solo Windows 11 (ver CLAUDE.md), 64 bits.
 MinVersion=10.0.22000
 ArchitecturesAllowed=x64compatible
@@ -56,8 +59,9 @@ RestartApplications=no
 ChangesAssociations=yes
 
 [Languages]
-Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+; Los nombres son los códigos que lee Harusaka (ver [Registry]).
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [CustomMessages]
 es.Autostart=Iniciar Harusaka con Windows
@@ -82,6 +86,8 @@ Name: "{autoprograms}\Harusaka"; Filename: "{app}\harusaka.exe"
 Name: "{autoprograms}\Harusaka Studio"; Filename: "{app}\harusaka-studio.exe"
 
 [Registry]
+; El idioma elegido, que es también el de Harusaka y Studio (ver src/lang.rs).
+Root: HKCU; Subkey: "Software\Harusaka"; ValueType: string; ValueName: "Language"; ValueData: "{language}"; Flags: uninsdeletekey
 ; Abrir un .hwidget con Harusaka lo instala (con su confirmación).
 Root: HKCU; Subkey: "Software\Classes\.hwidget"; ValueType: string; ValueName: ""; ValueData: "Harusaka.Widget"
 ; También en «Abrir con». Al desinstalar, la asociación solo se quita si sigue

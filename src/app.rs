@@ -375,7 +375,10 @@ impl App {
             let w = match (res, prev) {
                 (Ok(w), _) => Rc::new(w),
                 (Err(e), Some(w)) => {
-                    errors.push(format!("{e}\n(se mantiene la versión anterior)"));
+                    errors.push(crate::tr!(
+                        "{e}\n(the previous version is kept)",
+                        "{e}\n(se mantiene la versión anterior)"
+                    ));
                     w
                 }
                 (Err(e), None) => {
@@ -391,7 +394,10 @@ impl App {
         }
         let saved = match &desk_path {
             Some(p) => desk::read(p).unwrap_or_else(|e| {
-                errors.push(format!("{e}\n(los widgets se colocan como al principio)"));
+                errors.push(crate::tr!(
+                    "{e}\n(widgets are placed as on first run)",
+                    "{e}\n(los widgets se colocan como al principio)"
+                ));
                 None
             }),
             None => Some(desk::Saved {
@@ -570,13 +576,20 @@ impl App {
                     note: self.note_text(copy),
                     win,
                 }),
-                Err(e) => errors.push(format!("{}:\nError de Windows: {e}", path.display())),
+                Err(e) => errors.push(crate::tr!(
+                    "{}:\nWindows error: {e}",
+                    "{}:\nError de Windows: {e}",
+                    path.display()
+                )),
             }
         }
 
         self.start_sources();
         if let Err(e) = self.refresh(true, true) {
-            errors.push(format!("Error de Windows al dibujar: {e}"));
+            errors.push(crate::tr!(
+                "Windows error while drawing: {e}",
+                "Error de Windows al dibujar: {e}"
+            ));
         }
         for item in &self.items {
             unsafe {
@@ -862,6 +875,7 @@ impl App {
                 Node::Column(_)
                 | Node::Row(_)
                 | Node::Grid { .. }
+                | Node::Divider
                 | Node::Input { .. }
                 | Node::List { .. } => {}
                 Node::Note { placeholder, h } => {
@@ -1448,6 +1462,7 @@ impl App {
         let rect = |r: RECT| json!({ "x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top });
         json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "lang": crate::lang::get().code(),
             "dir": self.desk_path.as_deref().and_then(Path::parent),
             "locked": locked(),
             "same_opacity": self.same_opacity,
@@ -1697,8 +1712,12 @@ impl App {
         let Some((dir, id)) = self.notes_dir().zip(id) else {
             return String::new();
         };
-        note::read(&note::path(dir, id))
-            .unwrap_or_else(|e| format!("No se puede leer la nota: {e}"))
+        note::read(&note::path(dir, id)).unwrap_or_else(|e| {
+            crate::tr!(
+                "The note can’t be read: {e}",
+                "No se puede leer la nota: {e}"
+            )
+        })
     }
 
     /// Se guardó la nota `id` (ver `note`): la vuelve a leer y la repinta.
@@ -1945,9 +1964,9 @@ impl App {
         let own = self.actions[k].widget.action.as_ref().map(|a| a.hotkey);
         let new = match keys {
             Some(s) => widget::parse_hotkey(s).ok_or_else(|| {
-                format!("«{s}» no es un atajo válido: usa Ctrl, Alt o Win con una tecla (Espacio, A–Z, 0–9, F1–F24).")
+                crate::tr!("“{s}” isn’t a valid shortcut: use Ctrl, Alt or Win with a key (Space, A–Z, 0–9, F1–F24).", "«{s}» no es un atajo válido: usa Ctrl, Alt o Win con una tecla (Espacio, A–Z, 0–9, F1–F24).")
             })?,
-            None => own.ok_or("el widget no tiene atajo propio")?,
+            None => own.ok_or(crate::lang::t("the widget has no shortcut of its own", "el widget no tiene atajo propio"))?,
         };
         if let Some(other) = self
             .actions
@@ -1955,7 +1974,11 @@ impl App {
             .enumerate()
             .find(|(j, a)| *j != k && a.keys == new)
         {
-            return Err(format!("Ese atajo ya lo usa «{}».", other.1.widget.name));
+            return Err(crate::tr!(
+                "That shortcut is already used by “{}”.",
+                "Ese atajo ya lo usa «{}».",
+                other.1.widget.name
+            ));
         }
         let id = k as i32 + 1;
         let a = &mut self.actions[k];
@@ -2180,12 +2203,13 @@ pub const CMD_SAME_FACE: u32 = 7;
 /// Un color liso: se elige en Studio, en la gama de esa copia.
 pub const CMD_COLOR: u32 = 8;
 pub const CMD_OPACITY: u32 = 100;
-const OPACITIES: [(u8, PCWSTR); 5] = [
-    (100, w!("Entero")),
-    (75, w!("75 %")),
-    (50, w!("50 %")),
-    (25, w!("25 %")),
-    (0, w!("Sin fondo")),
+/// Cuánto se ve el fondo: opacidad y texto en inglés y en español.
+const OPACITIES: [(u8, PCWSTR, PCWSTR); 5] = [
+    (100, w!("Full"), w!("Entero")),
+    (75, w!("75%"), w!("75 %")),
+    (50, w!("50%"), w!("50 %")),
+    (25, w!("25%"), w!("25 %")),
+    (0, w!("No background"), w!("Sin fondo")),
 ];
 /// Opción `o` del ajuste `s` (de tipo `choice`): `CMD_SETTING + s *
 /// CHOICE_SLOTS + o`.
@@ -2233,7 +2257,7 @@ fn place_items(w: &Widget, vals: &[Val]) -> Vec<(usize, String)> {
         .filter_map(|(i, (s, v))| {
             let now = match v {
                 Val::Place(_) => s.text(v, 0),
-                Val::Zone(None) => settings::LOCAL_NAME.to_lowercase(),
+                Val::Zone(None) => settings::local_name().to_lowercase(),
                 Val::Zone(Some(z)) => z.name.clone(),
                 Val::Choice(_) => return None,
             };
@@ -2344,19 +2368,35 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
             ok = ok
                 .and_then(|_| {
                     let on = mark(!m.face.light && m.face.solid.is_none());
-                    AppendMenuW(sub, on, CMD_DARK as usize, w!("Oscuro"))
+                    AppendMenuW(
+                        sub,
+                        on,
+                        CMD_DARK as usize,
+                        crate::lang::t(w!("Dark"), w!("Oscuro")),
+                    )
                 })
                 .and_then(|_| {
                     let on = mark(m.face.light && m.face.solid.is_none());
-                    AppendMenuW(sub, on, CMD_LIGHT as usize, w!("Claro"))
+                    AppendMenuW(
+                        sub,
+                        on,
+                        CMD_LIGHT as usize,
+                        crate::lang::t(w!("Light"), w!("Claro")),
+                    )
                 });
             // Un color liso se elige en Studio, que se abre en esta copia.
             ok = ok.and_then(|_| {
                 let on = mark(m.face.solid.is_some());
-                AppendMenuW(sub, on, CMD_COLOR as usize, w!("Color…"))
+                AppendMenuW(
+                    sub,
+                    on,
+                    CMD_COLOR as usize,
+                    crate::lang::t(w!("Color…"), w!("Color…")),
+                )
             });
             ok = ok.and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None));
-            for (v, text) in OPACITIES {
+            for (v, en, es) in OPACITIES {
+                let text = crate::lang::t(en, es);
                 let id = (CMD_OPACITY + u32::from(v)) as usize;
                 ok = ok.and_then(|_| AppendMenuW(sub, mark(m.face.opacity == v), id, text));
             }
@@ -2364,10 +2404,18 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                 .and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None))
                 .and_then(|_| {
                     let on = mark(m.same_face);
-                    let text = w!("Igual en todos los widgets");
+                    let text =
+                        crate::lang::t(w!("Same on all widgets"), w!("Igual en todos los widgets"));
                     AppendMenuW(sub, on, CMD_SAME_FACE as usize, text)
                 })
-                .and_then(|_| AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Fondo")));
+                .and_then(|_| {
+                    AppendMenuW(
+                        menu,
+                        MF_POPUP,
+                        sub.0 as usize,
+                        crate::lang::t(w!("Background"), w!("Fondo")),
+                    )
+                });
         }
         ok = ok.and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
         ok = ok.and_then(|_| {
@@ -2375,7 +2423,7 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                 menu,
                 flag(m.can_add),
                 CMD_ADD_COPY as usize,
-                w!("Añadir otra copia"),
+                crate::lang::t(w!("Add another copy"), w!("Añadir otra copia")),
             )
         });
         // Las dos siempre a la vista: con una sola copia, «Quitar esta copia»
@@ -2386,7 +2434,7 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                     menu,
                     flag(m.can_remove),
                     CMD_REMOVE_COPY as usize,
-                    w!("Quitar esta copia"),
+                    crate::lang::t(w!("Remove this copy"), w!("Quitar esta copia")),
                 )
             })
             .and_then(|_| {
@@ -2394,11 +2442,11 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                     menu,
                     flag(m.can_uninstall),
                     CMD_UNINSTALL as usize,
-                    w!("Quitar widget…"),
+                    crate::lang::t(w!("Remove widget…"), w!("Quitar widget…")),
                 )
             })
             .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
-            .and_then(|_| AppendMenuW(menu, lock_flag(m.locked), CMD_LOCK as usize, LOCK_TEXT));
+            .and_then(|_| AppendMenuW(menu, lock_flag(m.locked), CMD_LOCK as usize, lock_text()));
         let mut cmd = 0;
         if ok.is_ok() {
             // Sin esto el menú no se cierra al hacer clic fuera.
@@ -2421,7 +2469,9 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
 
 /// Texto de la orden de bloquear, igual en el menú del widget y en el de la
 /// bandeja; lleva una marca cuando está activa.
-pub const LOCK_TEXT: PCWSTR = w!("Bloquear posición");
+pub fn lock_text() -> PCWSTR {
+    crate::lang::t(w!("Lock position"), w!("Bloquear posición"))
+}
 
 pub fn lock_flag(locked: bool) -> MENU_ITEM_FLAGS {
     if locked {
@@ -2504,12 +2554,12 @@ fn register_hotkey(host: HWND, id: i32, hk: Hotkey) -> std::result::Result<(), S
     }
     unsafe { RegisterHotKey(Some(host), id, mods, u32::from(hk.vk)) }.map_err(|e| {
         if e.code() == ERROR_HOTKEY_ALREADY_REGISTERED.to_hresult() {
-            format!(
-                "el atajo {} ya lo usa otra aplicación; elige otro en Harusaka Studio > Ajustes",
+            crate::tr!(
+                "another app already uses the shortcut {}; choose a different one in Harusaka Studio > Settings", "el atajo {} ya lo usa otra aplicación; elige otro en Harusaka Studio > Ajustes",
                 hk.text()
             )
         } else {
-            format!("no se pudo registrar el atajo de teclado: {e}")
+            crate::tr!("the keyboard shortcut couldn’t be registered: {e}", "no se pudo registrar el atajo de teclado: {e}")
         }
     })
 }

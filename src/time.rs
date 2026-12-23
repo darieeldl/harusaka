@@ -1,20 +1,21 @@
 //! Proveedor `time`: la hora, la fecha larga en el formato regional del
-//! usuario y sus partes (día, mes, año, nombres del mes y del día). La hora local del equipo o, con una zona (ver `settings`, tipo
-//! `zone`), la de esa zona, con su horario de verano.
+//! usuario y sus partes (día, mes, año, nombres del mes y del día). La hora
+//! local del equipo o, con una zona (ver `settings`, tipo `zone`), la de esa
+//! zona, con su horario de verano y su diferencia con la local.
 
 use std::fmt::Write;
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
-    DATE_LONGDATE, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK,
-    LOCALE_SSHORTESTDAYNAME1,
+    DATE_LONGDATE, GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName,
+    LOCALE_IFIRSTDAYOFWEEK, LOCALE_SSHORTESTDAYNAME1,
 };
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::System::Time::{
     DYNAMIC_TIME_ZONE_INFORMATION, EnumDynamicTimeZoneInformation,
     SystemTimeToTzSpecificLocalTimeEx,
 };
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR};
 
 /// Campos que expone, en el orden de los índices de `widget::Seg::Var`.
 pub const FIELDS: &[&str] = &[
@@ -27,6 +28,7 @@ pub const FIELDS: &[&str] = &[
     "year",
     "month_name",
     "weekday",
+    "diff",
 ];
 const HH: usize = 0;
 const MM: usize = 1;
@@ -37,6 +39,7 @@ pub const MONTH: usize = 5;
 pub const YEAR: usize = 6;
 const MONTH_NAME: usize = 7;
 const WEEKDAY: usize = 8;
+const DIFF: usize = 9;
 const N: usize = FIELDS.len();
 /// Los campos que cambian con la fecha (máscara de bits).
 pub const DATE_FIELDS: u64 = (1 << DATE_LONG) | (0b11111 << DAY);
@@ -71,27 +74,28 @@ impl TimeProvider {
         self.last = None;
     }
 
-    /// La hora ahora: la local o la de la zona.
-    fn now(&self) -> SYSTEMTIME {
+    /// La hora ahora: la local o la de la zona. Con una zona, también la local
+    /// de ese mismo instante, para la diferencia.
+    fn now(&self) -> (SYSTEMTIME, Option<SYSTEMTIME>) {
         unsafe {
-            match &self.zone {
-                None => GetLocalTime(),
-                Some(z) => {
-                    let utc = GetSystemTime();
-                    let mut t = SYSTEMTIME::default();
-                    match SystemTimeToTzSpecificLocalTimeEx(Some(&**z), &utc, &mut t) {
-                        Ok(()) => t,
-                        Err(_) => GetLocalTime(),
-                    }
-                }
+            let Some(z) = &self.zone else {
+                return (GetLocalTime(), None);
+            };
+            let utc = GetSystemTime();
+            let (mut t, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+            if SystemTimeToTzSpecificLocalTimeEx(Some(&**z), &utc, &mut t).is_err() {
+                return (GetLocalTime(), None);
             }
+            // Sin zona: la del equipo.
+            let ok = SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).is_ok();
+            (t, ok.then_some(local))
         }
     }
 
     /// Lee la hora y devuelve la máscara de campos que cambiaron (bit = índice)
     /// y los milisegundos hasta el próximo múltiplo de `every`.
     pub fn update(&mut self) -> (u64, u32) {
-        let t = self.now();
+        let (t, local) = self.now();
         let mut changed = 0u64;
         let prev = self.last;
         let differs = |f: fn(&SYSTEMTIME) -> u16| prev.as_ref().is_none_or(|p| f(p) != f(&t));
@@ -116,6 +120,15 @@ impl TimeProvider {
             self.values[WEEKDAY] = capitalized(date_text(&t, Some("dddd")));
             changed |= DATE_FIELDS;
         }
+        // La diferencia cambia con el horario de verano y, el «mañana», a
+        // medianoche de cualquiera de las dos: basta mirarla cada minuto.
+        if differs(|t| t.wMinute) || differs(|t| t.wHour) {
+            let diff = local.map(|l| diff_text(&t, &l)).unwrap_or_default();
+            if prev.is_none() || diff != self.values[DIFF] {
+                self.values[DIFF] = diff;
+                changed |= 1 << DIFF;
+            }
+        }
         self.last = Some(t);
         (changed, delay_to_next(&t, self.every_ms))
     }
@@ -124,6 +137,36 @@ impl TimeProvider {
 fn set(s: &mut String, v: u16) {
     s.clear();
     let _ = write!(s, "{v:02}");
+}
+
+/// Cuánto va `t` por delante de la hora local `l` (los dos, el mismo
+/// instante): «+8 h», «−3:30 h», «+10 h · mañana» o «misma hora».
+fn diff_text(t: &SYSTEMTIME, l: &SYSTEMTIME) -> String {
+    let date = |t: &SYSTEMTIME| (t.wYear, t.wMonth, t.wDay);
+    let minutes = |t: &SYSTEMTIME| i32::from(t.wHour) * 60 + i32::from(t.wMinute);
+    // Entre dos zonas nunca hay más de un día y pico: 26 h como mucho.
+    let days = match date(t).cmp(&date(l)) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    };
+    let d = days * 24 * 60 + minutes(t) - minutes(l);
+    if d == 0 {
+        return crate::lang::t("same time", "misma hora").into();
+    }
+    let sign = if d < 0 { '−' } else { '+' };
+    let (h, m) = (d.abs() / 60, d.abs() % 60);
+    let mut s = if m == 0 {
+        format!("{sign}{h} h")
+    } else {
+        format!("{sign}{h}:{m:02} h")
+    };
+    match days {
+        1 => s.push_str(crate::lang::t(" · tomorrow", " · mañana")),
+        -1 => s.push_str(crate::lang::t(" · yesterday", " · ayer")),
+        _ => {}
+    }
+    s
 }
 
 /// Espera hasta el siguiente múltiplo de `every` contado desde medianoche,
@@ -163,17 +206,35 @@ fn capitalized(s: String) -> String {
     }
 }
 
-/// La fecha en el idioma del usuario: la larga del formato regional (p. ej.
+/// El formato regional para las fechas: el del usuario si es del idioma de
+/// Harusaka (`None`), o el más común de ese idioma. Así un Windows en español
+/// con Harusaka en inglés no mezcla los dos.
+fn locale() -> Option<HSTRING> {
+    let lang = crate::lang::get().code();
+    let mut buf = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+    let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
+    let len = usize::try_from(n).unwrap_or(0).saturating_sub(1);
+    let user = String::from_utf16_lossy(&buf[..len]);
+    let same = user.split('-').next() == Some(lang);
+    (!same).then(|| HSTRING::from(crate::lang::t("en-US", "es-ES")))
+}
+
+/// [`locale`] para las funciones de Windows: nulo es el del usuario.
+fn locale_ptr(l: &Option<HSTRING>) -> PCWSTR {
+    l.as_ref().map_or(PCWSTR::null(), |l| PCWSTR(l.as_ptr()))
+}
+
+/// La fecha en el idioma de Harusaka: la larga del formato regional (p. ej.
 /// «jueves, 17 de diciembre de 2026») o, con `picture`, solo esa parte
 /// (`MMMM`: el mes; `dddd`: el día de la semana).
 fn date_text(t: &SYSTEMTIME, picture: Option<&str>) -> String {
     let mut buf = [0u16; 128];
     let pic: Option<Vec<u16>> =
         picture.map(|p| p.encode_utf16().chain(std::iter::once(0)).collect());
-    // Localizador nulo = LOCALE_NAME_USER_DEFAULT.
+    let locale = locale();
     let n = unsafe {
         GetDateFormatEx(
-            PCWSTR::null(),
+            locale_ptr(&locale),
             if pic.is_some() {
                 Default::default()
             } else {
@@ -211,25 +272,25 @@ pub fn weekday(year: u16, month: u8, day: u8) -> u8 {
     ((sunday0 + 6) % 7) as u8
 }
 
-/// La semana según el formato regional del usuario: el primer día (0 =
-/// lunes … 6 = domingo) y el nombre más corto de cada día, de lunes a
-/// domingo (en español: «L», «M», «X»…).
+/// La semana: el primer día según el formato regional del usuario (0 = lunes
+/// … 6 = domingo) y el nombre más corto de cada día en el idioma de Harusaka,
+/// de lunes a domingo (en español: «L», «M», «X»…).
 pub fn week_names() -> (u8, [String; 7]) {
-    let info = |ty: u32| {
+    let locale = locale();
+    let info = |ty: u32, locale: PCWSTR| {
         let mut buf = [0u16; 16];
-        // Localizador nulo = LOCALE_NAME_USER_DEFAULT.
-        let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), ty, Some(&mut buf)) };
+        let n = unsafe { GetLocaleInfoEx(locale, ty, Some(&mut buf)) };
         let len = usize::try_from(n).unwrap_or(0).saturating_sub(1);
         String::from_utf16_lossy(&buf[..len])
     };
-    let first = info(LOCALE_IFIRSTDAYOFWEEK)
+    let first = info(LOCALE_IFIRSTDAYOFWEEK, PCWSTR::null())
         .parse::<u8>()
         .ok()
         .filter(|d| *d < 7);
     // Windows los da a veces en mayúsculas («DO», «LU»): como título,
     // «Do», «Lu».
     let names = std::array::from_fn(|i| {
-        capitalized(info(LOCALE_SSHORTESTDAYNAME1 + i as u32).to_lowercase())
+        capitalized(info(LOCALE_SSHORTESTDAYNAME1 + i as u32, locale_ptr(&locale)).to_lowercase())
     });
     (first.unwrap_or(0), names)
 }
@@ -300,7 +361,7 @@ mod tests {
         // Lima (UTC-5, sin horario de verano) va 5 h por detrás de UTC, y
         // Tokio (UTC+9) 9 h por delante: entre las dos, 14 h.
         let minutes = |z: &str| {
-            let t = TimeProvider::new(1000, Some(z)).now();
+            let (t, _) = TimeProvider::new(1000, Some(z)).now();
             i32::from(t.wHour) * 60 + i32::from(t.wMinute)
         };
         let utc = minutes("UTC");
@@ -312,5 +373,60 @@ mod tests {
         assert!((539..=541).contains(&diff(tokyo, utc)), "{tokyo} {utc}");
         // Una zona que no existe da la hora local.
         assert!(TimeProvider::new(1000, Some("Marte")).zone.is_none());
+        // La diferencia, solo con una zona.
+        let diff = |z: Option<&str>| {
+            let mut p = TimeProvider::new(1000, z);
+            p.update();
+            p.get(DIFF).to_owned()
+        };
+        assert_eq!(diff(None), "");
+        assert!(!diff(Some("Tokyo Standard Time")).is_empty());
+    }
+
+    #[test]
+    fn differences() {
+        let on = |day: u16, h: u16, m: u16| SYSTEMTIME {
+            wYear: 2026,
+            wMonth: 12,
+            wDay: day,
+            wHour: h,
+            wMinute: m,
+            ..Default::default()
+        };
+        let local = on(23, 14, 44);
+        for (t, text) in [
+            (on(23, 14, 44), "misma hora"),
+            (on(23, 22, 44), "+8 h"),
+            (on(23, 7, 44), "−7 h"),
+            (on(23, 11, 14), "−3:30 h"),
+            (on(24, 0, 44), "+10 h · mañana"),
+        ] {
+            assert_eq!(diff_text(&t, &local), text);
+        }
+        assert_eq!(diff_text(&on(22, 20, 0), &on(23, 3, 0)), "−7 h · ayer");
+        // Cambio de mes y de año.
+        let (mut eve, mut new) = (on(31, 20, 0), on(1, 4, 0));
+        (eve.wYear, new.wYear, new.wMonth) = (2026, 2027, 1);
+        assert_eq!(diff_text(&new, &eve), "+8 h · mañana");
+    }
+
+    /// Las fechas van en el idioma de Harusaka, sea cual sea el de Windows.
+    #[test]
+    fn dates_follow_the_language() {
+        use crate::lang::{Lang, set};
+        let t = SYSTEMTIME {
+            wYear: 2026,
+            wMonth: 12,
+            wDay: 23,
+            ..Default::default()
+        };
+        let es = |p| date_text(&t, p).to_lowercase();
+        assert_eq!(es(Some("MMMM")), "diciembre");
+        assert!(es(None).contains("diciembre"));
+        set(Lang::En);
+        assert_eq!(date_text(&t, Some("MMMM")), "December");
+        assert!(date_text(&t, None).contains("December"));
+        assert_eq!(week_names().1[0], "Mo");
+        assert_eq!(diff_text(&t, &t), "same time");
     }
 }

@@ -17,6 +17,7 @@ pub const FORMAT: u64 = 1;
 /// Lo que se añade a un error de algo que el formato no conoce: puede ser de
 /// una versión más nueva.
 const NEWER: &str = "si el widget es para una versión más nueva de Harusaka, actualiza Harusaka";
+const NEWER_EN: &str = "if the widget is for a newer version of Harusaka, update Harusaka";
 
 /// Límites que impone el motor, sea cual sea el widget.
 pub const MAX_JSON_BYTES: u64 = 256 * 1024;
@@ -34,6 +35,9 @@ pub const MAX_URL: usize = 512;
 /// Caracteres del `placeholder` de `input`.
 pub const MAX_PLACEHOLDER: usize = 120;
 /// Longitud del `id`.
+/// Idiomas de `translations` y textos de cada uno.
+pub const MAX_LANGUAGES: usize = 32;
+pub const MAX_TRANSLATIONS: usize = 200;
 pub const MAX_ID: usize = 100;
 /// Caracteres de `name`, `author` y `license`; de `description`; y de
 /// `homepage`.
@@ -377,11 +381,15 @@ pub enum Node {
     Column(Vec<usize>),
     Row(Vec<usize>),
     /// Cuadrícula de ancho completo: los hijos, de izquierda a derecha y de
-    /// arriba abajo, en `columns` columnas iguales.
+    /// arriba abajo, en `columns` columnas iguales. Cada uno, centrado en su
+    /// celda o, con `start`, a su izquierda.
     Grid {
         columns: usize,
+        start: bool,
         kids: Vec<usize>,
     },
+    /// Línea fina de ancho completo, para separar partes.
+    Divider,
     /// Gráfica de línea de ancho completo con los últimos `points` valores
     /// de un campo de `system`, uno por lectura. `percent`: escala fija de
     /// 0 a 100; si no, de 0 al mayor valor que se ve.
@@ -446,34 +454,48 @@ pub enum Node {
 /// limita su tamaño, después lo analiza `serde_json` y por último se aplican
 /// los límites del formato.
 pub fn load(src: &str) -> Result<Widget, String> {
+    load_in(src, crate::lang::get().code())
+}
+
+/// Como [`load`], con los textos en el idioma `lang` si el widget los trae en
+/// `translations`; si no, tal como los escribió el autor.
+fn load_in(src: &str, lang: &str) -> Result<Widget, String> {
     if src.len() as u64 > MAX_JSON_BYTES {
-        return Err(format!(
+        return Err(crate::tr!(
+            "widget.json is over the {} KB limit",
             "widget.json supera el límite de {} KB",
             MAX_JSON_BYTES / 1024
         ));
     }
     // Algunos editores de Windows escriben BOM; serde_json no lo admite.
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
-    let root: Value =
+    let mut root: Value =
         serde_json::from_str(src).map_err(|e| crate::jsonpos::syntax_message(&e, src))?;
-    let req = |k: &str| root.get(k).ok_or_else(|| format!("falta \"{k}\""));
+    translate(&mut root, lang)?;
+    let root = root;
+    let req = |k: &str| {
+        root.get(k)
+            .ok_or_else(|| crate::tr!("\"{k}\" is missing", "falta \"{k}\""))
+    };
     let req_str = |k: &str| {
         req(k)?
             .as_str()
             .map(str::to_owned)
-            .ok_or_else(|| format!("\"{k}\" debe ser texto"))
+            .ok_or_else(|| crate::tr!("\"{k}\" must be text", "\"{k}\" debe ser texto"))
     };
 
     // El 0 es el borrador anterior: se lee igual que el 1.
     match req("format")?.as_u64() {
         Some(0..=FORMAT) => {}
         Some(n) => {
-            return Err(format!(
+            return Err(crate::tr!(
+                "this widget uses format {n} and this Harusaka reads up to {FORMAT}: update Harusaka",
                 "este widget usa el formato {n} y este Harusaka lee hasta el {FORMAT}: actualiza Harusaka"
             ));
         }
         None => {
-            return Err(format!(
+            return Err(crate::tr!(
+                "\"format\" must be a whole number (e.g. {FORMAT})",
                 "\"format\" debe ser un número entero (p. ej. {FORMAT})"
             ));
         }
@@ -481,19 +503,22 @@ pub fn load(src: &str) -> Result<Widget, String> {
     // La instalación usa el `id` como nombre de carpeta.
     let id = req_str("id")?;
     if !valid_id(&id) {
-        return Err(format!(
+        return Err(crate::tr!(
+            "invalid \"id\": \"{id}\". Use reverse domain notation with letters, digits, “-” and “_” (e.g. \"dev.author.name\"), up to {MAX_ID} characters",
             "\"id\" no válido: \"{id}\". Usa notación de dominio invertido con letras, cifras, «-» y «_» (p. ej. \"dev.autor.nombre\"), de hasta {MAX_ID} caracteres"
         ));
     }
     let name = req_str("name")?;
     if !valid_text(&name, MAX_NAME) {
-        return Err(format!(
+        return Err(crate::tr!(
+            "\"name\" must have between 1 and {MAX_NAME} characters, with no line breaks",
             "\"name\" debe tener entre 1 y {MAX_NAME} caracteres, sin saltos de línea"
         ));
     }
     let version = req_str("version")?;
     if !valid_version(&version) {
-        return Err(format!(
+        return Err(crate::tr!(
+            "invalid \"version\": \"{version}\". Use three numbers separated by dots (e.g. \"1.0.0\")",
             "\"version\" no válida: \"{version}\". Usa tres números separados por puntos (p. ej. \"1.0.0\")"
         ));
     }
@@ -504,7 +529,10 @@ pub fn load(src: &str) -> Result<Widget, String> {
             .filter(|t| valid_text(t, max))
             .map(|t| Some(t.to_owned()))
             .ok_or_else(|| {
-                format!("\"{k}\" debe ser texto de 1 a {max} caracteres, sin saltos de línea")
+                crate::tr!(
+                    "\"{k}\" must be text of 1 to {max} characters, with no line breaks",
+                    "\"{k}\" debe ser texto de 1 a {max} caracteres, sin saltos de línea"
+                )
             }),
     };
     let description = meta("description", MAX_DESCRIPTION)?;
@@ -514,7 +542,11 @@ pub fn load(src: &str) -> Result<Widget, String> {
     if let Some(h) = &homepage
         && !is_https_link(h)
     {
-        return Err("\"homepage\" debe ser una dirección https:// sin espacios".into());
+        return Err(crate::lang::t(
+            "\"homepage\" must be an https:// address with no spaces",
+            "\"homepage\" debe ser una dirección https:// sin espacios",
+        )
+        .into());
     }
 
     let size = req("size")?;
@@ -523,14 +555,28 @@ pub fn load(src: &str) -> Result<Widget, String> {
             .and_then(Value::as_f64)
             .filter(|v| (f64::from(MIN_SIZE)..=f64::from(MAX_SIZE)).contains(v))
             .map(|v| v as f32)
-            .ok_or_else(|| format!("size.{k} debe ser un número entre {MIN_SIZE} y {MAX_SIZE}"))
+            .ok_or_else(|| {
+                crate::tr!(
+                    "size.{k} must be a number between {MIN_SIZE} and {MAX_SIZE}",
+                    "size.{k} debe ser un número entre {MIN_SIZE} y {MAX_SIZE}"
+                )
+            })
     };
     let (w, h) = (dim("w")?, dim("h")?);
 
     let surface = match root.get("surface").map(|v| v.as_str()) {
         None | Some(Some("glass")) => Surface::Glass,
-        Some(Some(s)) => return Err(format!("surface \"{s}\" desconocida: {NEWER}")),
-        Some(None) => return Err("\"surface\" debe ser texto".into()),
+        Some(Some(s)) => {
+            return Err(crate::tr!(
+                "unknown surface \"{s}\": {NEWER_EN}",
+                "surface \"{s}\" desconocida: {NEWER}"
+            ));
+        }
+        Some(None) => {
+            return Err(
+                crate::lang::t("\"surface\" must be text", "\"surface\" debe ser texto").into(),
+            );
+        }
     };
 
     let action = root.get("action").map(parse_action).transpose()?;
@@ -540,37 +586,57 @@ pub fn load(src: &str) -> Result<Widget, String> {
     // acción», y puede llevar lo mismo que cualquier otro.
     let note = root.get("ui").is_some_and(has_note);
     if note && action.as_ref().is_some_and(|a| a.web.is_some()) {
-        return Err("action.web es solo para el buscador: no vale con \"note\"".into());
+        return Err(crate::lang::t(
+            "action.web is only for the search widget: it can’t be used with \"note\"",
+            "action.web es solo para el buscador: no vale con \"note\"",
+        )
+        .into());
     }
     let quick = action.is_some() && !note;
     if quick && !settings.is_empty() {
-        return Err("\"settings\" aún no está disponible en widgets de acción".into());
+        return Err(crate::lang::t(
+            "\"settings\" isn’t available in action widgets yet",
+            "\"settings\" aún no está disponible en widgets de acción",
+        )
+        .into());
     }
 
     let mut sources = Vec::new();
     if let Some(data) = root.get("data") {
-        let data = data.as_object().ok_or("\"data\" debe ser un objeto")?;
+        let data = data.as_object().ok_or(crate::lang::t(
+            "\"data\" must be an object",
+            "\"data\" debe ser un objeto",
+        ))?;
         for (name, def) in data {
             if !settings::valid_key(name) {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "data: the name \"{name}\" can only have ASCII letters, digits and “_” (up to 32)",
                     "data: el nombre \"{name}\" solo puede llevar letras ASCII, cifras y «_» (hasta 32)"
                 ));
             }
             if name == "settings" {
-                return Err(
-                    "data.settings: «settings» está reservado para los ajustes; usa otro nombre"
-                        .into(),
-                );
+                return Err(crate::lang::t(
+                    "data.settings: “settings” is reserved for the settings; use another name",
+                    "data.settings: «settings» está reservado para los ajustes; usa otro nombre",
+                )
+                .into());
             }
-            let p = def
-                .get("provider")
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("data.{name}: falta \"provider\""))?;
-            let provider = Provider::from_name(p)
-                .ok_or_else(|| format!("data.{name}: proveedor \"{p}\" desconocido: {NEWER}"))?;
+            let p = def.get("provider").and_then(Value::as_str).ok_or_else(|| {
+                crate::tr!(
+                    "data.{name}: \"provider\" is missing",
+                    "data.{name}: falta \"provider\""
+                )
+            })?;
+            let provider = Provider::from_name(p).ok_or_else(|| {
+                crate::tr!(
+                    "data.{name}: unknown provider \"{p}\": {NEWER_EN}",
+                    "data.{name}: proveedor \"{p}\" desconocido: {NEWER}"
+                )
+            })?;
             match (provider, quick) {
                 (Provider::Apps, false) => {
-                    return Err(format!(
+                    return Err(crate::tr!(
+                        "data.{name}: \"apps\" is only available in action widgets",
                         "data.{name}: \"apps\" solo está disponible en widgets de acción"
                     ));
                 }
@@ -578,7 +644,8 @@ pub fn load(src: &str) -> Result<Widget, String> {
                     Provider::Time | Provider::System | Provider::HttpJson | Provider::Media,
                     true,
                 ) => {
-                    return Err(format!(
+                    return Err(crate::tr!(
+                        "data.{name}: in an action widget, \"{p}\" isn’t supported yet",
                         "data.{name}: en un widget de acción, \"{p}\" aún no implementado"
                     ));
                 }
@@ -590,7 +657,10 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 _ if provider == Provider::Media => provider.min_every_ms(),
                 None => provider.min_every_ms(),
                 Some(v) => v.as_str().and_then(parse_interval).ok_or_else(|| {
-                    format!("data.{name}.every: usa p. ej. \"1s\", \"5m\", \"1h\"")
+                    crate::tr!(
+                        "data.{name}.every: use e.g. \"1s\", \"5m\", \"1h\"",
+                        "data.{name}.every: usa p. ej. \"1s\", \"5m\", \"1h\""
+                    )
                 })?,
             };
             if every_ms < provider.min_every_ms() {
@@ -600,7 +670,8 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 } else {
                     format!("{min} s")
                 };
-                return Err(format!(
+                return Err(crate::tr!(
+                    "data.{name}.every: the minimum for \"{p}\" is {min}",
                     "data.{name}.every: el mínimo para \"{p}\" es {min}"
                 ));
             }
@@ -619,10 +690,10 @@ pub fn load(src: &str) -> Result<Widget, String> {
                     let z = z.as_str().unwrap_or_default();
                     let k = settings
                         .iter()
-                        .position(|s| s.name == z && s.kind == settings::Kind::Zone)
+                        .position(|s| s.name == z && matches!(s.kind, settings::Kind::Zone { .. }))
                         .filter(|_| provider == Provider::Time)
                         .ok_or_else(|| {
-                            format!("data.{name}.zone: con \"time\", el nombre de un ajuste de tipo \"zone\"")
+                            crate::tr!("data.{name}.zone: with \"time\", the name of a setting of type \"zone\"", "data.{name}.zone: con \"time\", el nombre de un ajuste de tipo \"zone\"")
                         })?;
                     Some(k)
                 }
@@ -639,7 +710,8 @@ pub fn load(src: &str) -> Result<Widget, String> {
         }
         let http = sources.iter().filter(|s| s.http.is_some()).count();
         if http > MAX_HTTP_SOURCES {
-            return Err(format!(
+            return Err(crate::tr!(
+                "a widget can have at most {MAX_HTTP_SOURCES} \"http-json\" sources",
                 "un widget puede tener como mucho {MAX_HTTP_SOURCES} fuentes \"http-json\""
             ));
         }
@@ -670,7 +742,11 @@ pub fn load(src: &str) -> Result<Widget, String> {
         .count()
         > 1
     {
-        return Err("un widget solo puede tener una \"note\"".into());
+        return Err(crate::lang::t(
+            "a widget can only have one \"note\"",
+            "un widget solo puede tener una \"note\"",
+        )
+        .into());
     }
     Ok(Widget {
         id,
@@ -690,6 +766,92 @@ pub fn load(src: &str) -> Result<Widget, String> {
         action,
         network,
     })
+}
+
+/// Aplica `translations`: `{ "es": { "Clock": "Reloj" } }`, un diccionario
+/// por idioma del texto original al traducido. Se hace antes de validar, así
+/// que un texto traducido cumple los mismos límites que el original.
+fn translate(root: &mut Value, lang: &str) -> Result<(), String> {
+    let Some(all) = root.get_mut("translations").map(Value::take) else {
+        return Ok(());
+    };
+    let all = all
+        .as_object()
+        .filter(|a| a.len() <= MAX_LANGUAGES && a.keys().all(|k| valid_language(k)))
+        .ok_or_else(|| {
+            crate::tr!(
+                "\"translations\" must be an object with up to {MAX_LANGUAGES} languages (e.g. {{ \"es\": {{ \"Clock\": \"Reloj\" }} }})",
+                "\"translations\" debe ser un objeto con hasta {MAX_LANGUAGES} idiomas (p. ej. {{ \"es\": {{ \"Clock\": \"Reloj\" }} }})"
+            )
+        })?;
+    for (code, texts) in all {
+        let ok = texts
+            .as_object()
+            .is_some_and(|t| t.len() <= MAX_TRANSLATIONS && t.values().all(Value::is_string));
+        if !ok {
+            return Err(crate::tr!(
+                "translations.{code} must be an object with up to {MAX_TRANSLATIONS} texts",
+                "translations.{code} debe ser un objeto con hasta {MAX_TRANSLATIONS} textos"
+            ));
+        }
+    }
+    if let Some(texts) = all.get(lang).and_then(Value::as_object) {
+        translate_node(root, texts);
+    }
+    Ok(())
+}
+
+/// `es`, `pt-br`…
+fn valid_language(code: &str) -> bool {
+    (2..=8).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+}
+
+/// Solo cambia los textos que se enseñan: los de estas claves y los valores
+/// de `map`. Nunca direcciones, permisos, fuentes ni identificadores.
+fn translate_node(v: &mut Value, texts: &serde_json::Map<String, Value>) {
+    let swap = |v: &mut Value| {
+        if let Some(t) = v.as_str().and_then(|s| texts.get(s)) {
+            *v = t.clone();
+        }
+    };
+    match v {
+        Value::Array(list) => list.iter_mut().for_each(|v| translate_node(v, texts)),
+        Value::Object(o) => {
+            for (k, v) in o {
+                match (k.as_str(), &mut *v) {
+                    (
+                        "name" | "description" | "label" | "value" | "placeholder",
+                        Value::String(_),
+                    ) => {
+                        swap(v);
+                    }
+                    ("map", Value::Object(m)) => m.values_mut().for_each(swap),
+                    _ => translate_node(v, texts),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// El nombre y la descripción tal como los escribió el autor y en cada idioma
+/// de `translations`, para el índice del catálogo. Carga el widget en todos:
+/// un texto traducido que no vale es un error, aunque aquí no se use.
+pub fn catalog_texts(src: &str) -> Result<(Widget, Value), String> {
+    let base = load_in(src, "")?;
+    let root: Value = serde_json::from_str(src.strip_prefix('\u{feff}').unwrap_or(src))
+        .map_err(|e| crate::jsonpos::syntax_message(&e, src))?;
+    let mut out = serde_json::Map::new();
+    if let Some(all) = root.get("translations").and_then(Value::as_object) {
+        for code in all.keys() {
+            let w = load_in(src, code).map_err(|e| format!("translations.{code}: {e}"))?;
+            out.insert(
+                code.clone(),
+                serde_json::json!({ "name": w.name, "description": w.description }),
+            );
+        }
+    }
+    Ok((base, Value::Object(out)))
 }
 
 /// El árbol `ui` tiene un componente `note` (se mira antes de validarlo). No
@@ -769,15 +931,20 @@ fn parse_permissions(v: Option<&Value>) -> Result<Vec<String>, String> {
     let Some(v) = v else {
         return Ok(Vec::new());
     };
-    let p = v.as_object().ok_or("\"permissions\" debe ser un objeto")?;
+    let p = v.as_object().ok_or(crate::lang::t(
+        "\"permissions\" must be an object",
+        "\"permissions\" debe ser un objeto",
+    ))?;
     let Some(list) = p.get("network") else {
         return Ok(Vec::new());
     };
-    let list = list
-        .as_array()
-        .ok_or("permissions.network debe ser una lista de dominios")?;
+    let list = list.as_array().ok_or(crate::lang::t(
+        "permissions.network must be a list of domains",
+        "permissions.network debe ser una lista de dominios",
+    ))?;
     if list.len() > MAX_DOMAINS {
-        return Err(format!(
+        return Err(crate::tr!(
+            "permissions.network: at most {MAX_DOMAINS} domains",
             "permissions.network: como mucho {MAX_DOMAINS} dominios"
         ));
     }
@@ -785,15 +952,15 @@ fn parse_permissions(v: Option<&Value>) -> Result<Vec<String>, String> {
         .map(|d| {
             let d = d
                 .as_str()
-                .ok_or("permissions.network: cada dominio debe ser texto")?
+                .ok_or(crate::lang::t("permissions.network: each domain must be text", "permissions.network: cada dominio debe ser texto"))?
                 .to_ascii_lowercase();
             let (wild, host) = match d.strip_prefix("*.") {
                 Some(rest) => (true, rest),
                 None => (false, d.as_str()),
             };
             if !valid_host(host) || (wild && host.split('.').count() < 2) {
-                return Err(format!(
-                    "permissions.network: «{d}» no es un dominio válido (p. ej. \"api.ejemplo.com\" o \"*.ejemplo.com\")"
+                return Err(crate::tr!(
+                    "permissions.network: “{d}” isn’t a valid domain (e.g. \"api.example.com\" or \"*.example.com\")", "permissions.network: «{d}» no es un dominio válido (p. ej. \"api.ejemplo.com\" o \"*.ejemplo.com\")"
                 ));
             }
             Ok(d)
@@ -850,7 +1017,7 @@ fn parse_http(def: &Value, network: &[String], settings: &[Setting]) -> Result<H
     let url = def
         .get("url")
         .and_then(Value::as_str)
-        .ok_or("falta \"url\"")?;
+        .ok_or(crate::lang::t("\"url\" is missing", "falta \"url\""))?;
     // Con ajustes, la URL es una plantilla que solo admite `{{settings.…}}`.
     // Su forma se comprueba con un valor cualquiera en cada hueco.
     let tpl = if url.contains("{{") {
@@ -869,7 +1036,7 @@ fn parse_http(def: &Value, network: &[String], settings: &[Setting]) -> Result<H
             .collect()
     };
     let host = url_host(&probe).ok_or_else(|| {
-        format!("\"url\" debe ser una dirección https:// de hasta {MAX_HTTP_URL} caracteres, sin espacios, puerto ni usuario")
+        crate::tr!("\"url\" must be an https:// address of up to {MAX_HTTP_URL} characters, with no spaces, port or user", "\"url\" debe ser una dirección https:// de hasta {MAX_HTTP_URL} caracteres, sin espacios, puerto ni usuario")
     })?;
     // Los ajustes, nunca antes del final del dominio: el dominio es fijo.
     let head = format!("https://{host}");
@@ -879,21 +1046,28 @@ fn parse_http(def: &Value, network: &[String], settings: &[Setting]) -> Result<H
         .is_some_and(|h| h.eq_ignore_ascii_case(&head))
         && after.is_some_and(|a| a.is_empty() || a.starts_with(['/', '?']));
     if !fixed_host {
-        return Err(
-            "\"url\": los ajustes ({{settings.…}}) solo pueden ir después del dominio".into(),
-        );
+        return Err(crate::lang::t(
+            "\"url\": settings ({{settings.…}}) can only go after the domain",
+            "\"url\": los ajustes ({{settings.…}}) solo pueden ir después del dominio",
+        )
+        .into());
     }
     if !host_allowed(&host, network) {
-        return Err(format!(
+        return Err(crate::tr!(
+            "the domain “{host}” isn’t in permissions.network",
             "el dominio «{host}» no está en permissions.network"
         ));
     }
     let fields = def
         .get("fields")
         .and_then(Value::as_object)
-        .ok_or("falta \"fields\" (p. ej. { \"temp\": \"current.temperature_2m\" })")?;
+        .ok_or(crate::lang::t(
+            "\"fields\" is missing (e.g. { \"temp\": \"current.temperature_2m\" })",
+            "falta \"fields\" (p. ej. { \"temp\": \"current.temperature_2m\" })",
+        ))?;
     if fields.is_empty() || fields.len() > MAX_HTTP_FIELDS {
-        return Err(format!(
+        return Err(crate::tr!(
+            "\"fields\" must have between 1 and {MAX_HTTP_FIELDS} fields",
             "\"fields\" debe tener entre 1 y {MAX_HTTP_FIELDS} campos"
         ));
     }
@@ -913,21 +1087,32 @@ fn parse_http(def: &Value, network: &[String], settings: &[Setting]) -> Result<H
 /// "map": { "0": "Despejado" } }`.
 fn parse_http_field(name: &str, spec: &Value) -> Result<HttpField, String> {
     if !settings::valid_key(name) {
-        return Err("el nombre solo puede llevar letras ASCII, cifras y «_» (hasta 32)".into());
+        return Err(crate::lang::t(
+            "the name can only have ASCII letters, digits and “_” (up to 32)",
+            "el nombre solo puede llevar letras ASCII, cifras y «_» (hasta 32)",
+        )
+        .into());
     }
     let (path, obj) = match spec {
         Value::String(p) => (p.as_str(), None),
         Value::Object(o) => (
             o.get("path")
                 .and_then(Value::as_str)
-                .ok_or("falta \"path\"")?,
+                .ok_or(crate::lang::t("\"path\" is missing", "falta \"path\""))?,
             Some(o),
         ),
-        _ => return Err("debe ser una ruta (texto) o un objeto con \"path\"".into()),
+        _ => {
+            return Err(crate::lang::t(
+                "it must be a path (text) or an object with \"path\"",
+                "debe ser una ruta (texto) o un objeto con \"path\"",
+            )
+            .into());
+        }
     };
     let parts: Vec<String> = path.split('.').map(str::to_owned).collect();
     if path.is_empty() || parts.iter().any(String::is_empty) || parts.len() > MAX_PATH_PARTS {
-        return Err(format!(
+        return Err(crate::tr!(
+            "\"{path}\": the path is made of keys separated by dots (up to {MAX_PATH_PARTS}), e.g. \"current.temperature_2m\"",
             "\"{path}\": la ruta son claves separadas por puntos (hasta {MAX_PATH_PARTS}), p. ej. \"current.temperature_2m\""
         ));
     }
@@ -942,28 +1127,40 @@ fn parse_http_field(name: &str, spec: &Value) -> Result<HttpField, String> {
         return Ok(field);
     };
     if let Some(d) = o.get("decimals") {
-        let d = d
-            .as_u64()
-            .filter(|d| *d <= MAX_DECIMALS)
-            .ok_or_else(|| format!("\"decimals\" debe ser un entero de 0 a {MAX_DECIMALS}"))?;
+        let d = d.as_u64().filter(|d| *d <= MAX_DECIMALS).ok_or_else(|| {
+            crate::tr!(
+                "\"decimals\" must be a whole number from 0 to {MAX_DECIMALS}",
+                "\"decimals\" debe ser un entero de 0 a {MAX_DECIMALS}"
+            )
+        })?;
         field.decimals = Some(d as u8);
     }
     if let Some(p) = o.get("percent") {
-        field.percent = p.as_bool().ok_or("\"percent\" debe ser true o false")?;
+        field.percent = p.as_bool().ok_or(crate::lang::t(
+            "\"percent\" must be true or false",
+            "\"percent\" debe ser true o false",
+        ))?;
     }
     if let Some(m) = o.get("map") {
-        let m = m
-            .as_object()
-            .ok_or("\"map\" debe ser un objeto de textos")?;
+        let m = m.as_object().ok_or(crate::lang::t(
+            "\"map\" must be an object of texts",
+            "\"map\" debe ser un objeto de textos",
+        ))?;
         if m.len() > MAX_MAP {
-            return Err(format!("\"map\" admite como mucho {MAX_MAP} entradas"));
+            return Err(crate::tr!(
+                "\"map\" allows at most {MAX_MAP} entries",
+                "\"map\" admite como mucho {MAX_MAP} entradas"
+            ));
         }
         for (k, v) in m {
             let v = v
                 .as_str()
                 .filter(|v| v.chars().count() <= MAX_MAP_TEXT && k.chars().count() <= MAX_MAP_TEXT)
                 .ok_or_else(|| {
-                    format!("\"map\": cada entrada es un texto de hasta {MAX_MAP_TEXT} caracteres")
+                    crate::tr!(
+                        "\"map\": each entry is text of up to {MAX_MAP_TEXT} characters",
+                        "\"map\": cada entrada es un texto de hasta {MAX_MAP_TEXT} caracteres"
+                    )
                 })?;
             field.map.push((k.clone(), v.to_owned()));
         }
@@ -976,17 +1173,24 @@ fn parse_action(v: &Value) -> Result<Action, String> {
     let hotkey = v
         .get("hotkey")
         .and_then(Value::as_str)
-        .ok_or("action: falta \"hotkey\" (p. ej. \"Alt+Space\")")?;
+        .ok_or(crate::lang::t(
+            "action: \"hotkey\" is missing (e.g. \"Alt+Space\")",
+            "action: falta \"hotkey\" (p. ej. \"Alt+Space\")",
+        ))?;
     let hotkey = parse_hotkey(hotkey).ok_or_else(|| {
-        format!("action.hotkey \"{hotkey}\": usa modificadores (Ctrl, Alt, Shift, Win) y una tecla (Space, A–Z, 0–9, F1–F24), p. ej. \"Alt+Space\"")
+        crate::tr!("action.hotkey \"{hotkey}\": use modifiers (Ctrl, Alt, Shift, Win) and a key (Space, A–Z, 0–9, F1–F24), e.g. \"Alt+Space\"", "action.hotkey \"{hotkey}\": usa modificadores (Ctrl, Alt, Shift, Win) y una tecla (Space, A–Z, 0–9, F1–F24), p. ej. \"Alt+Space\"")
     })?;
     let web = match v.get("web") {
         None => None,
         Some(w) => {
-            let w = w.as_str().ok_or("action.web debe ser texto")?;
+            let w = w.as_str().ok_or(crate::lang::t(
+                "action.web must be text",
+                "action.web debe ser texto",
+            ))?;
             if w.len() > MAX_URL || !w.starts_with("https://") || w.matches("{query}").count() != 1
             {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "action.web: an https:// URL of up to {MAX_URL} characters with a single {{query}}",
                     "action.web: una URL https:// de hasta {MAX_URL} caracteres con un único {{query}}"
                 ));
             }
@@ -1032,7 +1236,7 @@ impl Hotkey {
         .map(|(_, m)| (*m).to_owned())
         .collect();
         parts.push(match self.vk {
-            0x20 => "Espacio".to_owned(),
+            0x20 => crate::lang::t("Space", "Espacio").to_owned(),
             vk @ 0x70..=0x87 => format!("F{}", vk - 0x70 + 1),
             vk => char::from_u32(u32::from(vk)).map_or_else(String::new, String::from),
         });
@@ -1126,6 +1330,8 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// Nombres de dispositivo de Windows (sin la extensión).
+const ASSET_RULE_EN: &str =
+    "a .png image inside assets/, with names made of ASCII letters and digits, “.”, “-” and “_”";
 const ASSET_RULE: &str =
     "una imagen .png dentro de assets/, con nombres de letras y cifras ASCII, «.», «-» y «_»";
 
@@ -1167,15 +1373,18 @@ pub fn is_device_name(stem: &str) -> bool {
 /// Por ahora un widget de acción es siempre una columna con un `input` y,
 /// opcionalmente, un `list` debajo.
 fn check_action_ui(nodes: &[Node]) -> Result<(), String> {
-    const SHAPE: &str = "en el formato 1, un widget de acción debe ser una \"column\" con un \"input\" y, opcionalmente, un \"list\" debajo";
+    let shape = crate::lang::t(
+        "in format 1, an action widget must be a \"column\" with an \"input\" and, optionally, a \"list\" below it",
+        "en el formato 1, un widget de acción debe ser una \"column\" con un \"input\" y, opcionalmente, un \"list\" debajo",
+    );
     let Node::Column(kids) = &nodes[0] else {
-        return Err(SHAPE.into());
+        return Err(shape.into());
     };
     match kids.as_slice() {
-        [i] | [i, _] if !matches!(nodes[*i], Node::Input { .. }) => Err(SHAPE.into()),
+        [i] | [i, _] if !matches!(nodes[*i], Node::Input { .. }) => Err(shape.into()),
         [_] => Ok(()),
         [_, l] if matches!(nodes[*l], Node::List { .. }) => Ok(()),
-        _ => Err(SHAPE.into()),
+        _ => Err(shape.into()),
     }
 }
 
@@ -1198,14 +1407,19 @@ pub fn check_assets(dir: &Path) -> Result<(), String> {
             let meta =
                 std::fs::symlink_metadata(entry.path()).map_err(|e| format!("assets: {e}"))?;
             if meta.is_symlink() {
-                return Err("assets: no se admiten enlaces".into());
+                return Err(crate::lang::t(
+                    "assets: links aren’t allowed",
+                    "assets: no se admiten enlaces",
+                )
+                .into());
             }
             if meta.is_dir() {
                 walk(&entry.path(), total)?;
             } else {
                 *total += meta.len();
                 if *total > MAX_ASSETS_BYTES {
-                    return Err(format!(
+                    return Err(crate::tr!(
+                        "assets/ is over the {} MB limit",
                         "assets/ supera el límite de {} MB",
                         MAX_ASSETS_BYTES / (1024 * 1024)
                     ));
@@ -1216,8 +1430,14 @@ pub fn check_assets(dir: &Path) -> Result<(), String> {
     }
     match std::fs::symlink_metadata(dir) {
         Err(_) => Ok(()), // sin assets/
-        Ok(m) if m.is_symlink() => Err("assets: no se admiten enlaces".into()),
-        Ok(m) if !m.is_dir() => Err("assets debe ser una carpeta".into()),
+        Ok(m) if m.is_symlink() => Err(crate::lang::t(
+            "assets: links aren’t allowed",
+            "assets: no se admiten enlaces",
+        )
+        .into()),
+        Ok(m) if !m.is_dir() => {
+            Err(crate::lang::t("assets must be a folder", "assets debe ser una carpeta").into())
+        }
         Ok(_) => walk(dir, &mut 0),
     }
 }
@@ -1243,7 +1463,8 @@ fn parse_placeholder(v: &Value, path: &str) -> Result<String, String> {
             .filter(|p| p.chars().count() <= MAX_PLACEHOLDER)
             .map(str::to_owned)
             .ok_or_else(|| {
-                format!(
+                crate::tr!(
+                    "{path}: \"placeholder\" must be text of up to {MAX_PLACEHOLDER} characters",
                     "{path}: \"placeholder\" debe ser texto de hasta {MAX_PLACEHOLDER} caracteres"
                 )
             }),
@@ -1260,32 +1481,39 @@ fn build(
     ctx: Ctx,
 ) -> Result<usize, String> {
     if nodes.len() >= MAX_NODES {
-        return Err(format!("el widget supera el límite de {MAX_NODES} nodos"));
+        return Err(crate::tr!(
+            "the widget is over the limit of {MAX_NODES} nodes",
+            "el widget supera el límite de {MAX_NODES} nodos"
+        ));
     }
     if depth > MAX_UI_DEPTH {
-        return Err(format!(
+        return Err(crate::tr!(
+            "{path}: \"ui\" is nested deeper than {MAX_UI_DEPTH}",
             "{path}: anidamiento de \"ui\" mayor que {MAX_UI_DEPTH}"
         ));
     }
     let ty = v
         .get("type")
         .and_then(Value::as_str)
-        .ok_or_else(|| format!("{path}: falta \"type\""))?;
+        .ok_or_else(|| crate::tr!("{path}: \"type\" is missing", "{path}: falta \"type\""))?;
     let idx = nodes.len();
     nodes.push(Node::Column(Vec::new())); // se reemplaza abajo
     paints.push(Paint::default());
     let color = v.get("color");
     if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list" | "note") {
-        return Err(format!(
+        return Err(crate::tr!(
+            "{path}: \"color\" only works in \"text\", \"bar\", \"ring\", \"sparkline\", \"image\", \"button\" and \"calendar\"",
             "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"sparkline\", \"image\", \"button\" y \"calendar\""
         ));
     }
     let node = match ty {
         "column" | "row" => {
-            let list = v
-                .get("children")
-                .and_then(Value::as_array)
-                .ok_or_else(|| format!("{path}: \"{ty}\" necesita \"children\""))?;
+            let list = v.get("children").and_then(Value::as_array).ok_or_else(|| {
+                crate::tr!(
+                    "{path}: \"{ty}\" needs \"children\"",
+                    "{path}: \"{ty}\" necesita \"children\""
+                )
+            })?;
             let mut kids = Vec::with_capacity(list.len());
             for (i, c) in list.iter().enumerate() {
                 kids.push(build(
@@ -1308,18 +1536,30 @@ fn build(
             }
         }
         "text" => {
-            let value = v
-                .get("value")
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("{path}: \"text\" necesita \"value\""))?;
+            let value = v.get("value").and_then(Value::as_str).ok_or_else(|| {
+                crate::tr!(
+                    "{path}: \"text\" needs \"value\"",
+                    "{path}: \"text\" necesita \"value\""
+                )
+            })?;
             let style = match v.get("style").and_then(Value::as_str) {
                 Some("display") => Style::Display,
                 Some("title") => Style::Title,
                 Some("body") => Style::Body,
                 Some("caption") => Style::Caption,
-                Some(s) => return Err(format!("{path}: estilo \"{s}\" desconocido: {NEWER}")),
+                Some(s) => {
+                    return Err(crate::tr!(
+                        "{path}: unknown style \"{s}\": {NEWER_EN}",
+                        "{path}: estilo \"{s}\" desconocido: {NEWER}"
+                    ));
+                }
                 None if v.get("style").is_none() => Style::Body,
-                None => return Err(format!("{path}: \"style\" debe ser texto")),
+                None => {
+                    return Err(crate::tr!(
+                        "{path}: \"style\" must be text",
+                        "{path}: \"style\" debe ser texto"
+                    ));
+                }
             };
             let tpl =
                 parse_template(value, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
@@ -1329,7 +1569,8 @@ fn build(
         }
         "bar" => {
             if ctx.in_row {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"bar\" takes the full width and can’t go inside \"row\"",
                     "{path}: \"bar\" ocupa todo el ancho y no puede ir dentro de \"row\""
                 ));
             }
@@ -1345,9 +1586,12 @@ fn build(
             let label = match v.get("label") {
                 None => Vec::new(),
                 Some(l) => {
-                    let l = l
-                        .as_str()
-                        .ok_or_else(|| format!("{path}: \"label\" debe ser texto"))?;
+                    let l = l.as_str().ok_or_else(|| {
+                        crate::tr!(
+                            "{path}: \"label\" must be text",
+                            "{path}: \"label\" debe ser texto"
+                        )
+                    })?;
                     parse_template(l, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?
                 }
             };
@@ -1357,7 +1601,8 @@ fn build(
         }
         "grid" => {
             if ctx.in_row {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"grid\" takes the full width and can’t go inside \"row\" or another \"grid\"",
                     "{path}: \"grid\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de otro \"grid\""
                 ));
             }
@@ -1366,12 +1611,14 @@ fn build(
                 .and_then(Value::as_u64)
                 .filter(|c| (1..=MAX_COLUMNS).contains(c))
                 .ok_or_else(|| {
-                    format!("{path}: \"grid\" necesita \"columns\", un entero de 1 a {MAX_COLUMNS}")
+                    crate::tr!("{path}: \"grid\" needs \"columns\", a whole number from 1 to {MAX_COLUMNS}", "{path}: \"grid\" necesita \"columns\", un entero de 1 a {MAX_COLUMNS}")
                 })? as usize;
-            let list = v
-                .get("children")
-                .and_then(Value::as_array)
-                .ok_or_else(|| format!("{path}: \"grid\" necesita \"children\""))?;
+            let list = v.get("children").and_then(Value::as_array).ok_or_else(|| {
+                crate::tr!(
+                    "{path}: \"grid\" needs \"children\"",
+                    "{path}: \"grid\" necesita \"children\""
+                )
+            })?;
             let mut kids = Vec::with_capacity(list.len());
             for (i, c) in list.iter().enumerate() {
                 kids.push(build(
@@ -1388,20 +1635,46 @@ fn build(
                     },
                 )?);
             }
-            Node::Grid { columns, kids }
+            let start = match v.get("align").map(Value::as_str) {
+                None | Some(Some("center")) => false,
+                Some(Some("start")) => true,
+                _ => {
+                    return Err(crate::tr!(
+                        "{path}: \"align\" must be \"center\" or \"start\"",
+                        "{path}: \"align\" debe ser \"center\" o \"start\""
+                    ));
+                }
+            };
+            Node::Grid {
+                columns,
+                start,
+                kids,
+            }
+        }
+        "divider" => {
+            if ctx.in_row {
+                return Err(crate::tr!(
+                    "{path}: \"divider\" takes the full width and can’t go inside \"row\" or \"grid\"",
+                    "{path}: \"divider\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
+                ));
+            }
+            Node::Divider
         }
         "sparkline" => {
             if ctx.in_row {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"sparkline\" takes the full width and can’t go inside \"row\" or \"grid\"",
                     "{path}: \"sparkline\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
                 ));
             }
+            const VALUE_EN: &str =
+                "\"value\" must be exactly \"{{source.field}}\", with a \"system\" source";
             const VALUE: &str =
                 "\"value\" debe ser exactamente \"{{fuente.campo}}\", con una fuente \"system\"";
             let s = v
                 .get("value")
                 .and_then(Value::as_str)
-                .ok_or_else(|| format!("{path}: {VALUE}"))?;
+                .ok_or_else(|| crate::tr!("{path}: {VALUE_EN}", "{path}: {VALUE}"))?;
             let (src, field) = match *parse_template(s.trim(), sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?
                 .as_slice()
@@ -1409,7 +1682,7 @@ fn build(
                 [Seg::Var { src, field }] if sources[src].provider == Provider::System => {
                     (src, field)
                 }
-                _ => return Err(format!("{path}: {VALUE}")),
+                _ => return Err(crate::tr!("{path}: {VALUE_EN}", "{path}: {VALUE}")),
             };
             let points = match v.get("points") {
                 None => DEFAULT_POINTS,
@@ -1417,8 +1690,8 @@ fn build(
                     .as_u64()
                     .filter(|p| (MIN_POINTS..=MAX_POINTS).contains(p))
                     .ok_or_else(|| {
-                        format!(
-                            "{path}: \"points\" debe ser un entero de {MIN_POINTS} a {MAX_POINTS}"
+                        crate::tr!(
+                            "{path}: \"points\" must be a whole number from {MIN_POINTS} to {MAX_POINTS}", "{path}: \"points\" debe ser un entero de {MIN_POINTS} a {MAX_POINTS}"
                         )
                     })? as usize,
             };
@@ -1428,7 +1701,10 @@ fn build(
                     .as_f64()
                     .filter(|h| (MIN_SPARK_H..=MAX_SPARK_H).contains(h))
                     .ok_or_else(|| {
-                        format!("{path}: \"h\" debe ser un número de {MIN_SPARK_H} a {MAX_SPARK_H}")
+                        crate::tr!(
+                            "{path}: \"h\" must be a number from {MIN_SPARK_H} to {MAX_SPARK_H}",
+                            "{path}: \"h\" debe ser un número de {MIN_SPARK_H} a {MAX_SPARK_H}"
+                        )
                     })? as f32,
             };
             let own = Num::Var { src, field };
@@ -1444,20 +1720,26 @@ fn build(
         }
         "calendar" => {
             if ctx.in_row {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"calendar\" takes the full width and can’t go inside \"row\" or \"grid\"",
                     "{path}: \"calendar\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
                 ));
             }
             let name = v.get("source").and_then(Value::as_str).ok_or_else(|| {
-                format!(
+                crate::tr!(
+                    "{path}: \"calendar\" needs \"source\" (a \"time\" source from \"data\")",
                     "{path}: \"calendar\" necesita \"source\" (una fuente \"time\" de \"data\")"
                 )
             })?;
             let src = sources.iter().position(|s| s.name == name).ok_or_else(|| {
-                format!("{path}: fuente de datos \"{name}\" no declarada en \"data\"")
+                crate::tr!(
+                    "{path}: data source \"{name}\" isn’t declared in \"data\"",
+                    "{path}: fuente de datos \"{name}\" no declarada en \"data\""
+                )
             })?;
             if sources[src].provider != Provider::Time {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"{name}\" isn’t a date (use the \"time\" provider)",
                     "{path}: \"{name}\" no es una fecha (usa el proveedor \"time\")"
                 ));
             }
@@ -1476,7 +1758,7 @@ fn build(
                     .filter(|n| (MIN_IMAGE..=MAX_IMAGE).contains(n))
                     .map(|n| n as f32)
                     .ok_or_else(|| {
-                        format!("{path}: \"image\" necesita \"{k}\", un número de {MIN_IMAGE} a {MAX_IMAGE}")
+                        crate::tr!("{path}: \"image\" needs \"{k}\", a number from {MIN_IMAGE} to {MAX_IMAGE}", "{path}: \"image\" necesita \"{k}\", un número de {MIN_IMAGE} a {MAX_IMAGE}")
                     })
             };
             let (w, h) = (side("w")?, side("h")?);
@@ -1488,17 +1770,25 @@ fn build(
             let icon = parse_asset(v, ty, "icon", sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
             let act = v.get("do").and_then(Value::as_str).ok_or_else(|| {
-                format!("{path}: \"button\" necesita \"do\" (p. ej. \"media.toggle\")")
+                crate::tr!(
+                    "{path}: \"button\" needs \"do\" (e.g. \"media.toggle\")",
+                    "{path}: \"button\" necesita \"do\" (p. ej. \"media.toggle\")"
+                )
             })?;
-            let act = Do::from_name(act)
-                .ok_or_else(|| format!("{path}: acción \"{act}\" desconocida: {NEWER}"))?;
+            let act = Do::from_name(act).ok_or_else(|| {
+                crate::tr!(
+                    "{path}: unknown action \"{act}\": {NEWER_EN}",
+                    "{path}: acción \"{act}\" desconocida: {NEWER}"
+                )
+            })?;
             // La fuente se declara, como con cualquier dato: así se ve en
             // `data` lo que usa el widget.
             let src = sources
                 .iter()
                 .position(|s| s.provider == Provider::Media)
                 .ok_or_else(|| {
-                    format!(
+                    crate::tr!(
+                        "{path}: music buttons need a \"media\" source in \"data\"",
                         "{path}: los botones de música necesitan una fuente \"media\" en \"data\""
                     )
                 })?;
@@ -1509,7 +1799,8 @@ fn build(
                     .as_f64()
                     .filter(|n| (MIN_BUTTON..=MAX_BUTTON).contains(n))
                     .ok_or_else(|| {
-                        format!(
+                        crate::tr!(
+                            "{path}: \"size\" must be a number from {MIN_BUTTON} to {MAX_BUTTON}",
                             "{path}: \"size\" debe ser un número de {MIN_BUTTON} a {MAX_BUTTON}"
                         )
                     })? as f32,
@@ -1525,7 +1816,8 @@ fn build(
         }
         "note" => {
             if ctx.in_row {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"note\" takes the full width and can’t go inside \"row\" or \"grid\"",
                     "{path}: \"note\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
                 ));
             }
@@ -1534,7 +1826,8 @@ fn build(
                 .and_then(Value::as_f64)
                 .filter(|h| (MIN_NOTE_H..=MAX_NOTE_H).contains(h))
                 .ok_or_else(|| {
-                    format!(
+                    crate::tr!(
+                        "{path}: \"note\" needs \"h\", a number from {MIN_NOTE_H} to {MAX_NOTE_H}",
                         "{path}: \"note\" necesita \"h\", un número de {MIN_NOTE_H} a {MAX_NOTE_H}"
                     )
                 })? as f32;
@@ -1544,7 +1837,8 @@ fn build(
             }
         }
         "input" | "list" if !ctx.action => {
-            return Err(format!(
+            return Err(crate::tr!(
+                "{path}: \"{ty}\" is only available in action widgets (with \"action\")",
                 "{path}: \"{ty}\" solo está disponible en widgets de acción (con \"action\")"
             ));
         }
@@ -1554,13 +1848,20 @@ fn build(
         }
         "list" => {
             let name = v.get("items").and_then(Value::as_str).ok_or_else(|| {
-                format!("{path}: \"list\" necesita \"items\" (una fuente de \"data\")")
+                crate::tr!(
+                    "{path}: \"list\" needs \"items\" (a source from \"data\")",
+                    "{path}: \"list\" necesita \"items\" (una fuente de \"data\")"
+                )
             })?;
             let src = sources.iter().position(|s| s.name == name).ok_or_else(|| {
-                format!("{path}: fuente de datos \"{name}\" no declarada en \"data\"")
+                crate::tr!(
+                    "{path}: data source \"{name}\" isn’t declared in \"data\"",
+                    "{path}: fuente de datos \"{name}\" no declarada en \"data\""
+                )
             })?;
             if sources[src].provider != Provider::Apps {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{path}: \"{name}\" isn’t a list (use the \"apps\" provider)",
                     "{path}: \"{name}\" no es una lista (usa el proveedor \"apps\")"
                 ));
             }
@@ -1571,12 +1872,20 @@ fn build(
                     .as_u64()
                     .filter(|m| (1..=MAX_LIST as u64).contains(m))
                     .ok_or_else(|| {
-                        format!("{path}: \"max\" debe ser un entero de 1 a {MAX_LIST}")
+                        crate::tr!(
+                            "{path}: \"max\" must be a whole number from 1 to {MAX_LIST}",
+                            "{path}: \"max\" debe ser un entero de 1 a {MAX_LIST}"
+                        )
                     })? as usize,
             };
             Node::List { max }
         }
-        _ => return Err(format!("{path}: componente \"{ty}\" desconocido: {NEWER}")),
+        _ => {
+            return Err(crate::tr!(
+                "{path}: unknown component \"{ty}\": {NEWER_EN}",
+                "{path}: componente \"{ty}\" desconocido: {NEWER}"
+            ));
+        }
     };
     nodes[idx] = node;
     Ok(idx)
@@ -1591,15 +1900,18 @@ fn parse_asset(
     sources: &mut [Source],
     settings: &[Setting],
 ) -> Result<Vec<Seg>, String> {
-    let s = v
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("\"{ty}\" necesita \"{key}\" (p. ej. \"assets/icono.png\")"))?;
+    let s = v.get(key).and_then(Value::as_str).ok_or_else(|| {
+        crate::tr!(
+            "\"{ty}\" needs \"{key}\" (e.g. \"assets/icon.png\")",
+            "\"{ty}\" necesita \"{key}\" (p. ej. \"assets/icono.png\")"
+        )
+    })?;
     let tpl = parse_template(s, sources, settings)?;
     match tpl.first() {
         Some(Seg::Lit(l)) if l.starts_with("assets/") => {}
         _ => {
-            return Err(format!(
+            return Err(crate::tr!(
+                "\"{key}\" must start with \"assets/\" (images go in the widget’s assets folder)",
                 "\"{key}\" debe empezar por \"assets/\" (las imágenes van en la carpeta assets del widget)"
             ));
         }
@@ -1607,7 +1919,10 @@ fn parse_asset(
     if let [Seg::Lit(l)] = tpl.as_slice()
         && !valid_asset(l)
     {
-        return Err(format!("\"{key}\": {ASSET_RULE}"));
+        return Err(crate::tr!(
+            "\"{key}\": {ASSET_RULE_EN}",
+            "\"{key}\": {ASSET_RULE}"
+        ));
     }
     Ok(tpl)
 }
@@ -1621,12 +1936,18 @@ fn parse_paint(
     sources: &mut [Source],
     settings: &[Setting],
 ) -> Result<Paint, String> {
+    const NAMES_EN: &str = "\"accent\", \"good\", \"warn\", \"bad\" or \"muted\"";
     const NAMES: &str = "\"accent\", \"good\", \"warn\", \"bad\" o \"muted\"";
     let ink = |v: &Value, what: &str| -> Result<Ink, String> {
         let s = v
             .as_str()
-            .ok_or_else(|| format!("{what} debe ser {NAMES}"))?;
-        Ink::from_name(s).ok_or_else(|| format!("color \"{s}\" desconocido: {NEWER}"))
+            .ok_or_else(|| crate::tr!("{what} must be {NAMES_EN}", "{what} debe ser {NAMES}"))?;
+        Ink::from_name(s).ok_or_else(|| {
+            crate::tr!(
+                "unknown color \"{s}\": {NEWER_EN}",
+                "color \"{s}\" desconocido: {NEWER}"
+            )
+        })
     };
     let obj = match v {
         None => return Ok(Paint::default()),
@@ -1638,7 +1959,8 @@ fn parse_paint(
         }
         Some(Value::Object(o)) => o,
         Some(_) => {
-            return Err(format!(
+            return Err(crate::tr!(
+                "\"color\" must be {NAMES_EN}, or an object with \"when\"",
                 "\"color\" debe ser {NAMES}, o un objeto con \"when\""
             ));
         }
@@ -1649,20 +1971,31 @@ fn parse_paint(
     };
     let from = match obj.get("from") {
         Some(f) => {
-            const FROM: &str = "\"color.from\" debe ser exactamente \"{{fuente.campo}}\"";
-            let f = f.as_str().ok_or(FROM)?;
+            let from_shape = crate::lang::t(
+                "\"color.from\" must be exactly \"{{source.field}}\"",
+                "\"color.from\" debe ser exactamente \"{{fuente.campo}}\"",
+            );
+            let f = f.as_str().ok_or(from_shape)?;
             match *parse_template(f.trim(), sources, settings)?.as_slice() {
                 [Seg::Var { src, field }] => Num::Var { src, field },
-                _ => return Err(FROM.into()),
+                _ => return Err(from_shape.into()),
             }
         }
-        None => own.ok_or("\"color\" con condiciones necesita \"from\" (el campo que se mira)")?,
+        None => own.ok_or(crate::lang::t(
+            "\"color\" with conditions needs \"from\" (the field to check)",
+            "\"color\" con condiciones necesita \"from\" (el campo que se mira)",
+        ))?,
     };
     let list = obj
         .get("when")
         .and_then(Value::as_array)
         .filter(|l| (1..=MAX_RULES).contains(&l.len()))
-        .ok_or_else(|| format!("\"color.when\" debe ser una lista de 1 a {MAX_RULES} reglas"))?;
+        .ok_or_else(|| {
+            crate::tr!(
+                "\"color.when\" must be a list of 1 to {MAX_RULES} rules",
+                "\"color.when\" debe ser una lista de 1 a {MAX_RULES} reglas"
+            )
+        })?;
     let mut when = Vec::with_capacity(list.len());
     for (i, r) in list.iter().enumerate() {
         let at = format!("\"color.when[{i}]\"");
@@ -1670,7 +2003,8 @@ fn parse_paint(
             (Some(n), None) => (true, n),
             (None, Some(n)) => (false, n),
             _ => {
-                return Err(format!(
+                return Err(crate::tr!(
+                    "{at} needs \"above\" or \"below\" (one of them)",
                     "{at} necesita \"above\" o \"below\" (uno de los dos)"
                 ));
             }
@@ -1678,10 +2012,15 @@ fn parse_paint(
         let n = n
             .as_f64()
             .filter(|n| n.abs() <= MAX_THRESHOLD)
-            .ok_or_else(|| format!("{at}: el umbral debe ser un número"))?;
+            .ok_or_else(|| {
+                crate::tr!(
+                    "{at}: the threshold must be a number",
+                    "{at}: el umbral debe ser un número"
+                )
+            })?;
         let c = r
             .get("color")
-            .ok_or_else(|| format!("{at} necesita \"color\""))?;
+            .ok_or_else(|| crate::tr!("{at} needs \"color\"", "{at} necesita \"color\""))?;
         when.push(Rule {
             above,
             at: n as f32,
@@ -1702,29 +2041,33 @@ fn parse_num(
     sources: &mut [Source],
     settings: &[Setting],
 ) -> Result<Num, String> {
-    const RANGE: &str = "\"value\" debe ser un número de 0 a 100 o \"{{fuente.campo}}\"";
+    let range = crate::lang::t(
+        "\"value\" must be a number from 0 to 100 or \"{{source.field}}\"",
+        "\"value\" debe ser un número de 0 a 100 o \"{{fuente.campo}}\"",
+    );
     match v {
-        None => Err("falta \"value\"".into()),
+        None => Err(crate::lang::t("\"value\" is missing", "falta \"value\"").into()),
         Some(Value::Number(n)) => n
             .as_f64()
             .filter(|x| (0.0..=100.0).contains(x))
             .map(|x| Num::Const(x as f32))
-            .ok_or_else(|| RANGE.into()),
+            .ok_or_else(|| range.into()),
         Some(Value::String(s)) => match *parse_template(s.trim(), sources, settings)?.as_slice() {
             [Seg::Var { src, field }] => {
                 if sources[src].is_percent(field) {
                     Ok(Num::Var { src, field })
                 } else {
-                    Err(format!(
+                    Err(crate::tr!(
+                        "\"{}.{}\" isn’t a percentage (0–100)",
                         "\"{}.{}\" no es un porcentaje (0–100)",
                         sources[src].name,
                         sources[src].field_name(field)
                     ))
                 }
             }
-            _ => Err(RANGE.into()),
+            _ => Err(range.into()),
         },
-        Some(_) => Err(RANGE.into()),
+        Some(_) => Err(range.into()),
     }
 }
 
@@ -1742,21 +2085,38 @@ fn parse_template(
             out.push(Seg::Lit(rest[..open].to_owned()));
         }
         let after = &rest[open + 2..];
-        let close = after.find("}}").ok_or("plantilla sin cerrar \"}}\"")?;
+        let close = after.find("}}").ok_or(crate::lang::t(
+            "template with no closing \"}}\"",
+            "plantilla sin cerrar \"}}\"",
+        ))?;
         let expr = after[..close].trim();
-        let (src_name, field_name) = expr
-            .split_once('.')
-            .ok_or_else(|| format!("\"{{{{{expr}}}}}\": usa {{{{fuente.campo}}}}"))?;
+        let (src_name, field_name) = expr.split_once('.').ok_or_else(|| {
+            crate::tr!(
+                "\"{{{{{expr}}}}}\": use {{{{source.field}}}}",
+                "\"{{{{{expr}}}}}\": usa {{{{fuente.campo}}}}"
+            )
+        })?;
         if src_name == "settings" {
-            let (set_name, field_name) = field_name
-                .split_once('.')
-                .ok_or_else(|| format!("\"{{{{{expr}}}}}\": usa {{{{settings.ajuste.campo}}}}"))?;
+            let (set_name, field_name) = field_name.split_once('.').ok_or_else(|| {
+                crate::tr!(
+                    "\"{{{{{expr}}}}}\": use {{{{settings.setting.field}}}}",
+                    "\"{{{{{expr}}}}}\": usa {{{{settings.ajuste.campo}}}}"
+                )
+            })?;
             let setting = settings
                 .iter()
                 .position(|s| s.name == set_name)
-                .ok_or_else(|| format!("ajuste \"{set_name}\" no declarado en \"settings\""))?;
+                .ok_or_else(|| {
+                    crate::tr!(
+                        "setting \"{set_name}\" isn’t declared in \"settings\"",
+                        "ajuste \"{set_name}\" no declarado en \"settings\""
+                    )
+                })?;
             let field = settings[setting].field_index(field_name).ok_or_else(|| {
-                format!("el ajuste \"{set_name}\" no tiene el campo \"{field_name}\"")
+                crate::tr!(
+                    "the setting \"{set_name}\" has no field \"{field_name}\"",
+                    "el ajuste \"{set_name}\" no tiene el campo \"{field_name}\""
+                )
             })?;
             out.push(Seg::Set { setting, field });
             rest = &after[close + 2..];
@@ -1765,15 +2125,23 @@ fn parse_template(
         let src = sources
             .iter()
             .position(|d| d.name == src_name)
-            .ok_or_else(|| format!("fuente de datos \"{src_name}\" no declarada en \"data\""))?;
+            .ok_or_else(|| {
+                crate::tr!(
+                    "data source \"{src_name}\" isn’t declared in \"data\"",
+                    "fuente de datos \"{src_name}\" no declarada en \"data\""
+                )
+            })?;
         let field = sources[src].field_index(field_name).ok_or_else(|| {
             let names = sources[src].field_names();
             let has = if names.is_empty() {
                 String::new()
             } else {
-                format!(" (tiene: {})", names.join(", "))
+                crate::tr!(" (it has: {})", " (tiene: {})", names.join(", "))
             };
-            format!("\"{src_name}\" no tiene el campo \"{field_name}\"{has}")
+            crate::tr!(
+                "\"{src_name}\" has no field \"{field_name}\"{has}",
+                "\"{src_name}\" no tiene el campo \"{field_name}\"{has}"
+            )
         })?;
         sources[src].used = true;
         sources[src].fields |= 1u64.checked_shl(field as u32).unwrap_or(0);
@@ -1872,11 +2240,11 @@ mod tests {
             assert!(!valid_version(v), "{v}");
         }
         let with = |from: &str, to: &str| load(&base.replacen(from, to, 1));
-        assert!(with("\"1.0.3\"", "\"1.0\"").is_err());
-        assert!(with("\"Reloj\"", "\"\"").is_err());
-        assert!(with("\"Reloj\"", "\"   \"").is_err());
-        assert!(with("\"Reloj\"", &format!("\"{}\"", "x".repeat(65))).is_err());
-        assert!(with("\"Reloj\"", &format!("\"{}\"", "x".repeat(64))).is_ok());
+        assert!(with("\"1.1.0\"", "\"1.0\"").is_err());
+        assert!(with("\"Clock\"", "\"\"").is_err());
+        assert!(with("\"Clock\"", "\"   \"").is_err());
+        assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(65))).is_err());
+        assert!(with("\"Clock\"", &format!("\"{}\"", "x".repeat(64))).is_ok());
         assert!(with("\"Harusaka\"", "\"Ana\\nB\"").is_err());
         assert!(with("\"Harusaka\"", "3").is_err());
         let home = |url: &str| {
@@ -1931,45 +2299,56 @@ mod tests {
     #[test]
     fn first_widget_guide() {
         // Con CRLF si git lo saca así (como en la integración continua).
-        let doc = include_str!("../docs/primer-widget.md").replace("\r\n", "\n");
-        let first = doc
-            .split("```json\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
-        let w = load(first).unwrap();
-        assert_eq!(w.id, "dev.tunombre.mi-reloj");
+        for (doc, id) in [
+            (
+                include_str!("../docs/primer-widget.md"),
+                "dev.tunombre.mi-reloj",
+            ),
+            (
+                include_str!("../docs/first-widget.md"),
+                "dev.yourname.my-clock",
+            ),
+        ] {
+            let doc = doc.replace("\r\n", "\n");
+            let first = doc
+                .split("```json\n")
+                .nth(1)
+                .unwrap()
+                .split("```")
+                .next()
+                .unwrap();
+            let w = load(first).unwrap();
+            assert_eq!(w.id, id);
 
-        let row = doc
-            .split("```json\n")
-            .nth(2)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
-        let with_row = first.replace("\"1m\"", "\"1s\"").replace(
-            "{ \"type\": \"text\", \"value\": \"{{now.hh}}:{{now.mm}}\", \"style\": \"display\" },",
-            &format!("{},", row.trim()),
-        );
-        assert!(with_row.contains("\"row\"") && with_row.contains("\"1s\""));
-        assert!(load(&with_row).is_ok(), "{with_row}");
-
-        let system = first
-            .replace(
-                "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }",
-                "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }, \"sys\": { \"provider\": \"system\", \"every\": \"2s\" }",
-            )
-            .replace(
-                "\"style\": \"caption\" }",
-                "\"style\": \"caption\" }, { \"type\": \"bar\", \"value\": \"{{sys.cpu}}\" }, { \"type\": \"ring\", \"value\": \"{{sys.mem}}\", \"label\": \"{{sys.mem}}%\" }",
+            let row = doc
+                .split("```json\n")
+                .nth(2)
+                .unwrap()
+                .split("```")
+                .next()
+                .unwrap();
+            let with_row = first.replace("\"1m\"", "\"1s\"").replace(
+                "{ \"type\": \"text\", \"value\": \"{{now.hh}}:{{now.mm}}\", \"style\": \"display\" },",
+                &format!("{},", row.trim()),
             );
-        assert!(system.contains("\"sys\"") && system.contains("\"ring\""));
-        assert!(load(&system).is_ok(), "{system}");
+            assert!(with_row.contains("\"row\"") && with_row.contains("\"1s\""));
+            assert!(load(&with_row).is_ok(), "{with_row}");
 
-        let err = load(&first.replace("{{now.mm}}", "{{now.minutos}}")).unwrap_err();
-        assert!(err.contains("\"minutos\" (tiene: hh, mm, ss"), "{err}");
+            let system = first
+                .replace(
+                    "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }",
+                    "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }, \"sys\": { \"provider\": \"system\", \"every\": \"2s\" }",
+                )
+                .replace(
+                    "\"style\": \"caption\" }",
+                    "\"style\": \"caption\" }, { \"type\": \"bar\", \"value\": \"{{sys.cpu}}\" }, { \"type\": \"ring\", \"value\": \"{{sys.mem}}\", \"label\": \"{{sys.mem}}%\" }",
+                );
+            assert!(system.contains("\"sys\"") && system.contains("\"ring\""));
+            assert!(load(&system).is_ok(), "{system}");
+
+            let err = load(&first.replace("{{now.mm}}", "{{now.minutos}}")).unwrap_err();
+            assert!(err.contains("\"minutos\" (tiene: hh, mm, ss"), "{err}");
+        }
     }
 
     #[test]
@@ -2179,7 +2558,9 @@ mod tests {
                 {"type":"row","children":[{"type":"text","value":"a"}]}]}]}"#,
         ))
         .unwrap();
-        assert!(matches!(&w.nodes[1], Node::Grid { columns: 2, kids } if kids.len() == 3));
+        assert!(
+            matches!(&w.nodes[1], Node::Grid { columns: 2, start: false, kids } if kids.len() == 3)
+        );
         let bad = [
             (r#"{"type":"grid","children":[]}"#, "columns"),
             (r#"{"type":"grid","columns":13,"children":[]}"#, "columns"),
@@ -2441,11 +2822,11 @@ mod tests {
         for bad in [
             String::new(),
             "{".into(),
-            BASE.replace("\"name\": \"Reloj\",", "\"name\": \"Reloj\",,"),
+            BASE.replace("\"name\": \"Clock\",", "\"name\": \"Clock\",,"),
             BASE.replace("\"1s\" }", "\"1s\", }"),
-            BASE.replace("\"Reloj\"", "\"Cl\\xock\""),
-            BASE.replace("\"Reloj\"", "\"Cl\nock\""),
-            BASE.replace("\"Reloj\"", r#""\ud800""#),
+            BASE.replace("\"Clock\"", "\"Cl\\xock\""),
+            BASE.replace("\"Clock\"", "\"Cl\nock\""),
+            BASE.replace("\"Clock\"", r#""\ud800""#),
             format!("{BASE} 2"),
         ] {
             assert!(load(&bad).is_err(), "{bad:?}");
@@ -2674,6 +3055,21 @@ mod tests {
     fn loads_world_clock_example() {
         let w = load(WORLD_CLOCK).unwrap();
         assert_eq!(w.sources[0].zone, Some(0));
+        // Cuatro ciudades, cada una con su ajuste y ya elegida.
+        let zones: Vec<_> = w.sources.iter().map(|s| s.zone).collect();
+        assert_eq!(zones, [Some(0), Some(1), Some(2), Some(3)]);
+        assert!(w.settings.iter().all(|s| s.default_val().zone().is_some()));
+        assert!(w.nodes.iter().any(|n| matches!(n, Node::Divider)));
+        assert!(w.nodes.iter().any(|n| matches!(
+            n,
+            Node::Grid {
+                columns: 3,
+                start: true,
+                ..
+            }
+        )));
+        let e = load(&WORLD_CLOCK.replace("\"start\"", "\"end\"")).unwrap_err();
+        assert!(e.contains("align"), "{e}");
         // `zone` solo con `time` y con el nombre de un ajuste de tipo `zone`.
         let bad = [
             WORLD_CLOCK.replace("\"zone\": \"zone\"", "\"zone\": \"otra\""),
@@ -2908,5 +3304,60 @@ mod tests {
         let err = check_assets(&dir).unwrap_err();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(err.contains("2 MB"), "{err}");
+    }
+
+    /// Los widgets de serie están en inglés con todo traducido al español:
+    /// cada texto traducido existe y cabe, y en los dos idiomas se cargan.
+    #[test]
+    fn examples_in_both_languages() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let mut seen = 0;
+        for d in std::fs::read_dir(dir).unwrap().map(|d| d.unwrap().path()) {
+            let Ok(src) = std::fs::read_to_string(d.join("widget.json")) else {
+                continue;
+            };
+            let (base, langs) = catalog_texts(&src).unwrap();
+            assert_ne!(langs["es"]["name"], base.name, "{d:?}");
+            assert_ne!(langs["es"]["description"], base.description.unwrap());
+            // Sin claves de más (una errata) ni letras del español fuera.
+            let mut root: Value = serde_json::from_str(&src).unwrap();
+            let all = root["translations"].take();
+            let rest = root.to_string();
+            for (en, es) in all["es"].as_object().unwrap() {
+                assert!(rest.contains(&Value::from(en.as_str()).to_string()), "{en}");
+                assert!(!es.as_str().unwrap().is_empty());
+            }
+            assert!(!rest.contains(['á', 'é', 'í', 'ó', 'ú', 'ñ']), "{d:?}");
+            seen += 1;
+        }
+        assert_eq!(seen, 8);
+    }
+
+    #[test]
+    fn translations() {
+        use crate::lang::{Lang, set};
+        let src = r#"{"format":1,"id":"a.b.c","name":"Rain","version":"1.0.0",
+            "size":{"w":300,"h":100},"permissions":{"network":["rain!"]},
+            "ui":{"type":"text","value":"Rain"},
+            "translations":{"es":{"Rain":"Lluvia","rain!":"lluvia"},"fr":{}}}"#;
+        // Solo lo que se enseña: ni permisos ni identificadores.
+        let err = load(src).unwrap_err();
+        assert!(err.contains("«rain!»"), "{err}");
+        set(Lang::En);
+        let err = load(src).unwrap_err();
+        assert!(err.contains("“rain!”"), "{err}");
+        let src = src.replace("[\"rain!\"]", "[\"rain.org\"]");
+        assert_eq!(load(&src).unwrap().name, "Rain");
+        set(Lang::Es);
+        assert_eq!(load(&src).unwrap().name, "Lluvia");
+        // Una traducción que no cabe se descubre aunque no sea el idioma en uso.
+        let long = src.replace("\"Lluvia\"", &format!("\"{}\"", "x".repeat(65)));
+        set(Lang::En);
+        assert!(load(&long).is_ok());
+        assert!(catalog_texts(&long).is_err());
+        for bad in ["[]", "{\"ES\":{}}", "{\"es\":[]}", "{\"es\":{\"Rain\":1}}"] {
+            let s = src.replace(r#"{"es":{"Rain":"Lluvia","rain!":"lluvia"},"fr":{}}"#, bad);
+            assert!(load(&s).is_err(), "{bad}");
+        }
     }
 }

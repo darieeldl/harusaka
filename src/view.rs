@@ -56,6 +56,10 @@ fn panel_opacity(opacity: u8) -> f32 {
 /// Barras: grosor y margen vertical (por encima y por debajo).
 const BAR_H: f32 = 6.0;
 const BAR_PAD: f32 = 6.0;
+/// Aire por encima y por debajo de la línea de un `divider`.
+const DIVIDER_PAD: f32 = 6.0;
+/// Hueco entre el texto de una celda y la siguiente, si no cabe entero.
+const CELL_GAP: f32 = 8.0;
 /// Gráficas: grosor de la línea y opacidad del relleno de debajo.
 const SPARK_STROKE: f32 = 1.5;
 const SPARK_FILL: f32 = 0.22;
@@ -645,6 +649,30 @@ pub(crate) fn panel_geometry(
     Ok((g, r))
 }
 
+/// Ancho máximo del texto de cada nodo (ver `View::text_w`). En una celda
+/// solo se acota lo que va directo o en una columna: en una fila, cada texto
+/// comparte el ancho con sus vecinos.
+fn text_widths(widget: &Widget, full: f32, gap: f32) -> Vec<f32> {
+    fn cap(widget: &Widget, i: usize, w: f32, out: &mut [f32]) {
+        match &widget.nodes[i] {
+            Node::Text { .. } => out[i] = w,
+            Node::Column(kids) => kids.iter().for_each(|&k| cap(widget, k, w, out)),
+            _ => {}
+        }
+    }
+    let mut out = vec![full; widget.nodes.len()];
+    for node in &widget.nodes {
+        if let Node::Grid { columns, kids, .. } = node {
+            let cell = (full.floor() / *columns as f32).floor();
+            let w = if *columns > 1 { cell - gap } else { cell };
+            for &k in kids {
+                cap(widget, k, w.max(1.0), &mut out);
+            }
+        }
+    }
+    out
+}
+
 pub struct View {
     c: Canvas,
     /// Fondo de escritorio desenfocado bajo la ventana, ya con la forma del
@@ -658,6 +686,9 @@ pub struct View {
     /// Aspecto del panel.
     face: Face,
     max_text_w: f32,
+    /// Ancho máximo del texto de cada nodo: el del panel o, en una cuadrícula,
+    /// el de su celda. Lo que no cabe acaba en «…».
+    text_w: Vec<f32>,
     frames: Vec<Frame>,
     /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
     old_frames: Vec<Frame>,
@@ -728,13 +759,15 @@ impl View {
         let (panel, radius) = panel_geometry(gfx, size)?;
         let c = Canvas::new(gfx, hwnd, size, pos)?;
         let n = widget.nodes.len();
+        let max_text_w = (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0);
         let mut view = Self {
             c,
             glass: None,
             panel,
             radius,
             face,
-            max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
+            max_text_w,
+            text_w: text_widths(widget, max_text_w, gfx.px(CELL_GAP)),
             frames: vec![Frame::default(); n],
             old_frames: vec![Frame::default(); n],
             wide: Vec::new(),
@@ -816,34 +849,26 @@ impl View {
         }
         self.wide.clear();
         self.wide.extend(s.encode_utf16());
+        let max_w = self.text_w[node];
         let fmt = &gfx.formats[style as usize];
         unsafe {
-            let layout = gfx
-                .dw
-                .CreateTextLayout(&self.wide, fmt, self.max_text_w, f32::MAX)?;
+            let layout = gfx.dw.CreateTextLayout(&self.wide, fmt, max_w, f32::MAX)?;
             let mut m = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut m)?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut lines = 0;
             layout.GetLineMetrics(Some(&mut line), &mut lines)?;
             // La tinta se mide respecto a la caja de layout: se ajusta su alto
-            // al real (el ancho ya es `max_text_w`, con alineación al inicio).
+            // al real (el ancho ya es `max_w`, con alineación al inicio).
             layout.SetMaxHeight(m.height)?;
             let o = layout.GetOverhangMetrics()?;
-            let ink = [
-                -o.left,
-                -o.top,
-                self.max_text_w + o.right,
-                m.height + o.bottom,
-            ];
+            let ink = [-o.left, -o.top, max_w + o.right, m.height + o.bottom];
             self.texts[node] = Some(TextCache {
                 ink,
                 s: s.to_owned(),
                 style,
                 layout,
-                w: m.widthIncludingTrailingWhitespace
-                    .min(self.max_text_w)
-                    .ceil(),
+                w: m.widthIncludingTrailingWhitespace.min(max_w).ceil(),
                 h: m.height.ceil(),
                 base: line[0].baseline.round(),
             });
@@ -1185,7 +1210,7 @@ impl View {
             },
             // Filas de `columns` celdas iguales; cada fila, tan alta como su
             // hijo más alto.
-            Node::Grid { columns, kids } => {
+            Node::Grid { columns, kids, .. } => {
                 let mut h = 0.0f32;
                 for (r, row) in kids.chunks(*columns).enumerate() {
                     let mut rh = 0.0f32;
@@ -1212,6 +1237,11 @@ impl View {
             Node::Button { size, .. } => Frame {
                 w: gfx.px(*size),
                 h: gfx.px(*size),
+                ..Default::default()
+            },
+            Node::Divider => Frame {
+                w: self.max_text_w.floor(),
+                h: gfx.px(1.0).round().max(1.0) + 2.0 * gfx.px(DIVIDER_PAD).round(),
                 ..Default::default()
             },
             Node::Bar(_) => Frame {
@@ -1292,6 +1322,7 @@ impl View {
             Node::Text { .. }
             | Node::Note { .. }
             | Node::Bar(_)
+            | Node::Divider
             | Node::Ring { .. }
             | Node::Image { .. }
             | Node::Button { .. }
@@ -1299,15 +1330,20 @@ impl View {
             | Node::Sparkline { .. }
             | Node::Input { .. }
             | Node::List { .. } => {}
-            // Cada hijo, centrado en su celda.
-            Node::Grid { columns, kids } => {
+            // Cada hijo, centrado en su celda (o a su izquierda).
+            Node::Grid {
+                columns,
+                start,
+                kids,
+            } => {
                 let cell = (self.frames[i].w / *columns as f32).floor();
                 let mut cy = y;
                 for row in kids.chunks(*columns) {
                     let rh = row.iter().map(|&k| self.frames[k].h).fold(0.0, f32::max);
                     for (c, &k) in row.iter().enumerate() {
                         let f = self.frames[k];
-                        let cx = x + c as f32 * cell + ((cell - f.w) / 2.0).round();
+                        let free = if *start { 0.0 } else { (cell - f.w) / 2.0 };
+                        let cx = x + c as f32 * cell + free.round();
                         self.place(gfx, widget, k, cx, cy + ((rh - f.h) / 2.0).round());
                     }
                     cy += rh + gfx.px(GRID_GAP);
@@ -1351,6 +1387,7 @@ impl View {
             Node::Text { .. } => text?,
             Node::Note { .. } => self.note_box(f).0,
             Node::Bar(_)
+            | Node::Divider
             | Node::Image { .. }
             | Node::Button { .. }
             | Node::Calendar { .. }
@@ -1409,6 +1446,16 @@ impl View {
                     _ => continue,
                 }
                 match node {
+                    Node::Divider => {
+                        let pad = gfx.px(DIVIDER_PAD).round();
+                        let line = D2D_RECT_F {
+                            left: f.x,
+                            top: f.y + pad,
+                            right: f.x + f.w,
+                            bottom: f.y + f.h - pad,
+                        };
+                        rt.FillRectangle(&line, &tg.track);
+                    }
                     Node::Bar(_) => {
                         self.draw_bar(gfx, f, self.values[i], self.shape_brush(self.inks[i]))
                     }
@@ -2301,5 +2348,26 @@ mod tests {
         assert_eq!(clamp_pct(120.0), 100.0);
         assert_eq!(clamp_pct(-3.0), 0.0);
         assert_eq!(clamp_pct(f32::NAN), 0.0);
+    }
+
+    /// En una cuadrícula, el texto se acota a su celda; en una fila, no.
+    #[test]
+    fn grid_text_fits_its_cell() {
+        let src = r#"{"format":1,"id":"a.b.c","name":"X","version":"1.0.0",
+            "size":{"w":300,"h":100},"ui":{"type":"column","children":[
+              {"type":"text","value":"a"},
+              {"type":"grid","columns":3,"align":"start","children":[
+                {"type":"text","value":"b"},
+                {"type":"column","children":[{"type":"text","value":"c"}]},
+                {"type":"row","children":[{"type":"text","value":"d"}]}]}]}}"#;
+        let w = crate::widget::load(src).unwrap();
+        let got: Vec<f32> = w
+            .nodes
+            .iter()
+            .zip(text_widths(&w, 270.0, 8.0))
+            .filter(|(n, _)| matches!(n, Node::Text { .. }))
+            .map(|(_, w)| w)
+            .collect();
+        assert_eq!(got, [270.0, 82.0, 82.0, 270.0]);
     }
 }

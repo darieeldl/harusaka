@@ -5,112 +5,119 @@
   </picture>
 </h1>
 
-Widgets de escritorio para Windows 11, bonitos y casi gratis en recursos.
+**English** · [Español](README.es.md)
 
-![Reloj, reloj de Tokio, monitor del sistema y clima en el escritorio](docs/img/widgets.png)
+Desktop widgets for Windows 11: good-looking, and almost free to run.
 
-Harusaka pone widgets sobre tu escritorio: relojes, el monitor del sistema, el
-clima o un buscador de apps que se abre con un atajo. Funciona con el fondo que
-tengas, también con fondos animados (Wallpaper Engine, Lively…), y los paneles
-se ven a través, con el fondo desenfocado.
+![Clock, world clock, calendar, system monitor and weather on the desktop](docs/img/widgets.png)
 
-## Ligero de verdad
+Harusaka puts widgets on your desktop: clocks, a system monitor, the weather,
+or an app search that opens with a shortcut. It works with whatever wallpaper
+you have, animated ones included (Wallpaper Engine, Lively…), and the panels
+are see-through, with the wallpaper blurred behind them.
 
-Un solo proceso, sin navegador dentro y sin nada que se quede consumiendo de
-fondo. Medido en un equipo con Windows 11 y un reloj y un monitor del sistema
-en pantalla:
+## Actually lightweight
+
+A single process, with no browser inside. Measured on a Windows 11 PC with a
+clock and a system monitor on screen:
 
 | | |
 |---|---|
-| Memoria (conjunto de trabajo privado) | unos 4,5 MB |
-| CPU en reposo | menos de 0,1 % de un núcleo |
-| Harusaka instalado | 1,4 MB (Harusaka y Studio) |
+| Memory (private working set) | about 4.6 MB |
+| CPU when idle | under 0.1% of one core |
+| Size of Harusaka and Studio | 1.8 MB (plus the uninstaller) |
 
-Cada widget más cuesta unos cientos de KB. Las mediciones completas, con el
-método, están en [CLAUDE.md](CLAUDE.md#mediciones-base).
+Each extra widget costs a few hundred KB. The full measurements and how they
+were taken are in [CLAUDE.md](CLAUDE.md#mediciones-base) (in Spanish).
 
-## Instalar
+## Install
 
-1. Descarga `Harusaka-<versión>-instalador.exe` de
-   [Versiones](https://github.com/darieeldl/harusaka/releases).
-2. Ábrelo. No pide administrador: se instala solo para tu usuario.
+1. Download `Harusaka-<version>-instalador.exe` from
+   [Releases](https://github.com/darieeldl/harusaka/releases).
+2. Open it and pick your language. It doesn’t ask for administrator rights: it
+   installs for your user only.
 
-Necesita Windows 11 (64 bits).
+You need Windows 11 (64-bit).
 
-> **Aviso:** todavía no está firmado. Windows mostrará un aviso azul
-> (SmartScreen): pulsa «Más información» y «Ejecutar de todas formas». Si tienes activado
-> *Control inteligente de aplicaciones* (Smart App Control), Windows no
-> dejará abrirlo hasta que esté firmado; estamos en ello. Ver
-> [docs/FIRMA.md](docs/FIRMA.md).
+> **Note:** Harusaka isn’t signed yet. Windows will show a blue warning
+> (SmartScreen): click “More info” and then “Run anyway”. If *Smart App
+> Control* is on, Windows won’t let you open it until it’s signed; we’re
+> working on it. See [docs/FIRMA.md](docs/FIRMA.md) (in Spanish).
 
-## Usar
+## Use
 
-- **Mover un widget:** arrástralo. Clic derecho para sus opciones (ajustes,
-  fondo claro, oscuro o de color y su transparencia, otra copia, quitarlo,
-  bloquear la posición).
-- **Notas** (se instala desde «Explorar», en Studio): apunta algo con un clic o con `Alt+N`; se guarda solo, en un
-  archivo de texto de tu equipo.
-- **Buscador:** `Alt+Espacio` abre apps o busca en la web. El atajo se cambia
-  en Harusaka Studio.
-- **Harusaka Studio** (en el menú Inicio o en el icono de la bandeja): la
-  galería para añadir widgets, tus widgets en una miniatura del escritorio y
-  los ajustes, como iniciar con Windows.
-- **Instalar un widget:** doble clic en un archivo `.hwidget`, o «Instalar
-  widget…» en el icono de la bandeja.
+- **Move a widget:** drag it. Right-click for its options: settings, a light,
+  dark or colored background and its transparency, another copy, remove it, or
+  lock its position.
+- **Notes** (add it from “Widgets” in Studio): write something with a click or
+  with `Alt+N`. It saves by itself, in a text file on your PC.
+- **Search:** `Alt+Space` opens apps or searches the web. You can change the
+  shortcut in Harusaka Studio.
+- **Harusaka Studio** (in the Start menu or from the tray icon): your widgets
+  on a miniature of your desktop, a gallery to add more, and the settings, such
+  as the language or starting with Windows.
+- **Install a widget:** double-click a `.hwidget` file, or choose “Install
+  widget…” from the tray icon.
 
-## Crear widgets
+Harusaka comes in English and Spanish. Change it any time in Studio,
+under Settings > Language.
 
-Un widget es un archivo `.hwidget`: un zip con un `widget.json` que describe
-qué datos usa y cómo se dibujan, más sus imágenes. No ejecuta código, y solo
-puede conectarse a los dominios que declara.
+## Make widgets
 
-- Para empezar: [docs/primer-widget.md](docs/primer-widget.md), «Tu primer
-  widget», un reloj en unos minutos. Harusaka recarga el widget cada vez que
-  guardas su `widget.json`, y si algo está mal lo avisa con la línea y la
-  columna.
-- El formato, versión 1: [docs/hwidget-v1.md](docs/hwidget-v1.md). Es
-  estable: las versiones futuras de Harusaka seguirán leyendo los widgets del
-  formato 1.
-- Ejemplos para empezar: [examples/](examples/).
+A widget is a `.hwidget` file: a zip with a `widget.json` that describes which
+data it uses and how to draw it, plus its images. It runs no code, and it can
+only connect to the domains it declares.
 
-## Compilar
+- Start here: [Your first widget](docs/first-widget.md), a clock in a few
+  minutes. Harusaka reloads the widget every time you save its `widget.json`,
+  and if something is wrong it tells you the line and column.
+- Share it in the [widget catalog](https://github.com/darieeldl/harusaka-widgets),
+  and anyone can install it from Studio.
+- The format, version 1: [docs/hwidget-v1.md](docs/hwidget-v1.md) (in Spanish
+  for now). It’s stable: future versions of Harusaka will keep reading format 1
+  widgets.
+- Examples to start from: [examples/](examples/).
 
-Con Rust estable (`stable-msvc`):
+## Build
+
+With stable Rust (`stable-msvc`):
 
 ```
 cargo build --release --workspace
 ```
 
-El instalador se crea con
-[Inno Setup 6](https://jrsoftware.org/isinfo.php):
+The installer is built with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 `powershell -ExecutionPolicy Bypass -File installer\build.ps1`.
 
-Hoja de ruta: [docs/PROXIMOS-PASOS.md](docs/PROXIMOS-PASOS.md).
+Roadmap: [docs/PROXIMOS-PASOS.md](docs/PROXIMOS-PASOS.md) (in Spanish).
 
-## Privacidad
+## Privacy
 
-Sin telemetría. Harusaka solo se conecta a internet para los datos de los
-widgets que lo piden (por ejemplo, el clima de
-[Open-Meteo](https://open-meteo.com/)), y solo a los dominios que declara cada
-widget. Además, una vez al día pregunta a GitHub cuál es la última versión de
-Harusaka, para avisarte si hay una nueva. No envía nada tuyo, y se puede apagar
-en Harusaka Studio > Ajustes.
+No telemetry. Harusaka connects to the internet only for:
 
-## El mejiro
+- The data of the widgets that ask for it (for example, the weather from
+  [Open-Meteo](https://open-meteo.com/)), and only to the domains each widget
+  declares.
+- Finding a city, when you type one in a widget’s settings (Open-Meteo).
+- The widget catalog on GitHub, when you open it in Studio.
+- Once a day, asking GitHub whether there’s a new version of Harusaka or of
+  your widgets. You can turn this off in Harusaka Studio > Settings.
 
-<img src="assets/mascota/mejiro-rama.svg" alt="Un mejiro en píxeles, posado en una rama de cerezo" width="120" height="120" align="left">
+## The mejiro
 
-La mascota de Harusaka es un mejiro: el pajarito verde, con un anillo blanco en
-el ojo, que en primavera visita los cerezos de Japón. Lo verás en Harusaka
-Studio, saludando la primera vez, buscando cuando no hay resultados o durmiendo
-si Harusaka no está en marcha.
+<img src="assets/mascota/mejiro-rama.svg" alt="A pixel-art mejiro perched on a cherry branch" width="120" height="120" align="left">
+
+Harusaka’s mascot is a mejiro, or Japanese white-eye: the little green bird
+with a white ring around its eye that visits Japan’s cherry trees in spring.
+You’ll meet it in Harusaka Studio, waving hello the first time, searching when
+there are no results, or asleep when Harusaka isn’t running.
 
 <br clear="left">
 
-## Licencia
+## License
 
-- Harusaka y Harusaka Studio: [GPL-3.0](LICENSE).
-- El formato `.hwidget` y los ejemplos: [Apache-2.0](examples/LICENSE).
-- El logo: puedes usarlo para hablar de Harusaka, pero no en otros programas
-  ni en versiones modificadas (ver [assets/logo/LICENSE](assets/logo/LICENSE)).
-  El mejiro, igual (ver [assets/mascota/LICENSE](assets/mascota/LICENSE)).
+- Harusaka and Harusaka Studio: [GPL-3.0](LICENSE).
+- The `.hwidget` format and the examples: [Apache-2.0](examples/LICENSE).
+- The logo: you can use it to talk about Harusaka, but not in other programs or
+  in modified versions (see [assets/logo/LICENSE](assets/logo/LICENSE)). The
+  same goes for the mejiro (see [assets/mascota/LICENSE](assets/mascota/LICENSE)).

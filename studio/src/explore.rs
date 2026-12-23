@@ -1,11 +1,11 @@
-//! «Explorar»: el catálogo de widgets de la comunidad (ver `src/catalog.rs`
+//! El catálogo de widgets de la comunidad (ver `src/catalog.rs`
 //! del motor, que descarga el índice y lo comparte con el aviso diario de
 //! versiones nuevas de Harusaka). Todo es anónimo: Studio no envía nada del
 //! usuario ni guarda cuentas o tokens.
 //!
 //! Lo hace Studio, que no es residente, en hilos aparte para no parar la
 //! ventana:
-//! - el índice, al abrir «Explorar» o al actualizar un widget;
+//! - el índice, al ver todos los widgets o al actualizar un widget;
 //! - las vistas previas, en una caché en disco (`%LOCALAPPDATA%\Harusaka\
 //!   Studio\explorar`), que guarda solo las del índice actual;
 //! - los paquetes, al pulsar «Instalar» o «Actualizar»: se comprueba el
@@ -22,6 +22,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use crate::catalog::{self, ASSETS, REPO};
+use crate::lang::Lang;
 
 /// Como en el formato: `preview.png` de hasta 1 MB y paquetes de hasta 4 MB.
 const MAX_PREVIEW: usize = 1 << 20;
@@ -123,6 +124,7 @@ fn parse_widget(w: &Value) -> Option<(Entry, Value)> {
     });
     let page = json!({
         "id": id,
+        "translations": translations(w),
         "name": name,
         "version": version,
         "description": text("description", 300),
@@ -147,6 +149,26 @@ fn parse_widget(w: &Value) -> Option<(Entry, Value)> {
         bytes,
     };
     Some((entry, page))
+}
+
+/// El nombre y la descripción en los idiomas de Harusaka, si el widget los
+/// trae: `{ "es": { "name": …, "description": … } }`.
+fn translations(w: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for lang in [Lang::En, Lang::Es] {
+        let Some(t) = w.get("translations").and_then(|t| t.get(lang.code())) else {
+            continue;
+        };
+        let mut texts = serde_json::Map::new();
+        for (k, max) in [("name", 64), ("description", 300)] {
+            let text = t.get(k).and_then(Value::as_str).map(str::trim);
+            if let Some(s) = text.filter(|s| !s.is_empty()) {
+                texts.insert(k.into(), s.chars().take(max).collect::<String>().into());
+            }
+        }
+        out.insert(lang.code().into(), texts.into());
+    }
+    out.into()
 }
 
 /// Un archivo de la release del catálogo, con un nombre sencillo.
@@ -246,8 +268,8 @@ pub fn preview(id: &str) -> Option<Vec<u8>> {
 /// Descarga el paquete del widget `id`, lo comprueba contra el índice y lo
 /// instala con `harusaka` (`--install <archivo> --update`), esperando a que
 /// termine. El instalador enseña sus propios avisos (confirmación, errores
-/// del paquete). Si aún no hay índice (actualizar desde «Instalados» sin
-/// haber abierto «Explorar»), se descarga antes.
+/// del paquete). Si aún no hay índice (actualizar uno sin
+/// haber visto el catálogo), se descarga antes.
 pub fn install(id: &str, harusaka: &std::path::Path) -> Result<(), String> {
     let find = || -> Option<(String, [u8; 32], usize, String)> {
         let catalog = CATALOG.lock().ok()?;
@@ -266,11 +288,18 @@ pub fn install(id: &str, harusaka: &std::path::Path) -> Result<(), String> {
             find()
         }
     };
-    let (url, sha, bytes, name) = found.ok_or("ese widget ya no está en el catálogo")?;
+    let (url, sha, bytes, name) = found.ok_or(crate::lang::t(
+        "that widget is no longer in the catalog",
+        "ese widget ya no está en el catálogo",
+    ))?;
     let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let data = catalog::get(&url, MAX_PACKAGE, "application/octet-stream")?;
     if data.len() != bytes || sha256(&data)? != sha {
-        return Err("el archivo descargado no coincide con el del catálogo".into());
+        return Err(crate::lang::t(
+            "the downloaded file doesn’t match the one in the catalog",
+            "el archivo descargado no coincide con el del catálogo",
+        )
+        .into());
     }
     // Una carpeta propia en la temporal, vaciada antes de cada instalación
     // (con el candado puesto, nadie más la usa).
@@ -287,7 +316,11 @@ pub fn install(id: &str, harusaka: &std::path::Path) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     match status {
         Ok(_) => Ok(()),
-        Err(_) => Err(format!("No se encontró {}", harusaka.display())),
+        Err(_) => Err(crate::tr!(
+            "{} wasn’t found",
+            "No se encontró {}",
+            harusaka.display()
+        )),
     }
 }
 
@@ -295,10 +328,12 @@ fn sha256(data: &[u8]) -> Result<[u8; 32], String> {
     use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
     let mut out = [0u8; 32];
     let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
-    status
-        .ok()
-        .map(|_| out)
-        .map_err(|e| format!("no se pudo calcular la huella: {e}"))
+    status.ok().map(|_| out).map_err(|e| {
+        crate::tr!(
+            "the checksum couldn’t be calculated: {e}",
+            "no se pudo calcular la huella: {e}"
+        )
+    })
 }
 
 #[cfg(test)]

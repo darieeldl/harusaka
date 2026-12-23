@@ -10,7 +10,7 @@
 //! Lo único que hace Studio por su cuenta es lo que no toca el escritorio:
 //! abrir el instalador de paquetes, la carpeta de widgets o un enlace,
 //! buscar ciudades (la página, en el buscador de Open-Meteo) y descargar el
-//! catálogo de «Explorar» (ver `explore`), cuyos paquetes instala el
+//! catálogo de «Widgets» (ver `explore`), cuyos paquetes instala el
 //! instalador de siempre.
 
 #![windows_subsystem = "windows"]
@@ -25,6 +25,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 #[path = "../../src/catalog.rs"]
 mod catalog;
 mod explore;
+#[path = "../../src/lang.rs"]
+mod lang;
 mod official;
 mod zones;
 
@@ -69,7 +71,7 @@ const CHANGED_MSG: u32 = WM_APP + 1;
 const MAX_COMMAND: usize = 4096;
 /// Órdenes de la página pendientes de enviar (ver `OUTBOX`).
 const OUTBOX_MSG: u32 = WM_APP + 2;
-/// JavaScript que piden los hilos de «Explorar» (ver `SCRIPTS`).
+/// JavaScript que piden los hilos de «Widgets» (ver `SCRIPTS`).
 const SCRIPT_MSG: u32 = WM_APP + 3;
 /// Estado más grande que se acepta del residente.
 const MAX_STATE: usize = 1 << 20;
@@ -139,7 +141,7 @@ thread_local! {
 fn focus_json(raw: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(raw).ok()?;
     if let Some(page) = v.get("page").and_then(Value::as_str) {
-        const PAGES: [&str; 4] = ["explorar", "instalados", "mis", "ajustes"];
+        const PAGES: [&str; 4] = ["escritorio", "widgets", "instalados", "ajustes"];
         return PAGES
             .contains(&page)
             .then(|| serde_json::json!({ "page": page }).to_string());
@@ -171,6 +173,7 @@ impl HasWindowHandle for Parent {
 }
 
 fn main() {
+    lang::init();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // Un solo Studio: si ya está abierto, se trae delante.
@@ -190,7 +193,8 @@ fn main() {
         PENDING_FOCUS.with(|p| *p.borrow_mut() = Some(f));
     }
     if let Err(e) = run() {
-        let msg = HSTRING::from(format!(
+        let msg = HSTRING::from(crate::tr!(
+            "Harusaka Studio couldn’t be opened.\n\n{e}\n\nStudio needs WebView2, which comes with Windows 11.",
             "No se pudo abrir Harusaka Studio.\n\n{e}\n\nStudio necesita WebView2, que viene con Windows 11."
         ));
         unsafe {
@@ -475,6 +479,14 @@ fn show_state(state: &str) {
     let Ok(v) = serde_json::from_str::<Value>(state) else {
         return;
     };
+    // El idioma, antes que la página: si cambió, la vuelve a pedir.
+    if let Some(l) = v
+        .get("lang")
+        .and_then(Value::as_str)
+        .and_then(lang::Lang::parse)
+    {
+        lang::set(l);
+    }
     // Las carpetas de los widgets oficiales, comprobados (ver `official`).
     let mut official: Vec<String> = Vec::new();
     {
@@ -560,7 +572,7 @@ fn handle_page(msg: &str) {
             }
         }
         Some("install") => launch_harusaka(&["--install"]),
-        // «Explorar»: el índice del catálogo, en un hilo aparte.
+        // «Widgets»: el índice del catálogo, en un hilo aparte.
         Some("catalog") => {
             std::thread::spawn(|| {
                 let js = match explore::load() {
@@ -639,7 +651,11 @@ fn launch_harusaka(args: &[&str]) {
     {
         eval(&format!(
             "hk.error({})",
-            Value::from(format!("No se encontró {}", harusaka.display()))
+            Value::from(crate::tr!(
+                "{} wasn’t found",
+                "No se encontró {}",
+                harusaka.display()
+            ))
         ));
     }
 }
@@ -662,9 +678,15 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
     responder.respond(response(serve_now(path)));
 }
 
+/// La página, marcada con el idioma en uso: `app.js` pone los textos.
+fn index() -> String {
+    let lang = format!("<html lang=\"{}\">", lang::get().code());
+    INDEX.replacen("<html lang=\"en\">", &lang, 1)
+}
+
 fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
     match path {
-        "/" | "/index.html" => Some(("text/html; charset=utf-8", Cow::Borrowed(INDEX.as_bytes()))),
+        "/" | "/index.html" => Some(("text/html; charset=utf-8", Cow::Owned(index().into_bytes()))),
         "/style.css" => Some(("text/css; charset=utf-8", Cow::Borrowed(STYLE.as_bytes()))),
         "/app.js" => Some((
             "text/javascript; charset=utf-8",
@@ -760,6 +782,11 @@ mod tests {
                     assert!(bird(&format!("{pose}.svg")).is_some(), "{pose}");
                 }
             }
+        }
+        // La página sale marcada con su idioma.
+        for (l, tag) in [(lang::Lang::En, "en"), (lang::Lang::Es, "es")] {
+            lang::set(l);
+            assert!(index().contains(&format!("<html lang=\"{tag}\">")));
         }
         assert!(serve_now("/mascota/otra.svg").is_none());
         assert!(serve_now("/mascota/../app.js").is_none());

@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "dev.harusaka.music",
-  "name": "Música",
-  "version": "1.0.0",
-  "description": "La canción que suena, con anterior, pausa y siguiente.",
+  "name": "Music",
+  "version": "1.1.0",
+  "description": "The song that’s playing, with previous, pause and next.",
   "author": "Harusaka",
   "license": "Apache-2.0",
   "size": { "w": 300, "h": 160 },
@@ -22,5 +22,11 @@
         { "type": "button", "icon": "assets/siguiente.png", "do": "media.next", "size": 40 }
       ]}
     ]
+  },
+  "translations": {
+    "es": {
+      "Music": "Música",
+      "The song that’s playing, with previous, pause and next.": "La canción que suena, con anterior, pausa y siguiente."
+    }
   }
 }

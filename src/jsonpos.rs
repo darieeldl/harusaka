@@ -41,41 +41,75 @@ pub fn syntax_message(e: &serde_json::Error, src: &str) -> String {
         .and_then(|l| l.get(e.column().saturating_sub(1)..))
         .and_then(|rest| rest.chars().next());
     match here {
-        Some('/') => return "JSON no admite comentarios (// o /* */)".into(),
+        Some('/') => {
+            return crate::lang::t(
+                "JSON doesn’t allow comments (// or /* */)",
+                "JSON no admite comentarios (// o /* */)",
+            )
+            .into();
+        }
         Some('\'') => {
-            return "en JSON los textos y las claves van entre comillas dobles (\")".into();
+            return crate::lang::t(
+                "in JSON, text and keys go in double quotes (\")",
+                "en JSON los textos y las claves van entre comillas dobles (\")",
+            )
+            .into();
         }
         _ => {}
     }
     let es = if raw.starts_with("EOF while parsing") {
-        "el archivo se acaba antes de tiempo: falta cerrar algo (\"}\", \"]\" o unas comillas)"
+        crate::lang::t(
+            "the file ends too soon: something isn’t closed (\"}\", \"]\" or a quote)",
+            "el archivo se acaba antes de tiempo: falta cerrar algo (\"}\", \"]\" o unas comillas)",
+        )
     } else {
         match raw {
-            "expected `:`" => "falta \":\" después del nombre de la clave",
-            "expected `,` or `]`" => {
-                "falta una \",\" entre los elementos, o \"]\" para cerrar la lista"
+            "expected `:`" => crate::lang::t(
+                "a \":\" is missing after the key name",
+                "falta \":\" después del nombre de la clave",
+            ),
+            "expected `,` or `]`" => crate::lang::t(
+                "a \",\" is missing between items, or a \"]\" to close the list",
+                "falta una \",\" entre los elementos, o \"]\" para cerrar la lista",
+            ),
+            "expected `,` or `}`" => crate::lang::t(
+                "a \",\" is missing between keys, or a \"}\" to close the object",
+                "falta una \",\" entre las claves, o \"}\" para cerrar el objeto",
+            ),
+            "expected value" | "expected ident" => crate::lang::t(
+                "a value was expected here: text in quotes, a number, true, false, null, an object or a list",
+                "aquí se esperaba un valor: un texto entre comillas, un número, true, false, null, un objeto o una lista",
+            ),
+            "key must be a string" => crate::lang::t(
+                "key names go in double quotes (\")",
+                "los nombres de las claves van entre comillas dobles (\")",
+            ),
+            "trailing comma" => crate::lang::t(
+                "the \",\" before the closing bracket isn’t needed",
+                "sobra la \",\" de antes del cierre",
+            ),
+            "trailing characters" => crate::lang::t(
+                "there’s something after the end of the main object",
+                "hay algo después del final del objeto principal",
+            ),
+            "invalid escape" => crate::lang::t(
+                "\"\\\" inside text: use \\\\ for a backslash, or \\n for a line break",
+                "\"\\\" dentro de un texto: usa \\\\ para escribir una barra, o \\n para un salto de línea",
+            ),
+            "invalid number" | "number out of range" => {
+                crate::lang::t("invalid number", "número no válido")
             }
-            "expected `,` or `}`" => {
-                "falta una \",\" entre las claves, o \"}\" para cerrar el objeto"
+            "recursion limit exceeded" => {
+                crate::lang::t("too many nested levels", "demasiados niveles anidados")
             }
-            "expected value" | "expected ident" => {
-                "aquí se esperaba un valor: un texto entre comillas, un número, true, false, null, un objeto o una lista"
-            }
-            "key must be a string" => "los nombres de las claves van entre comillas dobles (\")",
-            "trailing comma" => "sobra la \",\" de antes del cierre",
-            "trailing characters" => "hay algo después del final del objeto principal",
-            "invalid escape" => {
-                "\"\\\" dentro de un texto: usa \\\\ para escribir una barra, o \\n para un salto de línea"
-            }
-            "invalid number" | "number out of range" => "número no válido",
-            "recursion limit exceeded" => "demasiados niveles anidados",
-            _ if raw.starts_with("control character") => {
-                "un texto no puede tener un salto de línea ni un tabulador dentro: usa \\n o \\t"
-            }
-            _ => return format!("JSON no válido: {raw}"),
+            _ if raw.starts_with("control character") => crate::lang::t(
+                "text can’t have a line break or a tab inside: use \\n or \\t",
+                "un texto no puede tener un salto de línea ni un tabulador dentro: usa \\n o \\t",
+            ),
+            _ => return crate::tr!("Invalid JSON: {raw}", "JSON no válido: {raw}"),
         }
     };
-    format!("JSON no válido: {es}")
+    crate::tr!("Invalid JSON: {es}", "JSON no válido: {es}")
 }
 
 /// La ruta con que empieza `msg`: una o varias partes seguidas de `": "`

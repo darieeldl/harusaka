@@ -2,16 +2,30 @@
 // órdenes salen con window.ipc.postMessage; Harusaka las valida todas.
 "use strict";
 
+// El idioma de la página, el que puso Studio al servirla (ver src/main.rs).
+// Si se cambia en Ajustes, la página se vuelve a cargar.
+const LANG = document.documentElement.lang === "es" ? "es" : "en";
+const tr = (en, es) => (LANG === "es" ? es : en);
+
+// index.html está en inglés; en español, cada texto lleva el suyo en
+// «data-es», y los de los atributos, en «data-es-title», etc.
+function translatePage() {
+  if (LANG !== "es") return;
+  for (const e of document.querySelectorAll("[data-es]")) e.textContent = e.dataset.es;
+  for (const a of ["title", "placeholder", "aria-label"]) {
+    for (const e of document.querySelectorAll(`[data-es-${a}]`)) e.setAttribute(a, e.getAttribute(`data-es-${a}`));
+  }
+}
+
 const GEO = "https://geocoding-api.open-meteo.com/v1/search";
 
 let state = null;      // último estado de Harusaka
 let memory = null;     // su memoria (conjunto de trabajo privado, bytes)
 let official = new Set();  // carpetas de los widgets oficiales, comprobados por Studio
 let offline = false;
-let selected = null;   // { copy, widget } elegido en «Mis widgets»
+let selected = null;   // { copy, widget } elegido en «Escritorio»
 let pending = null;    // copia que se espera tras «Añadir»: { widget, copy, ask }
 let ask = null;        // copia a la que se pregunta la ciudad: { copy, widget }
-let filter = "all";
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
@@ -35,7 +49,7 @@ const widgetOf = (folder) => state?.widgets.find((w) => w.folder === folder);
 // en el escritorio.
 const isQuick = (w) => !!w.hotkey && !w.desktop;
 const copiesOf = (folder) => state ? state.copies.filter((c) => c.widget === folder) : [];
-const mb = (bytes) => (bytes / 1048576).toFixed(1).replace(".", ",") + " MB";
+const mb = (bytes) => (bytes / 1048576).toLocaleString(LANG, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " MB";
 
 function preview(w, cls) {
   const img = el("img", { src: previewUrl(w), alt: "", class: cls });
@@ -53,14 +67,16 @@ function birdNote(pose, title, text, ...more) {
 
 // Una búsqueda o un filtro sin resultados, con la salida a mano.
 function noResults(clear) {
-  return birdNote("busca", "No encuentro ningún widget así", "Prueba con otra palabra u otro filtro.",
-    el("button", { class: "btn", text: "Ver todos", onclick: clear }));
+  return birdNote("busca", tr("I can’t find any widget like that", "No encuentro ningún widget así"), tr("Try another word or another filter.", "Prueba con otra palabra u otro filtro."),
+    el("button", { class: "btn", text: tr("Show all", "Ver todos"), onclick: clear }));
 }
 
-// Quita la búsqueda y el filtro de una página.
-function clearFilters(search, filters) {
-  $(search).value = "";
-  document.querySelector(`#${filters} [data-filter="all"]`).click();
+// Quita la búsqueda y los filtros, y enseña todos los widgets.
+function clearFilters() {
+  $("widget-search").value = "";
+  filters.clear();
+  view = "all";
+  render();
 }
 
 // --- Etiquetas: clase y sello ------------------------------------------------
@@ -68,8 +84,8 @@ function clearFilters(search, filters) {
 // La clase dice cuánto acceso pide un widget. Hoy la decide solo la red, que
 // el motor limita a los sitios declarados: no la escribe el autor.
 const KINDS = {
-  basic: { name: "Básico", title: "Solo usa lo que le da Harusaka. No se conecta a internet." },
-  net: { name: "Conectado", title: "Se conecta a internet, solo a los sitios que declara." },
+  basic: { name: tr("Basic", "Básico"), title: tr("It only uses what Harusaka gives it. It doesn’t connect to the internet.", "Solo usa lo que le da Harusaka. No se conecta a internet.") },
+  net: { name: tr("Connected", "Conectado"), title: tr("It connects to the internet, only to the sites it declares.", "Se conecta a internet, solo a los sitios que declara.") },
 };
 const kindOf = (w) => (w.network.length ? "net" : "basic");
 
@@ -94,7 +110,7 @@ function icon(paths) {
 // «[escudo] Básico  sin internet» o «[globo] Conectado  api.ejemplo.com».
 function kindLine(w) {
   const k = kindOf(w);
-  const detail = w.network.join(", ") || "sin internet";
+  const detail = w.network.join(", ") || tr("no internet", "sin internet");
   // A todo el ancho de la tarjeta: los sitios se leen enteros, sin recortar.
   return el("div", { class: "tagline kind" },
     el("span", { class: "tag-pill " + k, title: KINDS[k].title }, icon(ICONS[k]), KINDS[k].name),
@@ -105,26 +121,22 @@ function kindLine(w) {
 function authorLine(w, isOfficial) {
   if (isOfficial) {
     return el("div", { class: "tagline" },
-      el("span", { class: "tag-pill official", title: "Hecho por Harusaka" },
-        el("img", { src: "harusaka.svg", alt: "" }), "Oficial"),
+      el("span", { class: "tag-pill official", title: tr("Made by Harusaka", "Hecho por Harusaka") },
+        el("img", { src: "harusaka.svg", alt: "" }), tr("Official", "Oficial")),
       w.license ? el("span", { class: "tag-text", text: w.license }) : null);
   }
-  return w.author ? el("div", { class: "card-sub", text: `De ${w.author}` + (w.license ? ` · ${w.license}` : "") }) : null;
-}
-
-// Los filtros que comparten «Explorar» e «Instalados».
-function passes(f, w, isOfficial, isAction) {
-  if (f === "official") return isOfficial;
-  if (f === "basic" || f === "net") return kindOf(w) === f;
-  if (f === "desk") return !isAction;
-  if (f === "action") return isAction;
-  return true;
+  return w.author ? el("div", { class: "card-sub", text: tr(`By ${w.author}`, `De ${w.author}`) + (w.license ? ` · ${w.license}` : "") }) : null;
 }
 
 // --- Lo que llama Studio (Rust) ---------------------------------------------
 
 window.hk = {
   state(s, mem, off) {
+    // Cambió el idioma: Studio sirve la página en el nuevo.
+    if (s.lang && s.lang !== LANG) {
+      location.reload();
+      return;
+    }
     noteUpdated(state, s);
     state = s;
     official = new Set(off);
@@ -149,25 +161,23 @@ window.hk = {
   error(msg) {
     $("status").textContent = msg;
   },
-  // Desde el menú de un widget: enseñar esa copia en «Mis widgets».
+  // Desde el menú de un widget: enseñar esa copia en «Escritorio».
   focus(f) {
     // Una página (p. ej. «Actualizar widgets…» de la bandeja).
     if (f.page) {
-      if (location.hash !== "#" + f.page) location.hash = "#" + f.page;
-      else render();
+      go(f.page);
       return;
     }
     selected = { copy: f.copy, widget: f.widget };
     ask = null;
-    if (location.hash !== "#mis") location.hash = "#mis";
-    else render();
+    go("escritorio");
   },
   // Las zonas horarias de Windows, para el buscador de zonas.
   zones(list) {
     zones = list;
     const a = document.activeElement;
     if (a?.classList.contains("city") && $("panel").contains(a)) a.dispatchEvent(new Event("zones"));
-    else if (page() === "mis") renderPanel();
+    else if (page() === "escritorio") renderPanel();
   },
 };
 
@@ -175,12 +185,24 @@ let zones = null;  // [{ id, display }] de Windows, al pedirlas la primera vez
 
 // --- Páginas ----------------------------------------------------------------
 
-const PAGES = ["explorar", "instalados", "mis", "ajustes"];
+const PAGES = ["escritorio", "widgets", "ajustes"];
+// Los nombres de antes. «instalados» es lo que pide Harusaka desde el aviso
+// de versiones nuevas de la bandeja.
+const OLD_PAGES = { mis: "escritorio", explorar: "widgets", instalados: "widgets", galeria: "widgets" };
 
 function page() {
   const p = location.hash.slice(1);
-  if (p === "galeria") return "instalados";  // el nombre de antes
-  return PAGES.includes(p) ? p : "mis";
+  return PAGES.includes(p) ? p : "escritorio";
+}
+
+// Va a una página, también por su nombre de antes. En «Widgets», `v` es la
+// vista (ver VIEWS).
+function go(p, v) {
+  if (p === "instalados") v = withUpdates().length ? "new" : "mine";
+  if (v) view = v;
+  const hash = "#" + (OLD_PAGES[p] ?? p);
+  if (location.hash !== hash) location.hash = hash;
+  else render();
 }
 
 function render() {
@@ -198,10 +220,9 @@ function render() {
   const updates = withUpdates().length;
   $("nav-updates").hidden = updates === 0;
   $("nav-updates").textContent = String(updates);
-  $("nav-updates").title = updates === 1 ? "Un widget tiene versión nueva" : `${updates} widgets tienen versión nueva`;
-  if (current === "explorar") renderExplore();
-  if (current === "instalados") renderGallery();
-  if (current === "mis") renderMine();
+  $("nav-updates").title = updates === 1 ? tr("A widget has a new version", "Un widget tiene versión nueva") : tr(`${updates} widgets have a new version`, `${updates} widgets tienen versión nueva`);
+  if (current === "widgets") renderWidgets();
+  if (current === "escritorio") renderDesktop();
   if (current === "ajustes") renderSettings();
 }
 
@@ -209,27 +230,30 @@ function renderStatus() {
   const s = $("status");
   s.replaceChildren();
   if (offline) {
-    s.append("Harusaka no está en marcha.");
+    s.append(tr("Harusaka isn’t running.", "Harusaka no está en marcha."));
     return;
   }
   if (!state) {
-    s.append("Conectando con Harusaka…");
+    s.append(tr("Connecting to Harusaka…", "Conectando con Harusaka…"));
     return;
   }
-  s.append("Harusaka en marcha");
+  s.append(tr("Harusaka running", "Harusaka en marcha"));
   if (memory != null) s.append(" · ", el("strong", { text: mb(memory) }));
-  s.append(el("br"), "Studio no gasta nada cerrado.");
+  s.append(el("br"), tr("Studio uses nothing when closed.", "Studio no gasta nada cerrado."));
 }
 
-// --- Explorar -----------------------------------------------------------------
+// --- Widgets --------------------------------------------------------------------
 
-// El catálogo de la comunidad. Lo descarga Studio (Rust) al abrir la página
-// por primera vez; las vistas previas llegan por «explore/<id>.png».
+// El catálogo de la comunidad. Lo descarga Studio (Rust) la primera vez que se
+// ven todos los widgets; las vistas previas llegan por «explore/<id>.png».
 const CATALOG_REPO = "https://github.com/darieeldl/harusaka-widgets";
 let catalog = null;         // { widgets }
 let catalogError = null;    // texto, si no se pudo cargar
 let catalogLoading = false;
-let exploreFilter = "all";
+// Qué se ve: todos, los instalados o los que tienen versión nueva.
+const VIEWS = [["all", tr("All", "Todos")], ["mine", tr("Installed", "Instalados")], ["new", tr("Updates", "Con versión nueva")]];
+let view = "all";
+const filters = new Set();  // «Más votados», «Oficiales» y «Sin internet», a la vez
 const getting = new Set();  // id que se están descargando o instalando
 const getErrors = {};       // id → error de la última instalación
 
@@ -242,14 +266,15 @@ function loadCatalog() {
 
 Object.assign(window.hk, {
   catalog(c) {
-    catalog = c;
+    // Cada widget, con su nombre y su descripción en el idioma de la página.
+    catalog = { widgets: c.widgets.map((w) => ({ ...w, ...w.translations?.[LANG] })) };
     catalogLoading = false;
-    if (page() === "explorar") render();
+    if (page() === "widgets") render();
   },
   catalogError(msg) {
     catalogError = msg;
     catalogLoading = false;
-    if (page() === "explorar") render();
+    if (page() === "widgets") render();
   },
   // Terminó una instalación (instalada, cancelada en la confirmación o con
   // un error). Si se instaló, Harusaka recarga y llega un estado nuevo.
@@ -273,108 +298,166 @@ function newer(a, b) {
 const officialId = (id) => id.startsWith("dev.harusaka.");
 const installedOf = (id) => state?.widgets.find((w) => w.id === id);
 
-function exploreEmpty(...content) {
-  const box = $("explore-empty");
-  box.replaceChildren(...content);
-  box.hidden = content.length === 0;
+// Una lista con los del catálogo y los instalados, sin repetir: `cat` es su
+// entrada del catálogo y `have`, el instalado (una de las dos puede faltar).
+// Primero los que tienen versión nueva; luego, el orden del catálogo, y al
+// final los instalados que no están en él.
+function allWidgets() {
+  const list = (catalog?.widgets ?? []).map((cat) => ({ cat, have: installedOf(cat.id) }));
+  const known = new Set(list.map((x) => x.have?.folder));
+  for (const have of state.widgets) if (!known.has(have.folder)) list.push({ cat: null, have });
+  // La portada de cada tarjeta es siempre la misma, aunque se filtre.
+  list.forEach((x, i) => {
+    x.art = i % 4;
+    x.newer = x.have?.newer || (x.have && x.cat && newer(x.cat.version, x.have.version) ? x.cat.version : null);
+  });
+  return list.sort((a, b) => !!b.newer - !!a.newer);
 }
 
-function renderExplore() {
-  if (!catalog && !catalogError) loadCatalog();
-  const grid = $("explore");
-  grid.replaceChildren();
-  if (!catalog) {
-    $("explore-art").replaceChildren();
-    if (catalogError) {
-      exploreEmpty(birdNote("duerme", "No se pudo cargar el catálogo", `${catalogError[0].toLocaleUpperCase("es")}${catalogError.slice(1)}.`,
-        el("button", { class: "btn", text: "Reintentar", onclick: () => { loadCatalog(); render(); } })));
-    } else {
-      exploreEmpty(el("p", { text: "Cargando el catálogo…" }));
-    }
+function renderViews(list) {
+  const counts = { all: 0, mine: state.widgets.length, new: list.filter((x) => x.newer).length };
+  $("views").replaceChildren(...VIEWS.filter(([id]) => id !== "new" || counts.new || view === "new").map(([id, name]) => {
+    const b = el("button", { id: "view-" + id, "aria-pressed": id === view ? "true" : "false", onclick: () => { view = id; allUpdated = false; render(); $("view-" + id)?.focus(); } }, name);
+    if (counts[id]) b.append(" ", el("span", { class: "n", text: String(counts[id]) }));
+    return b;
+  }));
+  for (const b of document.querySelectorAll("#filters .chip")) {
+    b.setAttribute("aria-pressed", filters.has(b.dataset.filter) ? "true" : "false");
+  }
+}
+
+// El estado del catálogo, sin tapar los widgets instalados.
+function renderCatalogNote() {
+  const box = $("catalog-note");
+  box.replaceChildren();
+  box.hidden = view !== "all" || !!catalog;
+  if (box.hidden) return;
+  if (!catalogError) {
+    box.append(tr("Loading the catalog…", "Cargando el catálogo…"));
     return;
   }
-  const list = catalog.widgets;
-  // En la portada, el primero que aún no tienes (o el primero).
-  const featured = list.find((w) => w.preview && !installedOf(w.id)) || list.find((w) => w.preview);
-  $("explore-art").replaceChildren(...(featured ? [explorePreview(featured)] : []));
-
-  const q = fold($("explore-search").value.trim());
-  let shown = 0;
-  // «Más votados»: todos, de más a menos votos (a igualdad, el orden del índice).
-  const order = exploreFilter === "top" ? [...list].sort((a, b) => b.votes - a.votes) : list;
-  order.forEach((w) => {
-    const i = list.indexOf(w);
-    const have = installedOf(w.id);
-    if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
-    if (!passes(exploreFilter, w, officialId(w.id), w.action)) return;
-    if (exploreFilter === "new" && have) return;
-    shown++;
-    grid.append(exploreCard(w, have, i));
-  });
-  if (!list.length) exploreEmpty(el("p", { text: "El catálogo todavía está vacío." }));
-  else if (!shown) exploreEmpty(noResults(() => clearFilters("explore-search", "explore-filters")));
-  else exploreEmpty();
+  box.append(
+    el("span", { text: tr(`The catalog couldn’t be loaded: ${catalogError}. Only installed widgets are shown.`, `No se pudo cargar el catálogo: ${catalogError}. Aquí solo están los instalados.`) }),
+    el("button", { class: "btn small", text: tr("Try again", "Reintentar"), onclick: () => { loadCatalog(); render(); } }));
 }
 
-function explorePreview(w) {
-  if (!w.preview) return el("span", { class: "noart", text: w.name });
-  const img = el("img", { src: "explore/" + encodeURIComponent(w.id) + ".png", alt: "", loading: "lazy" });
-  img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: w.name })));
+function renderWidgets() {
+  if (view === "all" && !catalog && !catalogError) loadCatalog();
+  const list = allWidgets();
+  renderViews(list);
+  renderUpdates();
+  renderCatalogNote();
+  $("publish").hidden = view !== "all" || !catalog;
+
+  const q = fold($("widget-search").value.trim());
+  const shown = list.filter(({ cat, have, newer }) => {
+    const w = have ?? cat;
+    if (view === "mine" && !have) return false;
+    if (view === "new" && !newer) return false;
+    if (filters.has("official") && !isOfficial(cat, have)) return false;
+    if (filters.has("basic") && kindOf(w) !== "basic") return false;
+    return !q || [w.name, w.description, w.author].some((t) => t && fold(t).includes(q));
+  });
+  if (filters.has("top")) shown.sort((a, b) => (b.cat?.votes ?? 0) - (a.cat?.votes ?? 0));
+  $("widgets").replaceChildren(...shown.map(widgetCard));
+
+  const empty = $("widgets-empty");
+  empty.replaceChildren();
+  empty.hidden = shown.length > 0;
+  if (shown.length) return;
+  const filtered = q || filters.size;
+  if (view === "new" && !filtered) {
+    if (!allUpdated) empty.append(birdNote("celebra", tr("All up to date", "Todo al día"), tr("Your widgets already have the latest version.", "Tus widgets ya tienen la última versión.")));
+  } else if (view === "mine" && !state.widgets.length) empty.append(noWidgets());
+  else if (view === "all" && !catalog && !filtered) {
+    // Sin nada instalado y sin catálogo: el aviso de arriba ya dice por qué.
+    if (catalogError) empty.append(bird("duerme"));
+  } else empty.append(noResults(clearFilters));
+}
+
+// El sello. De uno instalado lo comprueba Studio; de uno del catálogo basta
+// su `id`, que está reservado.
+const isOfficial = (cat, have) => (have ? official.has(have.folder) : officialId(cat.id));
+
+function widgetArt(cat, have) {
+  if (have) return preview(have);
+  if (!cat.preview) return el("span", { class: "noart", text: cat.name });
+  const img = el("img", { src: "explore/" + encodeURIComponent(cat.id) + ".png", alt: "", loading: "lazy" });
+  img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: cat.name })));
   return img;
 }
 
-function exploreCard(w, have, i) {
+// Dónde está: en el escritorio, con su atajo o sin instalar.
+function whereText(have) {
+  if (!have) return tr("Not installed", "Sin instalar");
+  if (isQuick(have)) return tr("Shortcut: ", "Atajo: ") + have.hotkey;
+  const n = copiesOf(have.folder).length;
+  return n === 0 ? tr("Installed", "Instalado") : n === 1 ? tr("On the desktop", "En el escritorio") : tr(`${n} on the desktop`, `${n} en el escritorio`);
+}
+
+function widgetCard({ cat, have, newer, art }) {
+  const w = have ?? cat;
   const busy = getting.has(w.id);
-  const update = have && newer(w.version, have.version);
-  let button;
-  if (busy) {
-    button = el("button", { class: "btn small", text: "Instalando…", disabled: true });
-  } else if (have && !update) {
-    button = el("span", { class: "installed", text: "Instalado", title: `Versión ${have.version}` });
-  } else {
-    button = el("button", {
-      class: "btn small primary",
-      text: update ? "Actualizar" : "Instalar",
-      title: update ? `De la ${have.version} a la ${w.version}` : `Versión ${w.version}`,
+  const buttons = [];
+  if (!have) {
+    buttons.push(el("button", {
+      class: "btn small primary", text: busy ? tr("Installing…", "Instalando…") : tr("Install", "Instalar"), disabled: busy, title: tr(`Version ${cat.version}`, `Versión ${cat.version}`),
       onclick: () => {
-        getting.add(w.id);
-        delete getErrors[w.id];
-        send({ cmd: "get", id: w.id });
+        getting.add(cat.id);
+        delete getErrors[cat.id];
+        send({ cmd: "get", id: cat.id });
         render();
       },
-    });
+    }));
+  } else {
+    if (!isQuick(have)) {
+      buttons.push(el("button", {
+        class: "btn small", text: tr("Add", "Añadir"), title: tr("Add another copy to the desktop", "Añadir otra copia al escritorio"), onclick: () => addCopy(have.folder, null),
+      }));
+    }
+    if (newer) {
+      buttons.push(el("button", {
+        class: "btn small primary", text: busy ? tr("Updating…", "Actualizando…") : tr("Update", "Actualizar"), disabled: busy, title: tr(`From ${have.version} to ${newer}`, `De la ${have.version} a la ${newer}`),
+        onclick: () => { updateWidget(have); render(); },
+      }));
+    }
   }
 
+  const link = (text, title, onclick) => el("button", { class: "link", text, title, onclick });
+  const open = (url) => () => send({ cmd: "open", url });
   const links = [];
-  if (w.homepage) links.push(el("button", { class: "link", text: "Página del widget", title: w.homepage, onclick: () => send({ cmd: "open", url: w.homepage }) }));
-  if (w.source) links.push(el("button", { class: "link", text: "Ver en el catálogo", title: w.source, onclick: () => send({ cmd: "open", url: w.source }) }));
+  const homepage = have?.homepage || cat?.homepage;
+  if (homepage) links.push(link(tr("Widget page", "Página del widget"), homepage, open(homepage)));
+  if (cat?.source) links.push(link(tr("Code", "Código"), cat.source, open(cat.source)));
   // Comentarios y votos: un hilo de GitHub Discussions, en el navegador.
-  if (w.discussion) links.push(el("button", { class: "link", text: "Opiniones", title: "Comentarios y valoraciones en GitHub", onclick: () => send({ cmd: "open", url: w.discussion }) }));
+  if (cat?.discussion) links.push(link(tr("Reviews", "Opiniones"), tr("Comments and votes on GitHub", "Comentarios y valoraciones en GitHub"), open(cat.discussion)));
+  if (have?.removable) links.push(link(tr("Remove…", "Quitar…"), null, () => confirmUninstall(have)));
 
-  return el("article", { class: "card" },
-    el("div", { class: "card-art alt" + (i % 4) }, explorePreview(w)),
+  const votes = cat?.votes ?? 0;
+  return el("article", { class: "card" + (newer ? " has-update" : "") },
+    el("div", { class: "card-art alt" + art },
+      newer ? el("span", { class: "new-badge", text: tr("New version", "Versión nueva") }) : null,
+      widgetArt(cat, have)),
     el("div", { class: "card-body" },
-      el("div", { class: "card-info" },
+      el("div", { class: "card-title" },
+        el("h3", { text: w.name, title: w.name }),
         // Los votos (⬆) de su hilo en GitHub; sin votos, nada (ni «0»).
-        w.votes > 0
-          ? el("div", { class: "card-title" },
-              el("h3", { text: w.name }),
-              el("span", { class: "votes", text: String(w.votes), title: `${w.votes} ${w.votes === 1 ? "voto" : "votos"} en GitHub` }))
-          : el("h3", { text: w.name }),
-        w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
-        authorLine(w, officialId(w.id)),
-        el("div", { class: "card-sub", text: w.action ? "Acceso rápido, con su atajo de teclado" : "Para el escritorio" })),
-      button),
-    kindLine(w),
-    getErrors[w.id] ? el("div", { class: "card-error", text: "No se pudo instalar: " + getErrors[w.id] }) : null,
+        votes > 0 ? el("span", { class: "votes", text: String(votes), title: tr(`${votes} ${votes === 1 ? "vote" : "votes"} on GitHub`, `${votes} ${votes === 1 ? "voto" : "votos"} en GitHub`) }) : null),
+      w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
+      authorLine(w, isOfficial(cat, have)),
+      kindLine(w)),
+    getErrors[w.id] ? el("div", { class: "card-error", text: tr(`Couldn’t ${have ? "update" : "install"}: ${getErrors[w.id]}`, `No se pudo ${have ? "actualizar" : "instalar"}: ${getErrors[w.id]}`) }) : null,
+    el("div", { class: "card-actions" },
+      el("span", { class: "card-where", text: whereText(have) }),
+      ...buttons),
     links.length ? el("div", { class: "card-foot" }, ...links) : null);
 }
 
-// --- Instalados ----------------------------------------------------------------
-
 // Widgets instalados con una versión más nueva en el catálogo (lo sabe
 // Harusaka, que lo comprueba una vez al día: ver src/update.rs).
-const withUpdates = () => state ? state.widgets.filter((w) => w.newer) : [];
+function withUpdates() {
+  return state ? state.widgets.filter((w) => w.newer) : [];
+}
 
 // Widgets que se están actualizando desde esta página, y si ya han acabado
 // todos: entonces el mejiro lo celebra, hasta cambiar de página.
@@ -405,99 +488,31 @@ function updateWidget(w) {
   send({ cmd: "get", id: w.id });
 }
 
+// Al acabar de actualizar, el mejiro lo celebra. Con versiones nuevas y en su
+// vista, qué pasa con las copias y el botón para actualizarlas todas.
 function renderUpdates() {
   const box = $("updates");
-  const list = withUpdates();
+  const list = allWidgets().filter((x) => x.newer).map((x) => x.have);
   const done = !list.length && allUpdated;
-  box.hidden = !list.length && !done;
+  box.hidden = !done && (!list.length || view !== "new");
   box.classList.toggle("done", done);
   box.replaceChildren();
+  if (box.hidden) return;
   if (done) {
     box.append(bird("celebra"), el("div", {},
-      el("h2", { text: "Todo al día" }),
-      el("p", { text: "Tus widgets ya tienen la última versión." })));
+      el("h2", { text: tr("All up to date", "Todo al día") }),
+      el("p", { text: tr("Your widgets already have the latest version.", "Tus widgets ya tienen la última versión.") })));
+    return;
   }
-  if (!list.length) return;
   const busy = list.every((w) => getting.has(w.id));
-  box.append(
-    el("div", { class: "updates-head" },
-      el("div", {},
-        el("div", { class: "eyebrow", text: "Versiones nuevas" }),
-        el("h2", { text: list.length === 1 ? "Hay una versión nueva de un widget" : `Hay versiones nuevas de ${list.length} widgets` }),
-        el("p", { text: "Tus copias en el escritorio y sus ajustes se quedan como están. Si una versión nueva quiere conectarse a otro sitio de internet, Harusaka te preguntará antes." })),
-      el("button", {
-        class: "btn primary",
-        text: busy ? "Actualizando…" : (list.length === 1 ? "Actualizar" : "Actualizar todos"),
-        disabled: busy,
-        onclick: () => { list.forEach(updateWidget); render(); },
-      })),
-    ...list.map((w) => el("div", { class: "update-row" },
-      el("span", { class: "update-name", text: w.name }),
-      el("span", { class: "update-ver", text: `${w.version} → ${w.newer}` }),
-      getErrors[w.id]
-        ? el("span", { class: "update-error", text: "No se pudo actualizar: " + getErrors[w.id] })
-        : el("span", { class: "update-state", text: getting.has(w.id) ? "Actualizando…" : "" }))));
-}
-
-function renderGallery() {
-  renderUpdates();
-  const q = fold($("gallery-search").value.trim());
-  const grid = $("gallery");
-  grid.replaceChildren();
-  const featured = state.widgets.find((w) => w.network.length) || state.widgets[0];
-  $("featured-art").replaceChildren(...(featured ? [preview(featured)] : []));
-  let shown = 0;
-  state.widgets.forEach((w, i) => {
-    if (q && ![w.name, w.description, w.author].some((t) => t && fold(t).includes(q))) return;
-    if (!passes(filter, w, official.has(w.folder), isQuick(w))) return;
-    shown++;
-    let where = w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`;
-    if (isQuick(w)) where = "Atajo: " + w.hotkey;
-    else if (w.hotkey) where += " · Atajo: " + w.hotkey;
-    const add = isQuick(w) ? null : el("button", {
-      class: "btn small",
-      text: "Añadir",
-      title: "Añadir otra copia al escritorio",
-      onclick: () => addCopy(w.folder, null),
-    });
-    const remove = w.removable ? el("button", {
-      class: "link",
-      text: "Quitar…",
-      onclick: () => confirmUninstall(w),
-    }) : null;
-    const update = w.newer ? el("button", {
-      class: "btn small primary",
-      text: getting.has(w.id) ? "Actualizando…" : `Actualizar a ${w.newer}`,
-      disabled: getting.has(w.id),
-      onclick: () => { updateWidget(w); render(); },
-    }) : null;
-    grid.append(el("article", { class: "card" + (w.newer ? " has-update" : "") },
-      el("div", { class: "card-art alt" + (i % 4) },
-        w.newer ? el("span", { class: "new-badge", text: "Versión nueva" }) : null,
-        preview(w)),
-      el("div", { class: "card-body" },
-        el("div", { class: "card-info" },
-          el("h3", { text: w.name }),
-          w.description ? el("p", { class: "card-desc", text: w.description, title: w.description }) : null,
-          // El crédito del autor, siempre visible (con la licencia, si la declara).
-          authorLine(w, official.has(w.folder)),
-          el("div", { class: "card-sub", text: where })),
-        add),
-      kindLine(w),
-      update ? el("div", { class: "card-update" }, update) : null,
-      remove || w.homepage ? el("div", { class: "card-foot" },
-        w.homepage ? el("button", {
-          class: "link",
-          text: "Página del widget",
-          title: w.homepage,
-          onclick: () => send({ cmd: "open", url: w.homepage }),
-        }) : null,
-        remove) : null));
-  });
-  const empty = $("gallery-empty");
-  empty.hidden = shown > 0;
-  if (!state.widgets.length) empty.replaceChildren(noWidgets());
-  else if (!shown) empty.replaceChildren(noResults(() => clearFilters("gallery-search", "filters")));
+  box.append(el("div", { class: "updates-head" },
+    el("p", { text: tr("Your copies on the desktop and their settings stay as they are. If a new version wants to connect to another website, Harusaka will ask you first.", "Tus copias en el escritorio y sus ajustes se quedan como están. Si una versión nueva quiere conectarse a otro sitio de internet, Harusaka te preguntará antes.") }),
+    list.length > 1 ? el("button", {
+      class: "btn primary",
+      text: busy ? tr("Updating…", "Actualizando…") : tr("Update all", "Actualizar todos"),
+      disabled: busy,
+      onclick: () => { list.forEach(updateWidget); render(); },
+    }) : null));
 }
 
 function addCopy(folder, anchor) {
@@ -509,27 +524,27 @@ function addCopy(folder, anchor) {
   const hasPlace = w.settings.some((s) => s.type === "place");
   pending = { widget: folder, copy: after + 1, ask: hasPlace };
   send({ cmd: "add", widget: folder, copy: after });
-  location.hash = "#mis";
+  go("escritorio");
 }
 
 function confirmUninstall(w) {
-  const copies = w.copies > 1 ? ` Desaparecerán sus ${w.copies} copias del escritorio.` : "";
+  const copies = w.copies > 1 ? tr(` Its ${w.copies} copies will disappear from the desktop.`, ` Desaparecerán sus ${w.copies} copias del escritorio.`) : "";
   confirmDialog(
-    `¿Quitar «${w.name}»?`,
-    `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo ${official.has(w.folder) ? "desde Explorar" : "desde Explorar, si está allí, o desde su archivo .hwidget"}.` +
-      (w.note ? "\nLo que has escrito en tus notas se guarda: vuelve si lo instalas otra vez." : ""),
-    "Quitar widget",
+    tr(`Remove “${w.name}”?`, `¿Quitar «${w.name}»?`),
+    tr(`Its folder will be deleted.${copies}\nYou can install it again ${official.has(w.folder) ? "from Widgets" : "from Widgets, if it’s in the catalog, or from its .hwidget file"}.`, `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo ${official.has(w.folder) ? "desde Widgets" : "desde Widgets, si está en el catálogo, o desde su archivo .hwidget"}.`) +
+      (w.note ? tr("\nWhat you’ve written in your notes is kept: it comes back if you install it again.", "\nLo que has escrito en tus notas se guarda: vuelve si lo instalas otra vez.") : ""),
+    tr("Remove widget", "Quitar widget"),
     () => {
       if (selected?.widget === w.folder) selected = null;
       send({ cmd: "uninstall", widget: w.folder });
     });
 }
 
-// --- Mis widgets -----------------------------------------------------------
+// --- Escritorio -----------------------------------------------------------
 
 // Sin ningún widget instalado.
-const noWidgets = () => birdNote("rama", "Todavía no tienes widgets", "Elige el primero en Explorar: se instala con un clic.",
-  el("a", { class: "btn primary", href: "#explorar", text: "Ir a Explorar" }));
+const noWidgets = () => birdNote("rama", tr("You don’t have any widgets yet", "Todavía no tienes widgets"), tr("Choose your first one: it installs with one click.", "Elige el primero: se instala con un clic."),
+  el("button", { class: "btn primary", text: tr("See widgets", "Ver widgets"), onclick: () => go("widgets", "all") }));
 
 // La bienvenida sale una vez, hasta pulsar «Entendido». Lo recuerda la propia
 // página (en la carpeta de Studio); si no puede, no la enseña.
@@ -537,7 +552,7 @@ function greeted() {
   try { return localStorage.getItem("saludo") !== null; } catch { return true; }
 }
 
-function renderMine() {
+function renderDesktop() {
   const none = !state.widgets.length;
   $("hello").hidden = none || greeted();
   $("mis-body").hidden = none;
@@ -548,8 +563,8 @@ function renderMine() {
   }
   $("lock").checked = state.locked;
   $("desk-hint").textContent = state.locked
-    ? "Las posiciones están bloqueadas: desbloquéalas para mover los widgets."
-    : "Haz clic en un widget para ajustarlo. Arrástralo para moverlo.";
+    ? tr("Positions are locked: unlock them to move the widgets.", "Las posiciones están bloqueadas: desbloquéalas para mover los widgets.")
+    : tr("Click a widget to adjust it. Drag it to move it.", "Haz clic en un widget para ajustarlo. Arrástralo para moverlo.");
   const valid = selected && (selected.action
     ? widgetOf(selected.action)?.hotkey
     : state.copies.some((c) => c.copy === selected.copy && c.widget === selected.widget));
@@ -684,16 +699,16 @@ function selectAction(folder) {
 // Panel de un widget de acción (buscador): su atajo.
 function actionPanel(panel, w) {
   panel.append(el("div", {},
-    el("div", { class: "panel-sub", text: "Acceso rápido" }),
+    el("div", { class: "panel-sub", text: tr("Quick access", "Acceso rápido") }),
     el("h2", { text: w.name })));
   const f = hotkeyField(w);
   panel.append(el("div", { class: "field" },
-    el("div", { class: "field-label", text: "Atajo de teclado" }),
+    el("div", { class: "field-label", text: tr("Keyboard shortcut", "Atajo de teclado") }),
     f.buttons,
     f.help));
   panel.append(el("div", { class: "note", text: GAME_NOTE }));
   if (w.removable) {
-    panel.append(el("div", {}, el("button", { class: "link", text: "Quitar widget…", onclick: () => confirmUninstall(w) })));
+    panel.append(el("div", {}, el("button", { class: "link", text: tr("Remove widget…", "Quitar widget…"), onclick: () => confirmUninstall(w) })));
   }
 }
 
@@ -707,13 +722,13 @@ function renderPanel() {
   const c = selected && state.copies.find((x) => x.copy === selected.copy && x.widget === selected.widget);
   const w = c && widgetOf(c.widget);
   if (!w) {
-    panel.append(el("div", { class: "note", text: "No hay widgets en el escritorio. Añade uno desde Instalados o Explorar." }));
+    panel.append(el("div", { class: "note", text: tr("There are no widgets on the desktop. Add one from Widgets.", "No hay widgets en el escritorio. Añade uno desde Widgets.") }));
     return;
   }
   const copies = copiesOf(w.folder);
   const n = copies.indexOf(c) + 1;
   panel.append(el("div", {},
-    el("div", { class: "panel-sub", text: copies.length > 1 ? `Copia ${n} de ${copies.length}` : "En el escritorio" }),
+    el("div", { class: "panel-sub", text: copies.length > 1 ? tr(`Copy ${n} of ${copies.length}`, `Copia ${n} de ${copies.length}`) : tr("On the desktop", "En el escritorio") }),
     el("h2", { text: w.name })));
 
   for (const s of w.settings) {
@@ -726,32 +741,32 @@ function renderPanel() {
   if (w.hotkey) {
     const f = hotkeyField(w);
     panel.append(el("div", { class: "field" },
-      el("div", { class: "field-label", text: "Atajo de teclado" }), f.buttons, f.help));
+      el("div", { class: "field-label", text: tr("Keyboard shortcut", "Atajo de teclado") }), f.buttons, f.help));
   }
 
   panel.append(opacityField(c));
 
   let note = w.note
-    ? "Lo que escribes se guarda solo en este equipo, en un archivo de texto. No se conecta a internet."
-    : "No se conecta a internet.";
+    ? tr("What you write is saved only on this computer, in a text file. It doesn’t connect to the internet.", "Lo que escribes se guarda solo en este equipo, en un archivo de texto. No se conecta a internet.")
+    : tr("It doesn’t connect to the internet.", "No se conecta a internet.");
   if (w.network.length) {
-    note = "Se conecta solo a " + w.network.join(", ");
-    if (w.every_min) note += `, cada ${w.every_min} minutos`;
+    note = tr("It only connects to ", "Se conecta solo a ") + w.network.join(", ");
+    if (w.every_min) note += tr(`, every ${w.every_min} minutes`, `, cada ${w.every_min} minutos`);
     note += ".";
   }
   panel.append(el("div", { class: "note", text: note }));
 
   panel.append(el("div", { class: "actions" },
-    el("button", { class: "btn", text: "Añadir otra copia", onclick: () => addCopy(w.folder, c.copy) }),
+    el("button", { class: "btn", text: tr("Add another copy", "Añadir otra copia"), onclick: () => addCopy(w.folder, c.copy) }),
     el("button", {
       class: "btn danger",
-      text: "Quitar esta copia",
+      text: tr("Remove this copy", "Quitar esta copia"),
       disabled: copies.length < 2,
-      title: copies.length < 2 ? "Es la única copia: para quitarlo, usa «Quitar widget»" : null,
+      title: copies.length < 2 ? tr("This is the only copy: to remove it, use “Remove widget”", "Es la única copia: para quitarlo, usa «Quitar widget»") : null,
       onclick: () => send({ cmd: "remove", copy: c.copy, widget: c.widget }),
     })));
   if (w.removable) {
-    panel.append(el("div", {}, el("button", { class: "link", text: "Quitar widget…", onclick: () => confirmUninstall(w) })));
+    panel.append(el("div", {}, el("button", { class: "link", text: tr("Remove widget…", "Quitar widget…"), onclick: () => confirmUninstall(w) })));
   }
   if (ask && ask.copy === c.copy && ask.widget === c.widget) {
     panel.querySelector(".city")?.focus();
@@ -769,8 +784,8 @@ let opacityLast = 0;
 
 // Gama del color liso del panel. El texto claro u oscuro lo decide Harusaka.
 const PANELS = [
-  ["#1B1D22", "Carbón"], ["#1F2A44", "Noche"], ["#3B2340", "Ciruela"], ["#4A1F2E", "Vino"],
-  ["#1F3A32", "Bosque"], ["#F3EBDD", "Crema"], ["#F6D3DF", "Cerezo"], ["#CFE3F5", "Cielo"],
+  ["#1B1D22", tr("Charcoal", "Carbón")], ["#1F2A44", tr("Night", "Noche")], ["#3B2340", tr("Plum", "Ciruela")], ["#4A1F2E", tr("Wine", "Vino")],
+  ["#1F3A32", tr("Forest", "Bosque")], ["#F3EBDD", tr("Cream", "Crema")], ["#F6D3DF", tr("Cherry", "Cerezo")], ["#CFE3F5", tr("Sky", "Cielo")],
 ];
 // El último color liso de cada copia, para volver a él desde el cristal.
 const lastPanel = new Map();
@@ -781,11 +796,11 @@ function panelSwatches(c) {
   };
   const custom = !PANELS.some(([hex]) => hex === c.panel);
   const picker = el("input", {
-    type: "color", class: "sr", value: c.panel.toLowerCase(), tabindex: "-1", "aria-label": "Color del panel",
+    type: "color", class: "sr", value: c.panel.toLowerCase(), tabindex: "-1", "aria-label": tr("Panel color", "Color del panel"),
     // Sin el foco: con él, el panel de Studio no se vuelve a pintar.
     onchange: (e) => { const v = e.target.value; e.target.blur(); choose(v); },
   });
-  return el("div", { class: "swatches panels", role: "group", "aria-label": "Color del panel" },
+  return el("div", { class: "swatches panels", role: "group", "aria-label": tr("Panel color", "Color del panel") },
     ...PANELS.map(([hex, name], i) => {
       const b = el("button", {
         id: `panel-${i}`, class: "swatch", title: name, "aria-label": name,
@@ -795,8 +810,8 @@ function panelSwatches(c) {
       return b;
     }),
     el("button", {
-      id: "panel-custom", class: "swatch any", title: custom ? `Personalizado: ${c.panel}` : "Personalizado…",
-      "aria-label": "Color personalizado", "aria-pressed": custom ? "true" : "false", onclick: () => picker.click(),
+      id: "panel-custom", class: "swatch any", title: custom ? tr(`Custom: ${c.panel}`, `Personalizado: ${c.panel}`) : tr("Custom…", "Personalizado…"),
+      "aria-label": tr("Custom color", "Color personalizado"), "aria-pressed": custom ? "true" : "false", onclick: () => picker.click(),
     }),
     picker);
 }
@@ -804,17 +819,17 @@ function panelSwatches(c) {
 function opacityField(c) {
   const copies = state.copies.length;
   const value = c.opacity ?? 100;
-  const shown = el("span", { class: "field-value", text: `${value} %` });
+  const shown = el("span", { class: "field-value", text: tr(`${value}%`, `${value} %`) });
   const sendNow = (v) => {
     opacityLast = Date.now();
     send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: v });
   };
   const range = el("input", {
     type: "range", id: "opacity", class: "range", min: "0", max: "100", step: "5", value: String(value),
-    "aria-label": "Fondo del widget",
+    "aria-label": tr("Widget background", "Fondo del widget"),
     oninput: (e) => {
       const v = Number(e.target.value);
-      shown.textContent = `${v} %`;
+      shown.textContent = tr(`${v}%`, `${v} %`);
       range.style.setProperty("--fill", `${v}%`);
       clearTimeout(opacityTimer);
       const wait = OPACITY_MS - (Date.now() - opacityLast);
@@ -832,24 +847,24 @@ function opacityField(c) {
     onchange: (e) => send({ cmd: "same-opacity", on: e.target.checked, copy: c.copy, widget: c.widget }),
   });
   const help = state.same_opacity
-    ? "Igual en todos los widgets: al cambiarlo aquí, cambia en todos."
+    ? tr("The same on all widgets: changing it here changes them all.", "Igual en todos los widgets: al cambiarlo aquí, cambia en todos.")
     : c.panel
-      ? "Color liso, sin cristal. La barra es la transparencia: al bajarla, se ve el escritorio detrás."
-      : "El claro va mejor con fondos de escritorio claros. La barra es la transparencia: el contenido se ve siempre nítido.";
+      ? tr("Solid color, no glass. The slider sets the transparency: lower it to see the desktop behind.", "Color liso, sin cristal. La barra es la transparencia: al bajarla, se ve el escritorio detrás.")
+      : tr("Light works best with light wallpapers. The slider sets the transparency: the content always stays sharp.", "El claro va mejor con fondos de escritorio claros. La barra es la transparencia: el contenido se ve siempre nítido.");
   if (c.panel) lastPanel.set(`${c.copy}/${c.widget}`, c.panel);
   const look = c.panel ? "color" : c.tone ?? "oscuro";
   // La orden que pone el aspecto `id` (cristal oscuro, cristal claro o color).
   const lookCommand = (id) => id === "color"
     ? { cmd: "panel", copy: c.copy, widget: c.widget, value: c.panel ?? lastPanel.get(`${c.copy}/${c.widget}`) ?? PANELS[0][0] }
     : { cmd: "tone", copy: c.copy, widget: c.widget, value: id };
-  const looks = el("div", { class: "segmented", role: "group", "aria-label": "Fondo del widget" },
-    ...[["oscuro", "Oscuro", "Cristal oscuro"], ["claro", "Claro", "Cristal claro"], ["color", "Color", "Color liso"]]
+  const looks = el("div", { class: "segmented", role: "group", "aria-label": tr("Widget background", "Fondo del widget") },
+    ...[["oscuro", tr("Dark", "Oscuro"), tr("Dark glass", "Cristal oscuro")], ["claro", tr("Light", "Claro"), tr("Light glass", "Cristal claro")], ["color", "Color", tr("Solid color", "Color liso")]]
       .map(([id, text, title]) => el("button", {
         id: `look-${id}`, text, title, "aria-pressed": id === look ? "true" : "false",
         onclick: () => { if (id !== look) send(lookCommand(id)); },
       })));
   return el("div", { class: "field" },
-    el("div", { class: "field-head" }, el("label", { class: "field-label", for: "opacity", text: "Fondo" }), shown),
+    el("div", { class: "field-head" }, el("label", { class: "field-label", for: "opacity", text: tr("Background", "Fondo") }), shown),
     looks,
     c.panel ? panelSwatches(c) : null,
     range,
@@ -857,17 +872,17 @@ function opacityField(c) {
     el("div", { class: "opacity-actions" },
       el("button", {
         class: "btn small",
-        text: "Aplicar a todos",
+        text: tr("Apply to all", "Aplicar a todos"),
         disabled: copies < 2 || state.same_opacity,
-        title: state.same_opacity ? "Ya están sincronizados" : copies < 2 ? "Solo hay un widget en el escritorio" : "Pone este fondo a todos los widgets del escritorio",
+        title: state.same_opacity ? tr("They’re already in sync", "Ya están sincronizados") : copies < 2 ? tr("There’s only one widget on the desktop", "Solo hay un widget en el escritorio") : tr("Sets this background on all desktop widgets", "Pone este fondo a todos los widgets del escritorio"),
         onclick: () => {
           send({ ...lookCommand(look), all: true });
           send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: Number(range.value), all: true });
         },
       }),
       el("label", { class: "sync" },
-        el("span", { class: "switch" }, sync, el("span", { class: "sr", text: "Sincronizar" }), el("span", { class: "track" })),
-        el("span", { text: "Sincronizar" }))));
+        el("span", { class: "switch" }, sync, el("span", { class: "sr", text: tr("Sync", "Sincronizar") }), el("span", { class: "track" })),
+        el("span", { text: tr("Sync", "Sincronizar") }))));
 }
 
 function choiceField(c, s, value) {
@@ -898,7 +913,7 @@ function placeField(c, s, value) {
     value: value?.name ?? "",
     autocomplete: "off",
     spellcheck: "false",
-    placeholder: "Escribe el nombre de una ciudad",
+    placeholder: tr("Type the name of a city", "Escribe el nombre de una ciudad"),
   });
   const results = el("div", { class: "results", hidden: true });
   let timer = 0, seq = 0, found = [], active = 0;
@@ -922,18 +937,18 @@ function placeField(c, s, value) {
   };
   const search = async (q) => {
     const mine = ++seq;
-    show("Buscando…");
+    show(tr("Searching…", "Buscando…"));
     try {
-      const url = `${GEO}?name=${encodeURIComponent(q)}&count=6&language=es&format=json`;
+      const url = `${GEO}?name=${encodeURIComponent(q)}&count=6&language=${LANG}&format=json`;
       const res = await fetch(url);
       if (!res.ok) throw new Error(res.status);
       const data = await res.json();
       if (mine !== seq) return;
       found = parsePlaces(data);
       active = 0;
-      show(found.length ? null : "No se encontró ningún lugar con ese nombre.");
+      show(found.length ? null : tr("No place with that name was found.", "No se encontró ningún lugar con ese nombre."));
     } catch {
-      if (mine === seq) show("No se pudo buscar. ¿Hay conexión a internet?");
+      if (mine === seq) show(tr("The search failed. Are you connected to the internet?", "No se pudo buscar. ¿Hay conexión a internet?"));
     }
   };
   input.addEventListener("input", () => {
@@ -969,7 +984,7 @@ function placeField(c, s, value) {
 
   return el("div", { class: "field" },
     el("label", { class: "field-label", for: id, text: s.label }),
-    asking ? el("div", { class: "field-help", text: "¿Qué lugar quieres para esta copia? Escríbelo y elígelo en la lista." }) : null,
+    asking ? el("div", { class: "field-help", text: tr("Which place do you want for this copy? Type it and choose it from the list.", "¿Qué lugar quieres para esta copia? Escríbelo y elígelo en la lista.") }) : null,
     input,
     results);
 }
@@ -994,7 +1009,7 @@ function zoneField(c, s, value) {
     value: current,
     autocomplete: "off",
     spellcheck: "false",
-    placeholder: "Hora local · escribe una ciudad para cambiarla",
+    placeholder: tr("Local time · type a city to change it", "Hora local · escribe una ciudad para cambiarla"),
   });
   const results = el("div", { class: "results", hidden: true });
   let found = [], active = 0;
@@ -1008,8 +1023,8 @@ function zoneField(c, s, value) {
   const show = () => {
     results.replaceChildren();
     results.hidden = false;
-    if (!zones) { results.append(el("div", { class: "msg", text: "Cargando zonas…" })); return; }
-    if (!found.length) { results.append(el("div", { class: "msg", text: "Ninguna zona coincide. Prueba con una ciudad grande cercana." })); return; }
+    if (!zones) { results.append(el("div", { class: "msg", text: tr("Loading time zones…", "Cargando zonas…") })); return; }
+    if (!found.length) { results.append(el("div", { class: "msg", text: tr("No time zone matches. Try a large city nearby.", "Ninguna zona coincide. Prueba con una ciudad grande cercana.") })); return; }
     found.forEach((f, i) => results.append(el("button", {
       class: i === active ? "active" : "",
       onmousedown: (e) => e.preventDefault(),
@@ -1019,7 +1034,7 @@ function zoneField(c, s, value) {
   // Al enfocar (texto aún seleccionado), toda la lista; al escribir, filtrada.
   const search = (all) => {
     const q = all === true ? "" : fold(input.value.trim());
-    found = [{ local: true, name: "Hora local", detail: "la del equipo" }];
+    found = [{ local: true, name: tr("Local time", "Hora local"), detail: tr("your computer’s", "la del equipo") }];
     for (const z of zones || []) {
       if (found.length > 8) break;
       const cities = zoneCities(z.display);
@@ -1027,7 +1042,7 @@ function zoneField(c, s, value) {
       if (q && !city && !fold(z.display).includes(q)) continue;
       found.push({ id: z.id, name: city || cities[0] || z.id, detail: z.display });
     }
-    if (q) found = found.filter((f, i) => i > 0 || fold("hora local").includes(q));
+    if (q) found = found.filter((f, i) => i > 0 || fold(tr("local time", "hora local")).includes(q));
     active = 0;
     show();
   };
@@ -1088,8 +1103,8 @@ function parsePlaces(data) {
 // --- Color de Harusaka ---------------------------------------------------------
 
 const PALETTE = [
-  ["#E0709A", "Sakura"], ["#F2836B", "Coral"], ["#E9B44C", "Ámbar"], ["#4FC9A4", "Menta"],
-  ["#4DB2EC", "Cielo"], ["#9B8CF2", "Lavanda"], ["#C97FE0", "Glicina"], ["#D8D8DE", "Perla"],
+  ["#E0709A", "Sakura"], ["#F2836B", "Coral"], ["#E9B44C", tr("Amber", "Ámbar")], ["#4FC9A4", tr("Mint", "Menta")],
+  ["#4DB2EC", tr("Sky", "Cielo")], ["#9B8CF2", tr("Lavender", "Lavanda")], ["#C97FE0", tr("Wisteria", "Glicina")], ["#D8D8DE", tr("Pearl", "Perla")],
 ];
 // Fondo de los widgets (el tinte oscuro del panel), para avisar si el color
 // casi no se ve sobre él.
@@ -1128,7 +1143,7 @@ function renderColor() {
   $("swatches").replaceChildren(
     ...PALETTE.map(([hex, name]) => {
       const b = el("button", {
-        class: "swatch", title: hex === state.default_color ? `${name} (predeterminado)` : name,
+        class: "swatch", title: hex === state.default_color ? tr(`${name} (default)`, `${name} (predeterminado)`) : name,
         "aria-label": name, "aria-pressed": hex === current ? "true" : "false",
         onclick: () => choose(hex),
       });
@@ -1138,7 +1153,7 @@ function renderColor() {
     (() => {
       const b = el("button", {
         class: "btn small custom", "aria-pressed": custom ? "true" : "false",
-        text: custom ? `Personalizado ${current}` : "Personalizado…",
+        text: custom ? tr(`Custom ${current}`, `Personalizado ${current}`) : tr("Custom…", "Personalizado…"),
         onclick: () => picker.click(),
       });
       if (custom) b.style.setProperty("--c", current);
@@ -1147,19 +1162,19 @@ function renderColor() {
     picker);
   const low = contrast(current, WIDGET_BG) < 3;
   $("color-sub").textContent = low
-    ? "Este color casi no se ve sobre el fondo de los widgets: las barras y los anillos se leerán mal."
-    : "Barras, anillos, el buscador y Studio. El logo no cambia.";
+    ? tr("This color is hard to see on the widgets’ background: bars and rings will be hard to read.", "Este color casi no se ve sobre el fondo de los widgets: las barras y los anillos se leerán mal.")
+    : tr("Bars, rings, search and Studio. The logo doesn’t change.", "Barras, anillos, el buscador y Studio. El logo no cambia.");
   $("color-sub").classList.toggle("warn", low);
 }
 
 function renderSettings() {
   renderColor();
-  $("lock2").checked = state.locked;
+  $("language").value = LANG;
   $("autostart").checked = !!state.autostart;
   $("dir").textContent = state.dir ?? "—";
   $("open-dir").disabled = !state.dir;
-  const parts = [`Versión ${state.version}`, "en marcha"];
-  if (memory != null) parts.push(`${mb(memory)} de memoria`);
+  const parts = [tr(`Version ${state.version}`, `Versión ${state.version}`), tr("running", "en marcha")];
+  if (memory != null) parts.push(tr(`${mb(memory)} of memory`, `${mb(memory)} de memoria`));
   $("about-mem").textContent = parts.join(" · ");
   renderUpdate();
   renderHotkeys();
@@ -1174,10 +1189,10 @@ function when(seconds) {
   const d = new Date(seconds * 1000);
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(new Date()) - day(d)) / 86400000);
-  const time = d.toLocaleTimeString("es", { hour: "numeric", minute: "2-digit" });
-  if (days === 0) return `hoy a las ${time}`;
-  if (days === 1) return `ayer a las ${time}`;
-  return d.toLocaleDateString("es", { day: "numeric", month: "long" });
+  const time = d.toLocaleTimeString(LANG, { hour: "numeric", minute: "2-digit" });
+  if (days === 0) return tr(`today at ${time}`, `hoy a las ${time}`);
+  if (days === 1) return tr(`yesterday at ${time}`, `ayer a las ${time}`);
+  return d.toLocaleDateString(LANG, { day: "numeric", month: "long" });
 }
 
 function renderUpdate() {
@@ -1188,11 +1203,11 @@ function renderUpdate() {
   status.classList.toggle("new", !!u.newer && !u.checking);
   btn.classList.toggle("primary", !!u.newer && !u.checking);
   btn.disabled = !!u.checking;
-  btn.textContent = u.newer && !u.checking ? `Descargar ${u.newer}` : "Buscar ahora";
-  if (u.checking) status.textContent = "Buscando versiones nuevas…";
-  else if (u.newer) status.textContent = `Hay una versión nueva: ${u.newer}.`;
-  else if (u.failed) status.textContent = "No se pudo comprobar. ¿Hay conexión a internet?";
-  else if (u.checked) status.textContent = `Tienes la última versión (comprobado ${when(u.checked)}).`;
+  btn.textContent = u.newer && !u.checking ? tr(`Download ${u.newer}`, `Descargar ${u.newer}`) : tr("Check now", "Buscar ahora");
+  if (u.checking) status.textContent = tr("Checking for new versions…", "Buscando versiones nuevas…");
+  else if (u.newer) status.textContent = tr(`There’s a new version: ${u.newer}.`, `Hay una versión nueva: ${u.newer}.`);
+  else if (u.failed) status.textContent = tr("The check failed. Are you connected to the internet?", "No se pudo comprobar. ¿Hay conexión a internet?");
+  else if (u.checked) status.textContent = tr(`You have the latest version (checked ${when(u.checked)}).`, `Tienes la última versión (comprobado ${when(u.checked)}).`);
   else status.textContent = "";
 }
 
@@ -1217,33 +1232,33 @@ function stopCapture() {
 function refreshHotkeys() {
   if (!state) return;
   if (page() === "ajustes") renderHotkeys();
-  if (page() === "mis") renderPanel();
+  if (page() === "escritorio") renderPanel();
 }
 
 // El botón del atajo de `w`, con «Restablecer» y la línea de ayuda.
 function hotkeyField(w) {
   const rec = capturing?.folder === w.folder;
-  let help = `Abre «${w.name}» desde cualquier sitio.`;
+  let help = tr(`Opens “${w.name}” from anywhere.`, `Abre «${w.name}» desde cualquier sitio.`);
   let warn = false;
   if (rec) {
-    help = capturing.error || "Pulsa la combinación nueva: Ctrl, Alt o Win y una tecla. Esc para cancelar.";
+    help = capturing.error || tr("Press the new combination: Ctrl, Alt or Win and a key. Esc to cancel.", "Pulsa la combinación nueva: Ctrl, Alt o Win y una tecla. Esc para cancelar.");
     warn = !!capturing.error;
   } else if (w.hotkey_ok === false) {
-    help = "Otra aplicación ya usa este atajo: elige otro.";
+    help = tr("Another app already uses this shortcut: choose a different one.", "Otra aplicación ya usa este atajo: elige otro.");
     warn = true;
   } else if (w.hotkey_custom) {
-    help += ` Por defecto: ${w.hotkey_default}.`;
+    help += tr(` Default: ${w.hotkey_default}.`, ` Por defecto: ${w.hotkey_default}.`);
   }
   const key = el("button", {
     class: "btn keys" + (rec ? " recording" : ""),
-    text: rec ? (capturing.held ? capturing.held + " + …" : "Pulsa las teclas…") : w.hotkey,
-    title: rec ? "Esc para cancelar" : "Cambiar el atajo",
+    text: rec ? (capturing.held ? capturing.held + " + …" : tr("Press the keys…", "Pulsa las teclas…")) : w.hotkey,
+    title: rec ? tr("Esc to cancel", "Esc para cancelar") : tr("Change the shortcut", "Cambiar el atajo"),
     "aria-live": "polite",
     onclick: () => (rec ? stopCapture() : startCapture(w.folder)),
   });
   const reset = w.hotkey_custom && !rec ? el("button", {
     class: "link",
-    text: "Restablecer",
+    text: tr("Reset", "Restablecer"),
     onclick: () => send({ cmd: "hotkey", widget: w.folder, keys: null }),
   }) : null;
   return {
@@ -1252,13 +1267,13 @@ function hotkeyField(w) {
   };
 }
 
-const GAME_NOTE = "Con un juego, un vídeo o una presentación a pantalla completa, los atajos no hacen nada: las teclas llegan a esa aplicación.";
+const GAME_NOTE = tr("With a full-screen game, video or presentation, shortcuts do nothing: the keys go to that app.", "Con un juego, un vídeo o una presentación a pantalla completa, los atajos no hacen nada: las teclas llegan a esa aplicación.");
 
 // Los estilos del buscador (src/search.rs, «Look»).
 const LOOKS = [
-  ["lista", "Lista", "Las aplicaciones, una debajo de otra."],
-  ["cuadricula", "Cuadrícula", "Siempre con iconos grandes."],
-  ["mixto", "Mixto", "Tus recientes con iconos grandes y, al escribir, una lista."],
+  ["lista", tr("List", "Lista"), tr("Apps, one below another.", "Las aplicaciones, una debajo de otra.")],
+  ["cuadricula", tr("Grid", "Cuadrícula"), tr("Always with large icons.", "Siempre con iconos grandes.")],
+  ["mixto", tr("Mixed", "Mixto"), tr("Your recent apps with large icons and, as you type, a list.", "Tus recientes con iconos grandes y, al escribir, una lista.")],
 ];
 
 function renderHotkeys() {
@@ -1267,7 +1282,7 @@ function renderHotkeys() {
   for (const w of state.widgets.filter((w) => w.hotkey)) {
     const f = hotkeyField(w);
     box.append(el("div", { class: "row" },
-      el("div", {}, el("div", { class: "row-title", text: `Atajo de «${w.name}»` }), f.help),
+      el("div", {}, el("div", { class: "row-title", text: tr(`Shortcut for “${w.name}”`, `Atajo de «${w.name}»`) }), f.help),
       f.buttons));
   }
   const quick = state.widgets.some(isQuick);
@@ -1275,9 +1290,9 @@ function renderHotkeys() {
     const current = LOOKS.find(([id]) => id === state.search_look) || LOOKS[0];
     box.append(el("div", { class: "row" },
       el("div", {},
-        el("div", { class: "row-title", text: "Estilo del buscador" }),
+        el("div", { class: "row-title", text: tr("Search style", "Estilo del buscador") }),
         el("div", { class: "row-sub", text: current[2] })),
-      el("div", { class: "segmented looks", role: "group", "aria-label": "Estilo del buscador" },
+      el("div", { class: "segmented looks", role: "group", "aria-label": tr("Search style", "Estilo del buscador") },
         ...LOOKS.map((l) => el("button", {
           text: l[1], "aria-pressed": l === current ? "true" : "false",
           onclick: () => { if (l !== current) send({ cmd: "search-look", value: l[0] }); },
@@ -1286,10 +1301,10 @@ function renderHotkeys() {
   if (box.childElementCount) {
     box.append(el("div", { class: "row" },
       el("div", {},
-        el("div", { class: "row-title", text: "Juegos y pantalla completa" }),
+        el("div", { class: "row-title", text: tr("Games and full screen", "Juegos y pantalla completa") }),
         el("div", {
           class: "row-sub",
-          text: GAME_NOTE + (state.game ? " Ahora mismo hay una aplicación a pantalla completa." : ""),
+          text: GAME_NOTE + (state.game ? tr(" There’s a full-screen app right now.", " Ahora mismo hay una aplicación a pantalla completa.") : ""),
         }))));
   }
 }
@@ -1324,11 +1339,11 @@ function onCaptureKey(e) {
   }
   const key = keyName(e.code);
   if (!key) {
-    capturing.error = "Esa tecla no se puede usar: elige Espacio, una letra (A–Z), un número o F1–F24.";
+    capturing.error = tr("That key can’t be used: choose Space, a letter (A–Z), a number or F1–F24.", "Esa tecla no se puede usar: elige Espacio, una letra (A–Z), un número o F1–F24.");
     return refreshHotkeys();
   }
   if (!(e.ctrlKey || e.altKey || e.metaKey)) {
-    capturing.error = "Añade Ctrl, Alt o Win: una tecla sola se quitaría a todas las aplicaciones.";
+    capturing.error = tr("Add Ctrl, Alt or Win: a single key would be taken from every app.", "Añade Ctrl, Alt o Win: una tecla sola se quitaría a todas las aplicaciones.");
     return refreshHotkeys();
   }
   const parts = MOD_NAMES.filter(([k]) => e[k]).map(([, n]) => n);
@@ -1374,6 +1389,7 @@ window.addEventListener("hashchange", () => {
   document.querySelector(".main").scrollTop = 0;
 });
 window.addEventListener("DOMContentLoaded", () => {
+  translatePage();
   $("start").addEventListener("click", () => send({ cmd: "start" }));
   $("install").addEventListener("click", () => send({ cmd: "install" }));
   $("hello-ok").addEventListener("click", () => {
@@ -1389,34 +1405,21 @@ window.addEventListener("DOMContentLoaded", () => {
     if (u?.newer) send({ cmd: "open", url: RELEASES_URL });
     else send({ cmd: "check-update" });
   });
-  for (const id of ["lock", "lock2"]) {
-    $(id).addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
-  }
-  $("gallery-search").addEventListener("input", renderGallery);
-  $("explore-search").addEventListener("input", renderExplore);
+  $("lock").addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
+  $("add-widget").addEventListener("click", (e) => { e.preventDefault(); go("widgets", "mine"); });
+  $("widget-search").addEventListener("input", renderWidgets);
   $("propose").addEventListener("click", () => send({ cmd: "open", url: CATALOG_REPO + "#proponer-un-widget" }));
-  for (const b of document.querySelectorAll("#explore-filters .chip")) {
-    b.addEventListener("click", () => {
-      exploreFilter = b.dataset.filter;
-      for (const o of document.querySelectorAll("#explore-filters .chip")) {
-        o.setAttribute("aria-pressed", o === b ? "true" : "false");
-      }
-      renderExplore();
-    });
-  }
   for (const b of document.querySelectorAll("#filters .chip")) {
     b.addEventListener("click", () => {
-      filter = b.dataset.filter;
-      for (const o of document.querySelectorAll("#filters .chip")) {
-        o.setAttribute("aria-pressed", o === b ? "true" : "false");
-      }
-      renderGallery();
+      if (!filters.delete(b.dataset.filter)) filters.add(b.dataset.filter);
+      renderWidgets();
     });
   }
   // Sin el menú del navegador, salvo en los campos de texto.
   document.addEventListener("contextmenu", (e) => {
     if (!e.target.closest("input")) e.preventDefault();
   });
+  $("language").addEventListener("change", (e) => send({ cmd: "language", value: e.target.value }));
   render();
   send({ cmd: "ready" });
 });

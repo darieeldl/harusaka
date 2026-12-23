@@ -1,5 +1,7 @@
 # Tu primer widget
 
+[English](first-widget.md) · **Español**
+
 Un widget de Harusaka es un archivo de texto, `widget.json`: dice qué datos
 usa y cómo se dibujan. No hay que programar ni compilar nada. Esta guía hace
 un reloj en unos minutos; la referencia completa es el
@@ -86,7 +88,7 @@ Cada vez que guardas, Harusaka recarga el widget. Prueba:
   escalada. Con `"color": "accent"`, un icono blanco toma el color de
   Harusaka. Detalles en el [§3 del formato](hwidget-v1.md#image).
 
-Los campos de cada proveedor están en el [§4 del formato](hwidget-v1.md#4-datos).
+Los campos de cada proveedor están en el [§4 del formato](hwidget-v1.md#4-proveedores-de-datos).
 
 ### Si algo está mal
 
@@ -126,6 +128,23 @@ Los fallos más comunes:
 - `description`, `author`, `license` y `homepage` son opcionales, pero
   ayudan a quien lo encuentre en la galería.
 
+### En más de un idioma
+
+Escribe el widget en un idioma, en inglés si puedes, y añade los demás en
+`translations`: cada texto original y cómo se dice en ese idioma.
+
+```json
+"translations": {
+  "es": {
+    "My clock": "Mi reloj",
+    "The time and the date.": "La hora y la fecha."
+  }
+}
+```
+
+Quien use Harusaka en español verá los textos en español, y los demás, los
+originales. Las fechas ya siguen el idioma solas.
+
 ## 5. Compártelo
 
 Un widget se comparte como archivo `.hwidget`, un zip con la carpeta:
@@ -150,6 +169,9 @@ Un widget se comparte como archivo `.hwidget`, un zip con la carpeta:
 3. Quien reciba `mi-reloj.hwidget` lo instala con doble clic. Harusaka le
    enseña el nombre, el autor, la descripción y a qué sitios se conecta antes
    de instalarlo.
+
+Para ponerlo en la galería de Studio, para todos, proponlo en el
+[catálogo de widgets](https://github.com/darieeldl/harusaka-widgets).
 
 ## Más
 

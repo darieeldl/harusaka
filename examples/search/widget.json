@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "dev.harusaka.search",
-  "name": "Buscador",
-  "version": "1.0.3",
-  "description": "Busca y abre aplicaciones, o busca en la web, con un atajo de teclado.",
+  "name": "Search",
+  "version": "1.1.0",
+  "description": "Find and open apps, or search the web, with a keyboard shortcut.",
   "author": "Harusaka",
   "license": "Apache-2.0",
   "size": { "w": 560, "h": 372 },
@@ -17,8 +17,15 @@
   "ui": {
     "type": "column",
     "children": [
-      { "type": "input", "placeholder": "Buscar apps o en la web" },
+      { "type": "input", "placeholder": "Search apps or the web" },
       { "type": "list", "items": "apps", "max": 7 }
     ]
+  },
+  "translations": {
+    "es": {
+      "Search": "Buscador",
+      "Find and open apps, or search the web, with a keyboard shortcut.": "Busca y abre aplicaciones, o busca en la web, con un atajo de teclado.",
+      "Search apps or the web": "Buscar apps o en la web"
+    }
   }
 }

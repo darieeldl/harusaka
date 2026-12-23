@@ -26,7 +26,7 @@ pub const CMD_STUDIO: u32 = 5;
 /// «Descargar Harusaka x.y.z…» (hay una versión nueva, ver `update`).
 pub const CMD_UPDATE: u32 = 6;
 /// «Actualizar widgets (n)…»: hay widgets con versión nueva en el catálogo.
-/// Abre Studio en «Instalados».
+/// Abre Studio en los widgets con versión nueva.
 pub const CMD_WIDGETS: u32 = 7;
 /// «Quitar widget» → el widget `n` de la lista: `CMD_REMOVE + n`.
 pub const CMD_REMOVE: u32 = 100;
@@ -160,11 +160,17 @@ impl Tray {
                 return 0;
             };
             if let Some(v) = newer {
-                let text = HSTRING::from(format!("Descargar Harusaka {v}…"));
+                let text = HSTRING::from(crate::tr!(
+                    "Download Harusaka {v}…",
+                    "Descargar Harusaka {v}…"
+                ));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_UPDATE as usize, &text);
             }
             if widget_updates > 0 {
-                let text = HSTRING::from(format!("Actualizar widgets ({widget_updates})…"));
+                let text = HSTRING::from(crate::tr!(
+                    "Update widgets ({widget_updates})…",
+                    "Actualizar widgets ({widget_updates})…"
+                ));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_WIDGETS as usize, &text);
             }
             if newer.is_some() || widget_updates > 0 {
@@ -182,7 +188,7 @@ impl Tray {
                 menu,
                 MF_STRING,
                 CMD_STUDIO as usize,
-                w!("Abrir Harusaka Studio"),
+                crate::lang::t(w!("Open Harusaka Studio"), w!("Abrir Harusaka Studio")),
             )
             // En negrita: es lo principal del menú.
             .and_then(|_| SetMenuDefaultItem(menu, CMD_STUDIO, 0))
@@ -192,7 +198,7 @@ impl Tray {
                     menu,
                     MF_STRING,
                     CMD_INSTALL as usize,
-                    w!("Instalar widget…"),
+                    crate::lang::t(w!("Install widget…"), w!("Instalar widget…")),
                 )
             })
             .and_then(|_| {
@@ -202,19 +208,38 @@ impl Tray {
                 } else {
                     MF_POPUP
                 };
-                AppendMenuW(menu, flags, sub.0 as usize, w!("Quitar widget"))
+                AppendMenuW(
+                    menu,
+                    flags,
+                    sub.0 as usize,
+                    crate::lang::t(w!("Remove widget"), w!("Quitar widget")),
+                )
             })
             .and_then(|_| {
                 AppendMenuW(
                     menu,
                     crate::app::lock_flag(locked),
                     CMD_LOCK as usize,
-                    crate::app::LOCK_TEXT,
+                    crate::app::lock_text(),
                 )
             })
-            .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_RELOAD as usize, w!("Recargar widgets")))
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CMD_RELOAD as usize,
+                    crate::lang::t(w!("Reload widgets"), w!("Recargar widgets")),
+                )
+            })
             .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
-            .and_then(|_| AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Salir")));
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CMD_EXIT as usize,
+                    crate::lang::t(w!("Exit"), w!("Salir")),
+                )
+            });
             let mut cmd = 0;
             if ok.is_ok() {
                 // Sin esto el menú no se cierra al hacer clic fuera.

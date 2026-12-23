@@ -1,9 +1,9 @@
 {
   "format": 1,
   "id": "dev.harusaka.system",
-  "name": "Sistema",
-  "version": "1.2.0",
-  "description": "CPU con su gráfica, memoria, espacio libre en el disco C: y velocidad de la red.",
+  "name": "System",
+  "version": "1.3.0",
+  "description": "CPU with its graph, memory, free space on drive C: and network speed.",
   "author": "Harusaka",
   "license": "Apache-2.0",
   "size": { "w": 300, "h": 260 },
@@ -27,16 +27,24 @@
         { "type": "row", "children": [
           { "type": "ring", "value": "{{sys.mem}}", "label": "{{sys.mem}}%",
             "color": { "when": [ { "above": 90, "color": "bad" }, { "above": 75, "color": "warn" } ] } },
-          { "type": "text", "value": "Memoria", "style": "caption" }
+          { "type": "text", "value": "Memory", "style": "caption" }
         ]},
         { "type": "row", "children": [
           { "type": "ring", "value": "{{sys.disk_free}}", "label": "{{sys.disk_free}}%",
             "color": { "when": [ { "below": 10, "color": "bad" }, { "below": 20, "color": "warn" } ] } },
-          { "type": "text", "value": "Disco libre", "style": "caption" }
+          { "type": "text", "value": "Free disk", "style": "caption" }
         ]},
         { "type": "text", "value": "↓ {{sys.net_down}} KB/s", "style": "caption", "color": "good" },
         { "type": "text", "value": "↑ {{sys.net_up}} KB/s", "style": "caption" }
       ]}
     ]
+  },
+  "translations": {
+    "es": {
+      "System": "Sistema",
+      "CPU with its graph, memory, free space on drive C: and network speed.": "CPU con su gráfica, memoria, espacio libre en el disco C: y velocidad de la red.",
+      "Memory": "Memoria",
+      "Free disk": "Disco libre"
+    }
   }
 }
