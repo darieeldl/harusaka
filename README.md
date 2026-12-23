@@ -46,8 +46,8 @@ Necesita Windows 11 (64 bits).
 ## Usar
 
 - **Mover un widget:** arrástralo. Clic derecho para sus opciones (ajustes,
-  fondo claro u oscuro y su transparencia, otra copia, quitarlo, bloquear la
-  posición).
+  fondo claro, oscuro o de color y su transparencia, otra copia, quitarlo,
+  bloquear la posición).
 - **Notas** (se instala desde «Explorar», en Studio): apunta algo con un clic o con `Alt+N`; se guarda solo, en un
   archivo de texto de tu equipo.
 - **Buscador:** `Alt+Espacio` abre apps o busca en la web. El atajo se cambia
@@ -96,9 +96,21 @@ widget. Además, una vez al día pregunta a GitHub cuál es la última versión 
 Harusaka, para avisarte si hay una nueva. No envía nada tuyo, y se puede apagar
 en Harusaka Studio > Ajustes.
 
+## El mejiro
+
+<img src="assets/mascota/mejiro-rama.svg" alt="Un mejiro en píxeles, posado en una rama de cerezo" width="120" height="120" align="left">
+
+La mascota de Harusaka es un mejiro: el pajarito verde, con un anillo blanco en
+el ojo, que en primavera visita los cerezos de Japón. Lo verás en Harusaka
+Studio, saludando la primera vez, buscando cuando no hay resultados o durmiendo
+si Harusaka no está en marcha.
+
+<br clear="left">
+
 ## Licencia
 
 - Harusaka y Harusaka Studio: [GPL-3.0](LICENSE).
 - El formato `.hwidget` y los ejemplos: [Apache-2.0](examples/LICENSE).
 - El logo: puedes usarlo para hablar de Harusaka, pero no en otros programas
   ni en versiones modificadas (ver [assets/logo/LICENSE](assets/logo/LICENSE)).
+  El mejiro, igual (ver [assets/mascota/LICENSE](assets/mascota/LICENSE)).

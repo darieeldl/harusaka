@@ -105,6 +105,14 @@ pub enum Command {
         light: bool,
         all: bool,
     },
+    /// Un color liso para el panel de una copia, 0xRRGGBB (de `"#RRGGBB"`), en
+    /// vez del cristal; con `all`, de todas.
+    Panel {
+        copy: usize,
+        widget: String,
+        rgb: u32,
+        all: bool,
+    },
     /// «Sincronizar» el fondo y el tono de todas las copias; al encenderlo,
     /// con los de la copia `copy`.
     SameOpacity {
@@ -177,6 +185,12 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
             copy: index("copy")?,
             widget: text("widget")?,
             light: crate::desk::parse_tone(v.get("value")?.as_str()?)?,
+            all: all()?,
+        },
+        "panel" => Command::Panel {
+            copy: index("copy")?,
+            widget: text("widget")?,
+            rgb: crate::desk::parse_color(v.get("value")?.as_str()?)?,
             all: all()?,
         },
         "color" => Command::Color(crate::desk::parse_color(v.get("value")?.as_str()?)?),
@@ -383,7 +397,20 @@ mod tests {
                 all: false
             })
         );
+        assert_eq!(
+            p(
+                r##"{"cmd": "panel", "copy": 1, "widget": "clock", "value": "#F6D3DF", "all": true}"##
+            ),
+            Some(Command::Panel {
+                copy: 1,
+                widget: "clock".into(),
+                rgb: 0xF6D3DF,
+                all: true
+            })
+        );
         for bad in [
+            r#"{"cmd": "panel", "copy": 1, "widget": "clock", "value": "rosa"}"#,
+            r#"{"cmd": "panel", "copy": 1, "widget": "clock"}"#,
             r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": true}"#,
             r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": "claro", "all": "no"}"#,
             r#"{"cmd": "search-look", "value": "otro"}"#,

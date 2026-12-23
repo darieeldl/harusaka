@@ -487,6 +487,15 @@ fn studio_commands() {
                     a.set_tone(copy, &widget, light, all);
                     CopyAction::None
                 }
+                Command::Panel {
+                    copy,
+                    widget,
+                    rgb,
+                    all,
+                } => {
+                    a.set_panel(copy, &widget, rgb, all);
+                    CopyAction::None
+                }
                 Command::Color(rgb) => {
                     a.set_color(rgb);
                     CopyAction::None
