@@ -3,12 +3,15 @@
 ## Dónde lo dejamos (23-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión publicada:** 0.16.0 («Inglés y español», 23-12-2026): los dos idiomas, Studio con una sola página de widgets y el Reloj mundial de cuatro ciudades.
-- **Siguiente, la 0.17.0: crear widgets, que sea fácil** (decidido por el usuario el 23-12-2026). Revisión de cómo es hoy, para alguien que no programa:
-  - En Harusaka y en Studio no hay nada para crear: hay que saber que existe la guía en GitHub.
-  - Empezar pide abrir `%APPDATA%`, crear una carpeta y escribir JSON a mano. Los widgets de serie tienen entre 27 y 123 líneas.
-  - Lo que ya ayuda: recarga al guardar, y errores con línea y columna.
-  - Compartir es lo más difícil: capturar y recortar la vista previa con un script, comprimir en PowerShell y, para el catálogo, un fork y una propuesta en GitHub.
-  - Conclusión: fácil para quien edita texto; fuera del alcance de quien no programa. Alcance por decidir con el usuario, con maquetas.
+- **En curso, la 0.17.0: crear widgets, que sea fácil** (rama `crear-widgets`, 23-12-2026). **Programado y medido; falta que lo pruebe el usuario y publicarla.** Hasta ahora había que escribir JSON a mano en `%APPDATA%`, y compartir pedía capturar, recortar y comprimir. En Studio, «Widgets» > «Crear widget»: se empieza en blanco o desde uno de siete, y se edita. Elegido por el usuario con maquetas: el widget en el centro, que se toca directamente (B), con las piezas a la izquierda y las opciones de la elegida a la derecha (A). Lo demás lo dejó a criterio de Claude. Decisiones técnicas:
+  - **Se edita el propio `widget.json`**, sin formato intermedio (`studio/ui/crear.js`): lo que el editor no conoce se conserva. Los datos, ajustes y permisos se crean al usarlos y se quitan cuando nada los usa.
+  - **Dibuja el motor**, no la página: lo que se ve es lo que saldrá en el escritorio. Un proceso hijo (`src/maker.rs`) devuelve la imagen y dónde quedó cada pieza. El residente no cambia.
+  - Se guarda solo, un segundo después de cada cambio, y el widget aparece en el escritorio con el primero. También guarda al cerrar la ventana.
+  - Los creados aquí llevan `id` `local.<nombre>-<azar>`: es lo único que `--save` puede escribir, así que el editor nunca pisa un widget de otra persona. De esos se hace una versión propia («Hacer mi versión»), que conserva la licencia y dice en quién se basa.
+  - Un widget creado sale en un solo idioma, el de Studio.
+  - Al compartir, la versión sube sola tras cada archivo guardado.
+  - **Fuera de esta versión:** conectar datos nuevos de internet y proponer al catálogo sin GitHub. El buscador no se edita.
+- **Antes, la 0.16.0** («Inglés y español», 23-12-2026), con su detalle más abajo.
 - **Antes, la 0.15.0** («Pulido», 23-12-2026): fondo de color, el mejiro y Studio unificado (#67).
 - **Antes, la 0.14.0** («Notas y tonos», 22-12-2026): widget de notas, panel claro y «Fondo» en el menú del widget (#66).
 - **Antes, la 0.13.0** («Etiquetas y buscador a tu gusto», 22-12-2026): etiquetas en Studio (#64), tres estilos de buscador, «Sistema» rediseñado y nombres en español. En el catálogo: Sistema 1.2.0, Reloj 1.0.3, Clima 1.1.3 y, por primera vez, el Buscador 1.0.3.

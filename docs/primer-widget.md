@@ -7,6 +7,10 @@ usa y cómo se dibujan. No hay que programar ni compilar nada. Esta guía hace
 un reloj en unos minutos; la referencia completa es el
 [formato `.hwidget`, versión 1](hwidget-v1.md).
 
+> **¿Prefieres no escribir archivos?** En Harusaka Studio, «Widgets» > «Crear
+> widget» hace lo mismo con clics, y también prepara el archivo para compartir.
+> Esta guía es para hacerlo a mano, con todo lo que admite el formato.
+
 ## 1. Crea la carpeta
 
 1. Pulsa Win + R, escribe `%APPDATA%\Harusaka\widgets` y pulsa Intro. Es la

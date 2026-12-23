@@ -7,6 +7,10 @@ and how to draw it. There’s nothing to program or compile. This guide makes a
 clock in a few minutes; the full reference is the
 [`.hwidget` format, version 1](hwidget-v1.md) (in Spanish for now).
 
+> **Rather not write files?** In Harusaka Studio, “Widgets” > “Create widget”
+> does the same with clicks, and prepares the file to share too. This guide is
+> for making it by hand, with everything the format allows.
+
 ## 1. Create the folder
 
 1. Press Win + R, type `%APPDATA%\Harusaka\widgets` and press Enter. This is

@@ -5,6 +5,7 @@
 <title>Harusaka Studio</title>
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
+<script src="crear.js" defer></script>
 </head>
 <body>
 <div class="app">
@@ -51,6 +52,7 @@
           <input id="widget-search" placeholder="Search widgets" data-es-placeholder="Buscar widgets" autocomplete="off">
         </label>
         <button class="btn" id="install" title="Install a .hwidget file" data-es-title="Instalar un archivo .hwidget" data-es="Instalar desde archivo…">Install from file…</button>
+        <button class="btn primary" id="create" data-es="Crear widget">Create widget</button>
       </div>
       <div class="filters">
         <div class="segmented views" role="group" aria-label="Which widgets are shown" data-es-aria-label="Qué widgets se ven" id="views"></div>
@@ -68,6 +70,16 @@
         <span data-es="Una persona revisa cada widget de la comunidad antes de publicarlo. ¿Has hecho uno?">A person reviews every community widget before it’s published. Have you made one?</span>
         <button class="btn small" id="propose" data-es="Publicar mi widget">Publish my widget</button>
       </div>
+    </section>
+
+    <!-- Crear un widget: por dónde empezar (ver crear.js) -->
+    <section class="page" id="page-crear" hidden>
+      <div class="head">
+        <button class="btn icon-btn quiet" id="crear-back" title="Back" aria-label="Back" data-es-title="Volver" data-es-aria-label="Volver"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7l7 7"/></svg></button>
+        <h1 data-es="Crear widget">Create widget</h1>
+      </div>
+      <p class="lead" data-es="Elige por dónde empezar. Después lo cambias a tu gusto.">Choose where to start. Then make it your own.</p>
+      <div class="grid" id="starts"></div>
     </section>
 
     <!-- Escritorio -->
@@ -142,6 +154,40 @@
     </section>
   </main>
 </div>
+
+<!-- El editor de widgets, a toda la ventana (ver crear.js) -->
+<section class="editor" id="page-editor" aria-label="Widget editor" data-es-aria-label="Editor de widgets" hidden>
+  <header class="ed-bar">
+    <button class="btn icon-btn quiet" id="ed-back" title="Back" aria-label="Back" data-es-title="Volver" data-es-aria-label="Volver"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7l7 7"/></svg></button>
+    <div class="ed-id">
+      <input id="ed-name" maxlength="64" autocomplete="off" spellcheck="false" aria-label="Widget name" title="Change the name" data-es-aria-label="Nombre del widget" data-es-title="Cambiar el nombre">
+      <div id="ed-status" role="status"></div>
+    </div>
+    <button class="btn icon-btn quiet" id="ed-undo" title="Undo (Ctrl+Z)" aria-label="Undo" data-es-title="Deshacer (Ctrl+Z)" data-es-aria-label="Deshacer"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button class="btn icon-btn quiet" id="ed-redo" title="Redo (Ctrl+Y)" aria-label="Redo" data-es-title="Rehacer (Ctrl+Y)" data-es-aria-label="Rehacer"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 14l5-5l-5-5"/><path d="M20 9H10a5 5 0 0 0 0 10h3"/></svg></button>
+    <button class="btn" id="ed-to-share" data-es="Compartir…">Share…</button>
+    <button class="btn primary" id="ed-done" data-es="Listo">Done</button>
+  </header>
+  <div class="ed-body" id="ed-body">
+    <aside class="ed-side" aria-label="Pieces" data-es-aria-label="Piezas">
+      <h2 data-es="Añadir">Add</h2>
+      <p class="card-sub" data-es="Haz clic en una pieza, o arrástrala al widget.">Click a piece, or drag it to the widget.</p>
+      <div class="pieces" id="ed-pieces"></div>
+    </aside>
+    <div class="ed-stage" id="ed-stage">
+      <div class="ed-canvas" id="ed-canvas">
+        <img id="ed-img" alt="" draggable="false">
+        <div class="ed-empty" data-es="Empieza con una pieza de la izquierda">Start with a piece from the left</div>
+        <div id="ed-hits"></div>
+        <div class="ed-mark" id="ed-mark" hidden></div>
+      </div>
+      <div class="ed-hint" id="ed-hint" role="status"></div>
+    </div>
+    <aside class="ed-side ed-options" id="ed-options" aria-label="Options" data-es-aria-label="Opciones"></aside>
+  </div>
+  <div class="ed-share" id="ed-share" hidden></div>
+  <div class="ed-ghost" id="ed-ghost" hidden></div>
+</section>
 
 <!-- Confirmación -->
 <div class="modal-back" id="modal" hidden>

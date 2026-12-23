@@ -43,7 +43,10 @@ function el(tag, props = {}, ...children) {
   return e;
 }
 
-const previewUrl = (w) => "preview/" + encodeURIComponent(w.folder);
+// La vista previa de un widget editado aquí cambia sin cambiar de dirección:
+// crear.js apunta cuándo, para no ver la anterior.
+const previewVersion = new Map();
+const previewUrl = (w) => "preview/" + encodeURIComponent(w.folder) + (previewVersion.has(w.folder) ? "?" + previewVersion.get(w.folder) : "");
 const widgetOf = (folder) => state?.widgets.find((w) => w.folder === folder);
 // Solo aparece con su atajo (el buscador). Las notas tienen atajo, pero están
 // en el escritorio.
@@ -144,7 +147,7 @@ window.hk = {
     offline = false;
     if (state.color) applyColor(state.color);
     if (pending) {
-      const c = state.copies.find((c) => c.widget === pending.widget && c.copy === pending.copy);
+      const c = state.copies.find((c) => c.widget === pending.widget && (pending.copy == null || c.copy === pending.copy));
       if (c) {
         selected = { copy: c.copy, widget: c.widget };
         if (pending.ask) ask = { ...selected };
@@ -176,7 +179,7 @@ window.hk = {
   zones(list) {
     zones = list;
     const a = document.activeElement;
-    if (a?.classList.contains("city") && $("panel").contains(a)) a.dispatchEvent(new Event("zones"));
+    if (a?.classList.contains("city")) a.dispatchEvent(new Event("zones"));
     else if (page() === "escritorio") renderPanel();
   },
 };
@@ -185,7 +188,7 @@ let zones = null;  // [{ id, display }] de Windows, al pedirlas la primera vez
 
 // --- Páginas ----------------------------------------------------------------
 
-const PAGES = ["escritorio", "widgets", "ajustes"];
+const PAGES = ["escritorio", "widgets", "ajustes", "crear", "editor"];
 // Los nombres de antes. «instalados» es lo que pide Harusaka desde el aviso
 // de versiones nuevas de la bandeja.
 const OLD_PAGES = { mis: "escritorio", explorar: "widgets", instalados: "widgets", galeria: "widgets" };
@@ -207,8 +210,10 @@ function go(p, v) {
 
 function render() {
   const current = page();
+  // Las dos páginas de crear.js cuelgan de «Widgets».
+  const nav = current === "crear" || current === "editor" ? "widgets" : current;
   for (const a of document.querySelectorAll(".nav-item")) {
-    if (a.dataset.page === current && !offline) a.setAttribute("aria-current", "page");
+    if (a.dataset.page === nav && !offline) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
   $("page-offline").hidden = !offline;
@@ -224,6 +229,8 @@ function render() {
   if (current === "widgets") renderWidgets();
   if (current === "escritorio") renderDesktop();
   if (current === "ajustes") renderSettings();
+  if (current === "crear") renderStart();
+  if (current === "editor" && !ed.w) go("crear");
 }
 
 function renderStatus() {
@@ -247,6 +254,8 @@ function renderStatus() {
 // El catálogo de la comunidad. Lo descarga Studio (Rust) la primera vez que se
 // ven todos los widgets; las vistas previas llegan por «explore/<id>.png».
 const CATALOG_REPO = "https://github.com/darieeldl/harusaka-widgets";
+// Cómo proponer un widget, en el idioma de la página.
+const CATALOG_HOWTO = CATALOG_REPO + tr("#propose-a-widget", "/blob/main/README.es.md#proponer-un-widget");
 let catalog = null;         // { widgets }
 let catalogError = null;    // texto, si no se pudo cargar
 let catalogLoading = false;
@@ -431,6 +440,7 @@ function widgetCard({ cat, have, newer, art }) {
   if (cat?.source) links.push(link(tr("Code", "Código"), cat.source, open(cat.source)));
   // Comentarios y votos: un hilo de GitHub Discussions, en el navegador.
   if (cat?.discussion) links.push(link(tr("Reviews", "Opiniones"), tr("Comments and votes on GitHub", "Comentarios y valoraciones en GitHub"), open(cat.discussion)));
+  if (have && !isQuick(have)) links.push(editLink(have));
   if (have?.removable) links.push(link(tr("Remove…", "Quitar…"), null, () => confirmUninstall(have)));
 
   const votes = cat?.votes ?? 0;
@@ -513,6 +523,17 @@ function renderUpdates() {
       disabled: busy,
       onclick: () => { list.forEach(updateWidget); render(); },
     }) : null));
+}
+
+// Uno hecho aquí se sigue editando; de los demás se hace una versión propia.
+function editLink(w) {
+  if (isQuick(w)) return null;
+  const own = isOwn(w);
+  return el("button", {
+    class: "link", text: own ? tr("Edit", "Editar") : tr("Make my version", "Hacer mi versión"),
+    title: own ? null : tr("A new widget that starts from this one. The original doesn’t change.", "Un widget nuevo que parte de este. El original no cambia."),
+    onclick: () => openEditor("widget:" + w.folder, { own }),
+  });
 }
 
 function addCopy(folder, anchor) {
@@ -765,9 +786,8 @@ function renderPanel() {
       title: copies.length < 2 ? tr("This is the only copy: to remove it, use “Remove widget”", "Es la única copia: para quitarlo, usa «Quitar widget»") : null,
       onclick: () => send({ cmd: "remove", copy: c.copy, widget: c.widget }),
     })));
-  if (w.removable) {
-    panel.append(el("div", {}, el("button", { class: "link", text: tr("Remove widget…", "Quitar widget…"), onclick: () => confirmUninstall(w) })));
-  }
+  panel.append(el("div", { class: "links" }, editLink(w),
+    w.removable ? el("button", { class: "link", text: tr("Remove widget…", "Quitar widget…"), onclick: () => confirmUninstall(w) }) : null));
   if (ask && ask.copy === c.copy && ask.widget === c.widget) {
     panel.querySelector(".city")?.focus();
   }
@@ -885,8 +905,10 @@ function opacityField(c) {
         el("span", { text: tr("Sync", "Sincronizar") }))));
 }
 
-function choiceField(c, s, value) {
-  const set = (id) => send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: id });
+// Los tres campos de los ajustes. Sin `on`, cambian los de la copia `c`; el
+// editor de widgets (crear.js) pone el suyo: { id, set }.
+function choiceField(c, s, value, on) {
+  const set = on?.set ?? ((id) => send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: id }));
   if (s.options.length <= 3) {
     return el("div", { class: "field" },
       el("div", { class: "field-label", text: s.label }),
@@ -897,16 +919,17 @@ function choiceField(c, s, value) {
           onclick: () => { if (o.id !== value) set(o.id); },
         }))));
   }
-  const id = `set-${s.name}`;
+  const id = on?.id ?? `set-${s.name}`;
   const select = el("select", { class: "input", id, onchange: (e) => set(e.target.value) },
     ...s.options.map((o) => el("option", { value: o.id, text: o.label, selected: o.id === value })));
   return el("div", { class: "field" }, el("label", { class: "field-label", for: id, text: s.label }), select);
 }
 
 // Buscar un lugar por su nombre en el buscador de ciudades de Open-Meteo.
-function placeField(c, s, value) {
-  const id = `set-${s.name}`;
-  const asking = ask && ask.copy === c.copy && ask.widget === c.widget;
+function placeField(c, s, value, on) {
+  const id = on?.id ?? `set-${s.name}`;
+  const set = on?.set ?? ((v) => send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: v }));
+  const asking = c && ask && ask.copy === c.copy && ask.widget === c.widget;
   const input = el("input", {
     class: "input city",
     id,
@@ -933,7 +956,7 @@ function placeField(c, s, value) {
     results.hidden = true;
     input.value = f.name;
     input.blur();
-    send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: { name: f.name, lat: f.lat, lon: f.lon } });
+    set({ name: f.name, lat: f.lat, lon: f.lon });
   };
   const search = async (q) => {
     const mine = ++seq;
@@ -999,9 +1022,10 @@ function zoneCities(display) {
   return (i >= 0 ? display.slice(i + 2) : display).split(",").map((t) => t.trim()).filter(Boolean);
 }
 
-function zoneField(c, s, value) {
+function zoneField(c, s, value, on) {
   if (!zones) send({ cmd: "zones" });
-  const id = `set-${s.name}`;
+  const id = on?.id ?? `set-${s.name}`;
+  const set = on?.set ?? ((v) => send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: v }));
   const current = value && value !== "local" ? value.name : "";
   const input = el("input", {
     class: "input city",
@@ -1009,7 +1033,7 @@ function zoneField(c, s, value) {
     value: current,
     autocomplete: "off",
     spellcheck: "false",
-    placeholder: tr("Local time · type a city to change it", "Hora local · escribe una ciudad para cambiarla"),
+    placeholder: tr("Local time · type a city", "Hora local · escribe una ciudad"),
   });
   const results = el("div", { class: "results", hidden: true });
   let found = [], active = 0;
@@ -1018,7 +1042,7 @@ function zoneField(c, s, value) {
     results.hidden = true;
     input.value = f ? f.name : "";
     input.blur();
-    send({ cmd: "set", copy: c.copy, widget: c.widget, setting: s.name, value: f ? { id: f.id, name: f.name } : "local" });
+    set(f ? { id: f.id, name: f.name } : "local");
   };
   const show = () => {
     results.replaceChildren();
@@ -1408,7 +1432,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("lock").addEventListener("change", (e) => send({ cmd: "lock", on: e.target.checked }));
   $("add-widget").addEventListener("click", (e) => { e.preventDefault(); go("widgets", "mine"); });
   $("widget-search").addEventListener("input", renderWidgets);
-  $("propose").addEventListener("click", () => send({ cmd: "open", url: CATALOG_REPO + "#proponer-un-widget" }));
+  $("propose").addEventListener("click", () => send({ cmd: "open", url: CATALOG_HOWTO }));
   for (const b of document.querySelectorAll("#filters .chip")) {
     b.addEventListener("click", () => {
       if (!filters.delete(b.dataset.filter)) filters.add(b.dataset.filter);

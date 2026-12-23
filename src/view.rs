@@ -833,6 +833,34 @@ impl View {
         self.c.size
     }
 
+    /// La caja de cada nodo tras [`Self::update`], en píxeles: x, y, ancho y
+    /// alto.
+    pub fn boxes(&self) -> impl Iterator<Item = [f32; 4]> {
+        self.frames.iter().map(|f| [f.x, f.y, f.w, f.h])
+    }
+
+    /// El alto que pide el contenido, con sus márgenes, en píxeles.
+    pub fn content_height(&self, gfx: &Gfx) -> f32 {
+        self.frames[0].h + 2.0 * gfx.px(PADDING)
+    }
+
+    /// Algún nodo se sale del margen derecho.
+    pub fn overflows(&self, gfx: &Gfx) -> bool {
+        let right = self.c.size.cx as f32 - gfx.px(PADDING);
+        self.frames.iter().any(|f| f.x + f.w > right + 1.0)
+    }
+
+    /// Una copia de lo dibujado: BGRA premultiplicado, de arriba abajo.
+    pub fn pixels(&self) -> Vec<u32> {
+        let n = self.c.size.cx as usize * self.c.size.cy as usize;
+        unsafe {
+            let _ = GdiFlush();
+            // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
+            // como la vista; nadie más la toca mientras tanto.
+            std::slice::from_raw_parts(self.c.bits, n).to_vec()
+        }
+    }
+
     /// La ventana se movió: el panel toma el fondo de su nuevo sitio.
     pub fn moved(&mut self, pos: POINT, backdrop: Option<&Backdrop>) {
         self.c.pos = pos;
