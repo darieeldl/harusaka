@@ -935,7 +935,7 @@ impl App {
                         ch |= win.view.set_enabled(i, on);
                     }
                 }
-                Node::Text { tpl, style } => {
+                Node::Text { tpl, style, .. } => {
                     if full || tpl_touched(tpl) {
                         fill(buf, tpl);
                         ch = win.view.set_text(gfx, i, *style, buf)?;

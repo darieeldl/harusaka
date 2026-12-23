@@ -235,7 +235,7 @@ fn fill(view: &mut View, gfx: &Gfx, widget: &Widget, s: &Sample, dir: &Path) -> 
                 view.set_icon(gfx, i, asset(icon).as_deref(), *size);
                 view.set_enabled(i, true);
             }
-            Node::Text { tpl, style } => {
+            Node::Text { tpl, style, .. } => {
                 view.set_text(gfx, i, *style, &s.text(tpl)).map_err(err)?;
             }
             Node::Bar(n) => {

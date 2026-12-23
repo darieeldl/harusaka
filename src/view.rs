@@ -387,31 +387,8 @@ impl Gfx {
     pub fn new(scale: f32) -> Result<Self> {
         unsafe {
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let mut locale = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
-            if GetUserDefaultLocaleName(&mut locale) == 0 {
-                locale[0] = 0;
-            }
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = |s: &StyleDef| -> Result<IDWriteTextFormat> {
-                let f = dw.CreateTextFormat(
-                    s.family,
-                    None,
-                    s.weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    s.size * scale,
-                    PCWSTR(locale.as_ptr()),
-                )?;
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                let sign = dw.CreateEllipsisTrimmingSign(&f)?;
-                let trim = DWRITE_TRIMMING {
-                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                    delimiter: 0,
-                    delimiterCount: 0,
-                };
-                f.SetTrimming(&trim, &sign)?;
-                Ok(f)
-            };
+            let format = |s: &StyleDef| text_format(&dw, s, s.size * scale);
             let round = d2d.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -445,6 +422,35 @@ impl Gfx {
 
     pub(crate) fn px(&self, dip: f32) -> f32 {
         (dip * self.scale).round()
+    }
+}
+
+/// El formato de un estilo con letra de `size` píxeles: una línea, y «…» si no
+/// cabe.
+fn text_format(dw: &IDWriteFactory, s: &StyleDef, size: f32) -> Result<IDWriteTextFormat> {
+    unsafe {
+        let mut locale = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
+        if GetUserDefaultLocaleName(&mut locale) == 0 {
+            locale[0] = 0;
+        }
+        let f = dw.CreateTextFormat(
+            s.family,
+            None,
+            s.weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            PCWSTR(locale.as_ptr()),
+        )?;
+        f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        let sign = dw.CreateEllipsisTrimmingSign(&f)?;
+        let trim = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: 0,
+            delimiterCount: 0,
+        };
+        f.SetTrimming(&trim, &sign)?;
+        Ok(f)
     }
 }
 
@@ -517,6 +523,8 @@ struct Frame {
 struct TextCache {
     s: String,
     style: Style,
+    /// No cabe entero: acaba en «…».
+    cut: bool,
     ink: [f32; 4],
     layout: IDWriteTextLayout,
     w: f32,
@@ -694,6 +702,9 @@ pub struct View {
     old_frames: Vec<Frame>,
     /// Búfer UTF-16 reutilizado al crear layouts de texto.
     wide: Vec<u16>,
+    /// El formato de los textos con tamaño propio, por nodo; los demás usan
+    /// el de su estilo, compartido.
+    fonts: Vec<Option<IDWriteTextFormat>>,
     /// Textos y etiquetas de anillo, por nodo.
     texts: Vec<Option<TextCache>>,
     /// Valor (0–100) de barras y anillos, por nodo. NaN = sin dibujar aún.
@@ -760,7 +771,20 @@ impl View {
         let c = Canvas::new(gfx, hwnd, size, pos)?;
         let n = widget.nodes.len();
         let max_text_w = (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0);
+        let fonts = widget
+            .nodes
+            .iter()
+            .map(|n| match n {
+                Node::Text {
+                    style,
+                    size: Some(size),
+                    ..
+                } => text_format(&gfx.dw, &STYLES[*style as usize], size * gfx.scale).map(Some),
+                _ => Ok(None),
+            })
+            .collect::<Result<_>>()?;
         let mut view = Self {
+            fonts,
             c,
             glass: None,
             panel,
@@ -844,10 +868,11 @@ impl View {
         self.frames[0].h + 2.0 * gfx.px(PADDING)
     }
 
-    /// Algún nodo se sale del margen derecho.
+    /// Algún nodo se sale del margen derecho, o un texto no cabe entero.
     pub fn overflows(&self, gfx: &Gfx) -> bool {
         let right = self.c.size.cx as f32 - gfx.px(PADDING);
         self.frames.iter().any(|f| f.x + f.w > right + 1.0)
+            || self.texts.iter().flatten().any(|t| t.cut)
     }
 
     /// Una copia de lo dibujado: BGRA premultiplicado, de arriba abajo.
@@ -878,7 +903,9 @@ impl View {
         self.wide.clear();
         self.wide.extend(s.encode_utf16());
         let max_w = self.text_w[node];
-        let fmt = &gfx.formats[style as usize];
+        let fmt = self.fonts[node]
+            .as_ref()
+            .unwrap_or(&gfx.formats[style as usize]);
         unsafe {
             let layout = gfx.dw.CreateTextLayout(&self.wide, fmt, max_w, f32::MAX)?;
             let mut m = DWRITE_TEXT_METRICS::default();
@@ -893,6 +920,7 @@ impl View {
             let ink = [-o.left, -o.top, max_w + o.right, m.height + o.bottom];
             self.texts[node] = Some(TextCache {
                 ink,
+                cut: line[0].isTrimmed.as_bool(),
                 s: s.to_owned(),
                 style,
                 layout,
@@ -987,6 +1015,8 @@ impl View {
             }
         }
         self.texts[node] = Some(TextCache {
+            // Una nota larga es lo normal.
+            cut: false,
             ink: [0.0, 0.0, w, h],
             s: s.to_owned(),
             style,

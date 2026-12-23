@@ -274,9 +274,11 @@ select.input { appearance: auto; }
 .ed-canvas.empty .ed-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; border: 2px dashed rgba(255, 255, 255, 0.45); border-radius: var(--r-card); text-align: center; }
 .hit { position: absolute; padding: 0; border: 0; border-radius: var(--r-control); background: transparent; touch-action: none; cursor: grab; }
 .hit:hover { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55); }
-.hit.on { box-shadow: 0 0 0 2px var(--accent); }
+.hit.on { z-index: 1; box-shadow: 0 0 0 2px var(--accent); }
 .hit:focus-visible { outline-offset: 3px; }
 .hit.on:focus-visible { outline: none; }
+.corner { position: absolute; right: -8px; bottom: -8px; width: 14px; height: 14px; border: 2px solid var(--accent); border-radius: var(--r-pill); background: #fff; cursor: nwse-resize; }
+.resizing-piece, .resizing-piece * { cursor: nwse-resize !important; }
 .ed-mark { position: absolute; border-radius: var(--r-pill); background: var(--accent); pointer-events: none; }
 .ed-ghost { position: fixed; z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--card); border: 1px solid var(--accent); font-size: var(--small); pointer-events: none; }
 .dragging-piece, .dragging-piece * { cursor: grabbing !important; }

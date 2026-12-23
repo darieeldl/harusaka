@@ -163,6 +163,11 @@ function freeKey(o, base) {
 }
 
 function newZone(place) {
+  // El formato admite 8 ajustes; se deja sitio para los dos del clima. Si ya
+  // no caben más ciudades, se usa la última.
+  const have = Object.keys(ed.w.settings ?? {});
+  const last = have.findLast((k) => ed.w.settings[k].type === "zone");
+  if (last && have.length >= (have.includes("units") ? 8 : 6)) return last;
   const key = freeKey(ed.w.settings ?? {}, "zone");
   const n = Object.values(ed.w.settings ?? {}).filter((s) => s.type === "zone").length;
   (ed.w.settings ??= {})[key] = { type: "zone", label: tr("City", "Ciudad") + (n ? ` ${n + 1}` : ""), default: place };
@@ -601,14 +606,15 @@ function renderHits() {
     const [x, y, w, h] = pad(box);
     const b = el("button", { class: "hit" + (n === ed.sel ? " on" : ""), "aria-label": describe(n).t, "aria-pressed": n === ed.sel ? "true" : "false", "data-path": pathOf(n) });
     Object.assign(b.style, { left: x * ed.zoom + "px", top: y * ed.zoom + "px", width: w * ed.zoom + "px", height: h * ed.zoom + "px" });
-    b.addEventListener("pointerdown", (e) => startDrag(e, { node: n }));
+    b.addEventListener("pointerdown", (e) => (e.target.matches(".corner") ? startResize(e, n, box) : startDrag(e, { node: n })));
     b.addEventListener("click", (e) => { if (e.detail === 0) select1(n); });
+    if (n === ed.sel && SIZES[n.type]) b.append(el("span", { class: "corner", title: tr("Drag to resize", "Arrastra para cambiar el tamaño") }));
     b.addEventListener("dblclick", () => $("ed-options").querySelector("input[type=text], input:not([type])")?.select());
     return b;
   }));
   if (at != null) $("ed-hits").querySelector(`[data-path="${at}"]`)?.focus();
   $("ed-hint").hidden = empty();
-  $("ed-hint").textContent = ed.over ? tr("It doesn’t fit: make the widget wider or move something down", "No cabe: haz el widget más ancho o baja algo de línea") : tr("Click a piece to change it. Drag it to move it.", "Haz clic en una pieza para cambiarla. Arrástrala para moverla.");
+  $("ed-hint").textContent = ed.over ? tr("It doesn’t fit: use a wider widget or smaller pieces", "No cabe: ensancha el widget o haz algo más pequeño") : tr("Click a piece to change it. Drag it to move it.", "Haz clic en una pieza para cambiarla. Arrástrala para moverla.");
   $("ed-hint").classList.toggle("bad", ed.over);
 }
 
@@ -627,6 +633,7 @@ function select1(n) {
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
   }
+  renderHits();
   renderOptions();
 }
 
@@ -747,6 +754,33 @@ function startDrag(e, { piece, node }) {
   const esc = (e) => { if (e.key === "Escape") { e.stopPropagation(); end(e); } };
   const on = { pointermove: move, pointerup: end, pointercancel: end, keydown: esc };
   for (const [k, f] of Object.entries(on)) window.addEventListener(k, f, true);
+}
+
+// Agrandar o encoger desde la esquina, sin deformar.
+function startResize(e, node, [, , w, h]) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const x0 = e.clientX, y0 = e.clientY, size = sizeOf(node), first = { w: node.w, h: node.h };
+  ed.lastKey = null;
+  document.body.classList.add("resizing-piece");
+  const move = (e) => {
+    const k = 1 + ((e.clientX - x0) * w + (e.clientY - y0) * h) / ed.zoom / (w * w + h * h);
+    // Todo el gesto es un solo cambio para deshacer, aunque sea lento.
+    ed.lastAt = Date.now();
+    change(() => { if (first.w) Object.assign(node, first); setSize(node, size * k); }, "corner");
+    const input = $("ed-size")?.querySelector("input");
+    if (input && Number(input.value) !== sizeOf(node)) $("ed-size").replaceWith(sizeSlider(node));
+  };
+  const end = () => {
+    window.removeEventListener("pointermove", move, true);
+    for (const k of ["pointerup", "pointercancel"]) window.removeEventListener(k, end, true);
+    document.body.classList.remove("resizing-piece");
+    ed.lastKey = null;
+    renderOptions();
+  };
+  window.addEventListener("pointermove", move, true);
+  for (const k of ["pointerup", "pointercancel"]) window.addEventListener(k, end, true);
 }
 
 function moveLine(node, by) {
@@ -903,7 +937,8 @@ const OPTIONS = {
       out.push(textInput(tr("Text", "Texto"), n.value, (v) => change(() => { n.value = v; }, "text"), 1000));
       if (r.raw) out.push(el("div", { class: "field-help muted", text: tr("What’s between {{ }} is replaced by its value.", "Lo que va entre {{ }} se cambia por su valor.") }));
     }
-    out.push(segmented(tr("Size", "Tamaño"), [["display", tr("Large", "Grande")], ["title", tr("Title", "Título")], ["body", tr("Text", "Texto")], ["caption", tr("Soft", "Suave")]], n.style ?? "body", (v) => change(() => { n.style = v; })));
+    out.push(segmented(tr("Style", "Estilo"), [["display", tr("Large", "Grande")], ["title", tr("Title", "Título")], ["body", tr("Text", "Texto")], ["caption", tr("Soft", "Suave")]], n.style ?? "body", (v) => change(() => { n.style = v; delete n.size; })));
+    out.push(sizeSlider(n));
     out.push(colorField(n, { normal: n.style === "caption" ? "#a6a6ad" : "#f3f3f5" }), alertField(n, r.f));
     return out;
   },
@@ -923,13 +958,12 @@ const OPTIONS = {
     })), slider(tr("Height", "Alto"), n.h ?? 32, 16, 128, 4, (v) => change(() => { n.h = v; }, "h")), shapeColor(n), alertField(n, f)];
   },
   image(n) {
-    const ratio = n.w / n.h, big = Math.max(n.w, n.h);
     return [
       el("button", { class: "btn", text: tr("Change image…", "Cambiar imagen…"), onclick: async () => {
         const img = await pickImage();
         if (img && pathOf(n) != null) change(() => { const k = Math.max(n.w, n.h) / Math.max(img.w, img.h); Object.assign(n, { src: img.src, w: clampSide(img.w * k), h: clampSide(img.h * k) }); });
       } }),
-      slider(tr("Size", "Tamaño"), Math.round(big), 12, 256, 4, (v) => change(() => { n.w = clampSide(ratio >= 1 ? v : v * ratio); n.h = clampSide(ratio >= 1 ? v / ratio : v); }, "size")),
+      sizeSlider(n),
       colorField(n, { title: tr("Its own colors", "Sus colores"), normal: "conic-gradient(#f26d6d, #f2c66d, #6ddb8f, #6dc8f2, #a98cf2, #f26d6d)" }),
     ];
   },
@@ -940,7 +974,7 @@ const OPTIONS = {
         await call("iconos");
         change(() => { n.do = v; n.icon = icons[v] ?? `assets/estado-{{${sourceOf("media")}.playing}}.png`; });
       }),
-      slider(tr("Size", "Tamaño"), n.size ?? 36, 24, 96, 4, (v) => change(() => { n.size = v; }, "size")),
+      sizeSlider(n),
       colorField(n),
     ];
   },
@@ -952,6 +986,29 @@ const OPTIONS = {
   ],
   divider: () => [],
 };
+// Lo que se puede agrandar, con su barra y desde la esquina en el dibujo:
+// [mínimo, máximo] de su lado mayor o de su letra.
+const FONT = { display: 48, title: 20, body: 14, caption: 14 };
+const SIZES = { text: [8, 200], image: [8, 256], button: [24, 96] };
+const sizeOf = (n) => (n.type === "image" ? Math.max(n.w, n.h) : n.size ?? (n.type === "text" ? FONT[n.style ?? "body"] : 36));
+function setSize(n, v) {
+  const [min, max] = SIZES[n.type];
+  v = Math.min(max, Math.max(min, Math.round(v)));
+  if (n.type === "image") {
+    const k = v / Math.max(n.w, n.h);
+    Object.assign(n, { w: clampSide(n.w * k), h: clampSide(n.h * k) });
+  } else if (n.type === "text" && v === FONT[n.style ?? "body"]) delete n.size;
+  else n.size = v;
+}
+function sizeSlider(n) {
+  // Las proporciones salen siempre de la medida del principio: redondear una
+  // y otra vez deformaría la imagen.
+  const { w, h } = n;
+  const f = slider(tr("Size", "Tamaño"), Math.round(sizeOf(n)), ...SIZES[n.type], 1, (v) => change(() => { if (w) Object.assign(n, { w, h }); setSize(n, v); }, "size"));
+  f.id = "ed-size";
+  return f;
+}
+
 const clampSide = (v) => Math.min(256, Math.max(8, Math.round(v)));
 const shapeColor = (n) => colorField(n, { normal: "var(--accent)", noAccent: true, title: tr("Harusaka color", "Color de Harusaka") });
 

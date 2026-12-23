@@ -444,6 +444,18 @@ usuario, guardado solo en su equipo. Ejemplo completo: `examples/notes`.
 - El widget **no puede leer** lo escrito: no hay ninguna plantilla ni fuente
   que lo dé, así que no puede acabar en una `url` de `http-json`.
 
+### `size`: tamaño de letra
+
+Desde Harusaka 0.17.0 (un añadido al formato 1, §8: un motor anterior no hace
+caso de la clave y usa el tamaño del estilo).
+
+```json
+{ "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display", "size": 72 }
+```
+
+- `size` (opcional, en `text`): el tamaño de la letra, de 8 a 200 px lógicos.
+  El estilo sigue dando la fuente, el grosor y el color.
+
 ### `color`: colores con nombre y condiciones
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
@@ -720,7 +732,7 @@ widget pueden mostrar ciudades distintas.
 
 ## 5. Estilos y tema
 
-El texto no lleva fuente, tamaño ni color: lleva un **estilo por nombre**, y el
+El texto lleva un **estilo por nombre** (y, si hace falta, `size`, §3), y el
 **tema global** del motor decide su aspecto. Así todos los widgets casan entre
 sí y con Windows, y el usuario puede cambiar el tema de una vez.
 

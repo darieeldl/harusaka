@@ -28,6 +28,9 @@ pub const MAX_NODES: usize = 256;
 pub const MAX_UI_DEPTH: usize = 16;
 pub const MIN_SIZE: u32 = 40;
 pub const MAX_SIZE: u32 = 1600;
+/// Tamaño de letra de un texto (`size`), en px lógicos.
+const MIN_FONT: f64 = 8.0;
+const MAX_FONT: f64 = 200.0;
 /// Filas de un `list`, como máximo.
 pub const MAX_LIST: usize = 20;
 /// Longitud de la plantilla `action.web`.
@@ -408,6 +411,8 @@ pub enum Node {
     Text {
         tpl: Vec<Seg>,
         style: Style,
+        /// Tamaño de letra propio, en px lógicos; sin él, el del estilo.
+        size: Option<f32>,
     },
     /// Barra de ancho completo, de 0 a 100.
     Bar(Num),
@@ -1565,7 +1570,20 @@ fn build(
                 parse_template(value, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
             paints[idx] = parse_paint(color, None, sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
-            Node::Text { tpl, style }
+            let size = match v.get("size") {
+                None => None,
+                Some(s) => Some(
+                    s.as_f64()
+                        .filter(|n| (MIN_FONT..=MAX_FONT).contains(n))
+                        .ok_or_else(|| {
+                            crate::tr!(
+                                "{path}: \"size\" must be a number from {MIN_FONT} to {MAX_FONT}",
+                                "{path}: \"size\" debe ser un número de {MIN_FONT} a {MAX_FONT}"
+                            )
+                        })? as f32,
+                ),
+            };
+            Node::Text { tpl, style, size }
         }
         "bar" => {
             if ctx.in_row {
@@ -2166,7 +2184,12 @@ mod tests {
         assert_eq!(w.sources[0].every_ms, 1000);
         assert!(w.sources[0].used);
         assert_eq!(w.nodes.len(), 5);
-        let Node::Text { tpl, style } = &w.nodes[2] else {
+        let Node::Text {
+            tpl,
+            style,
+            size: None,
+        } = &w.nodes[2]
+        else {
             panic!()
         };
         assert_eq!(*style, Style::Display);
@@ -2273,6 +2296,23 @@ mod tests {
         );
         // `style` es opcional (`body`); si está, tiene que ser texto.
         assert!(with("\"style\": \"caption\"", "\"style\": 3").is_err());
+        // `size` también: un número razonable.
+        let sized = |n: &str| {
+            with(
+                "\"style\": \"caption\"",
+                &format!("\"style\": \"caption\", \"size\": {n}"),
+            )
+        };
+        assert!(
+            sized("31.5")
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|n| matches!(n, Node::Text { size: Some(s), .. } if *s == 31.5))
+        );
+        for bad in ["7", "201", "\"20\"", "null"] {
+            assert!(sized(bad).unwrap_err().contains("\"size\""), "{bad}");
+        }
         let plain = with(", \"style\": \"caption\"", "").unwrap();
         assert!(plain.nodes.iter().any(|n| matches!(
             n,
