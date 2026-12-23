@@ -171,6 +171,18 @@ fn pack(c: [f32; 4]) -> u32 {
     (a << 24) | (ch(c[2]) << 16) | (ch(c[1]) << 8) | ch(c[0])
 }
 
+/// Una imagen de un solo color claro (un icono blanco): sobre el panel claro
+/// no se vería, y se tiñe del color del texto. No lo es una sin transparencia
+/// (una foto muy clara).
+pub fn is_white(img: &Image) -> bool {
+    let mut clear = false;
+    img.px.iter().all(|&p| {
+        let a = p >> 24;
+        clear |= a == 0;
+        [16, 8, 0].iter().all(|s| ((p >> s) & 0xFF) * 10 >= a * 9)
+    }) && clear
+}
+
 /// La imagen teñida de `rgb` (`0xRRGGBB`) con opacidad `alpha`: solo cuenta
 /// su forma (el alfa). Así un icono de un color combina con el tema.
 pub fn tint(img: &Image, rgb: u32, alpha: f32) -> Vec<u32> {
@@ -313,6 +325,10 @@ mod tests {
             h: 1,
             px: vec![0xFFFF_FFFF, 0x8080_8080],
         };
+        assert!(!is_white(&img), "sin transparencia: puede ser una foto");
+        let icon = |px| Image { w: 2, h: 1, px };
+        assert!(is_white(&icon(vec![0xFFFF_FFFF, 0])));
+        assert!(!is_white(&icon(vec![0xFFFF_0000, 0])));
         // Teñido de rojo: la forma se queda, el color cambia.
         let t = tint(&img, 0xFF0000, 1.0);
         assert_eq!(t, vec![0xFFFF_0000, 0x8080_0000]);

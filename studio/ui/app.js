@@ -31,6 +31,9 @@ function el(tag, props = {}, ...children) {
 
 const previewUrl = (w) => "preview/" + encodeURIComponent(w.folder);
 const widgetOf = (folder) => state?.widgets.find((w) => w.folder === folder);
+// Solo aparece con su atajo (el buscador). Las notas tienen atajo, pero están
+// en el escritorio.
+const isQuick = (w) => !!w.hotkey && !w.desktop;
 const copiesOf = (folder) => state ? state.copies.filter((c) => c.widget === folder) : [];
 const mb = (bytes) => (bytes / 1048576).toFixed(1).replace(".", ",") + " MB";
 
@@ -169,7 +172,7 @@ function render() {
   for (const p of PAGES) $("page-" + p).hidden = offline || !state || p !== current;
   renderStatus();
   if (offline || !state) return;
-  const actions = state.widgets.filter((w) => w.hotkey).length;
+  const actions = state.widgets.filter(isQuick).length;
   $("nav-count").textContent = String(state.copies.length + actions);
   const updates = withUpdates().length;
   $("nav-updates").hidden = updates === 0;
@@ -399,11 +402,12 @@ function renderGallery() {
   let shown = 0;
   state.widgets.forEach((w, i) => {
     if (q && !w.name.toLocaleLowerCase("es").includes(q)) return;
-    if (!passes(filter, w, official.has(w.folder), !!w.hotkey)) return;
+    if (!passes(filter, w, official.has(w.folder), isQuick(w))) return;
     shown++;
     let where = w.copies === 1 ? "En el escritorio" : `${w.copies} copias en el escritorio`;
-    if (w.hotkey) where = "Atajo: " + w.hotkey;
-    const add = w.hotkey ? null : el("button", {
+    if (isQuick(w)) where = "Atajo: " + w.hotkey;
+    else if (w.hotkey) where += " · Atajo: " + w.hotkey;
+    const add = isQuick(w) ? null : el("button", {
       class: "btn small",
       text: "Añadir",
       title: "Añadir otra copia al escritorio",
@@ -462,7 +466,8 @@ function confirmUninstall(w) {
   const copies = w.copies > 1 ? ` Desaparecerán sus ${w.copies} copias del escritorio.` : "";
   confirmDialog(
     `¿Quitar «${w.name}»?`,
-    `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo desde su archivo .hwidget.`,
+    `Se borrará su carpeta.${copies}\nPuedes volver a instalarlo desde su archivo .hwidget.` +
+      (w.note ? "\nLo que has escrito en tus notas se guarda: vuelve si lo instalas otra vez." : ""),
     "Quitar widget",
     () => {
       if (selected?.widget === w.folder) selected = null;
@@ -510,7 +515,7 @@ function renderDesk() {
     if (cx < screen.x || cy < screen.y || cx > screen.x + screen.w || cy > screen.y + screen.h) continue;
     const isSel = selected && selected.copy === c.copy && selected.widget === c.widget;
     const mini = el("div", {
-      class: "mini" + (isSel ? " selected" : ""),
+      class: "mini" + (c.tone === "claro" ? " light" : "") + (isSel ? " selected" : ""),
       role: "button",
       tabindex: "0",
       "aria-label": w.name,
@@ -576,7 +581,7 @@ function renderChips() {
   const chips = $("desk-chips");
   chips.replaceChildren();
   for (const w of state.widgets) {
-    if (w.hotkey) {
+    if (isQuick(w)) {
       // Los de acción no están en el escritorio: el chip abre su panel.
       chips.append(el("button", {
         class: "chip tag" + (selected?.action === w.folder ? " on" : ""),
@@ -646,9 +651,17 @@ function renderPanel() {
     else if (s.type === "zone") panel.append(zoneField(c, s, value));
   }
 
+  if (w.hotkey) {
+    const f = hotkeyField(w);
+    panel.append(el("div", { class: "field" },
+      el("div", { class: "field-label", text: "Atajo de teclado" }), f.buttons, f.help));
+  }
+
   panel.append(opacityField(c));
 
-  let note = "No se conecta a internet.";
+  let note = w.note
+    ? "Lo que escribes se guarda solo en este equipo, en un archivo de texto. No se conecta a internet."
+    : "No se conecta a internet.";
   if (w.network.length) {
     note = "Se conecta solo a " + w.network.join(", ");
     if (w.every_min) note += `, cada ${w.every_min} minutos`;
@@ -714,9 +727,16 @@ function opacityField(c) {
   });
   const help = state.same_opacity
     ? "Igual en todos los widgets: al cambiarlo aquí, cambia en todos."
-    : "Solo el panel: el texto y el contenido se ven siempre nítidos.";
+    : "El claro va mejor con fondos de escritorio claros. La barra es la transparencia: el contenido se ve siempre nítido.";
+  const tone = c.tone ?? "oscuro";
+  const tones = el("div", { class: "segmented", role: "group", "aria-label": "Tono del widget" },
+    ...[["oscuro", "Oscuro"], ["claro", "Claro"]].map(([id, text]) => el("button", {
+      text, "aria-pressed": id === tone ? "true" : "false",
+      onclick: () => { if (id !== tone) send({ cmd: "tone", copy: c.copy, widget: c.widget, value: id }); },
+    })));
   return el("div", { class: "field" },
     el("div", { class: "field-head" }, el("label", { class: "field-label", for: "opacity", text: "Fondo" }), shown),
+    tones,
     range,
     el("div", { class: "field-help muted", text: help }),
     el("div", { class: "opacity-actions" },
@@ -725,7 +745,10 @@ function opacityField(c) {
         text: "Aplicar a todos",
         disabled: copies < 2 || state.same_opacity,
         title: state.same_opacity ? "Ya están sincronizados" : copies < 2 ? "Solo hay un widget en el escritorio" : "Pone este fondo a todos los widgets del escritorio",
-        onclick: () => send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: Number(range.value), all: true }),
+        onclick: () => {
+          send({ cmd: "tone", copy: c.copy, widget: c.widget, value: tone, all: true });
+          send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: Number(range.value), all: true });
+        },
       }),
       el("label", { class: "sync" },
         el("span", { class: "switch" }, sync, el("span", { class: "sr", text: "Sincronizar" }), el("span", { class: "track" })),
@@ -1132,7 +1155,8 @@ function renderHotkeys() {
       el("div", {}, el("div", { class: "row-title", text: `Atajo de «${w.name}»` }), f.help),
       f.buttons));
   }
-  if (box.childElementCount) {
+  const quick = state.widgets.some(isQuick);
+  if (quick) {
     const current = LOOKS.find(([id]) => id === state.search_look) || LOOKS[0];
     box.append(el("div", { class: "row" },
       el("div", {},
@@ -1143,6 +1167,8 @@ function renderHotkeys() {
           text: l[1], "aria-pressed": l === current ? "true" : "false",
           onclick: () => { if (l !== current) send({ cmd: "search-look", value: l[0] }); },
         })))));
+  }
+  if (box.childElementCount) {
     box.append(el("div", { class: "row" },
       el("div", {},
         el("div", { class: "row-title", text: "Juegos y pantalla completa" }),

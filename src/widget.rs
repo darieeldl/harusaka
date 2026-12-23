@@ -68,6 +68,9 @@ pub const MAX_IMAGE: f64 = 256.0;
 pub const MIN_BUTTON: f64 = 24.0;
 pub const MAX_BUTTON: f64 = 96.0;
 pub const DEFAULT_BUTTON: f32 = 36.0;
+/// Alto de `note`, en DIP.
+pub const MIN_NOTE_H: f64 = 40.0;
+pub const MAX_NOTE_H: f64 = 1200.0;
 /// Ruta de una imagen (`assets/…`), como mucho.
 const MAX_ASSET_PATH: usize = 200;
 /// Reglas de un `color` con condiciones, como mucho.
@@ -97,8 +100,9 @@ pub struct Widget {
     pub nodes: Vec<Node>,
     /// Color de cada nodo (`color`), con el mismo índice que `nodes`.
     pub paints: Vec<Paint>,
-    /// Solo en los widgets de acción (buscador): no van al escritorio, sino
-    /// que aparecen encima con un atajo de teclado.
+    /// Atajo de teclado. En los widgets de acción (buscador), que no van al
+    /// escritorio, los hace aparecer encima; en uno con `note`, que sí va al
+    /// escritorio, abre su nota (ver [`Widget::on_desktop`]).
     pub action: Option<Action>,
     /// Dominios a los que puede ir `http-json` (`permissions.network`), en
     /// minúsculas: `ejemplo.com` o `*.ejemplo.com` (cualquier subdominio).
@@ -424,6 +428,13 @@ pub enum Node {
         src: usize,
         size: f32,
     },
+    /// La nota de esta copia (ver el módulo `note`), de ancho completo y `h`
+    /// DIP de alto. Un clic la abre para escribir; vacía, se ve
+    /// `placeholder`.
+    Note {
+        placeholder: String,
+        h: f32,
+    },
     /// Resultados de la fuente `apps` que nombra `items`: `max` filas como mucho,
     /// sin contar la fila de búsqueda web.
     List {
@@ -525,7 +536,14 @@ pub fn load(src: &str) -> Result<Widget, String> {
     let action = root.get("action").map(parse_action).transpose()?;
     let network = parse_permissions(root.get("permissions"))?;
     let settings = settings::parse(root.get("settings"))?;
-    if action.is_some() && !settings.is_empty() {
+    // Un widget con `note` va al escritorio aunque tenga atajo: no es «de
+    // acción», y puede llevar lo mismo que cualquier otro.
+    let note = root.get("ui").is_some_and(has_note);
+    if note && action.as_ref().is_some_and(|a| a.web.is_some()) {
+        return Err("action.web es solo para el buscador: no vale con \"note\"".into());
+    }
+    let quick = action.is_some() && !note;
+    if quick && !settings.is_empty() {
         return Err("\"settings\" aún no está disponible en widgets de acción".into());
     }
 
@@ -550,7 +568,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
                 .ok_or_else(|| format!("data.{name}: falta \"provider\""))?;
             let provider = Provider::from_name(p)
                 .ok_or_else(|| format!("data.{name}: proveedor \"{p}\" desconocido: {NEWER}"))?;
-            match (provider, action.is_some()) {
+            match (provider, quick) {
                 (Provider::Apps, false) => {
                     return Err(format!(
                         "data.{name}: \"apps\" solo está disponible en widgets de acción"
@@ -630,7 +648,7 @@ pub fn load(src: &str) -> Result<Widget, String> {
     let mut nodes = Vec::new();
     let mut paints = Vec::new();
     let ctx = Ctx {
-        action: action.is_some(),
+        action: quick,
         in_row: false,
         settings: &settings,
     };
@@ -643,8 +661,16 @@ pub fn load(src: &str) -> Result<Widget, String> {
         1,
         ctx,
     )?;
-    if action.is_some() {
+    if quick {
         check_action_ui(&nodes)?;
+    }
+    if nodes
+        .iter()
+        .filter(|n| matches!(n, Node::Note { .. }))
+        .count()
+        > 1
+    {
+        return Err("un widget solo puede tener una \"note\"".into());
     }
     Ok(Widget {
         id,
@@ -666,7 +692,27 @@ pub fn load(src: &str) -> Result<Widget, String> {
     })
 }
 
+/// El árbol `ui` tiene un componente `note` (se mira antes de validarlo). No
+/// agota la pila: `serde_json` corta el JSON a 128 niveles.
+fn has_note(ui: &Value) -> bool {
+    ui.get("type").and_then(Value::as_str) == Some("note")
+        || ui
+            .get("children")
+            .and_then(Value::as_array)
+            .is_some_and(|kids| kids.iter().any(has_note))
+}
+
 impl Widget {
+    /// Tiene una nota: cada copia, la suya.
+    pub fn has_note(&self) -> bool {
+        self.nodes.iter().any(|n| matches!(n, Node::Note { .. }))
+    }
+
+    /// Va al escritorio. Los que no, solo aparecen con su atajo (buscador).
+    pub fn on_desktop(&self) -> bool {
+        self.action.is_none() || self.has_note()
+    }
+
     /// Comprueba que las imágenes de ruta fija existen y se pueden usar, para
     /// avisar al cargar el widget en vez de dejar un hueco. Las que llevan
     /// campos se comprueban al dibujarlas.
@@ -1188,6 +1234,22 @@ fn parse_interval(s: &str) -> Option<u32> {
     n.checked_mul(mul)
 }
 
+/// El `placeholder` (opcional) de `input` y `note`.
+fn parse_placeholder(v: &Value, path: &str) -> Result<String, String> {
+    match v.get("placeholder") {
+        None => Ok(String::new()),
+        Some(p) => p
+            .as_str()
+            .filter(|p| p.chars().count() <= MAX_PLACEHOLDER)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                format!(
+                    "{path}: \"placeholder\" debe ser texto de hasta {MAX_PLACEHOLDER} caracteres"
+                )
+            }),
+    }
+}
+
 fn build(
     v: &Value,
     sources: &mut [Source],
@@ -1213,7 +1275,7 @@ fn build(
     nodes.push(Node::Column(Vec::new())); // se reemplaza abajo
     paints.push(Paint::default());
     let color = v.get("color");
-    if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list") {
+    if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list" | "note") {
         return Err(format!(
             "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"sparkline\", \"image\", \"button\" y \"calendar\""
         ));
@@ -1461,22 +1523,33 @@ fn build(
                 size,
             }
         }
+        "note" => {
+            if ctx.in_row {
+                return Err(format!(
+                    "{path}: \"note\" ocupa todo el ancho y no puede ir dentro de \"row\" ni de \"grid\""
+                ));
+            }
+            let h = v
+                .get("h")
+                .and_then(Value::as_f64)
+                .filter(|h| (MIN_NOTE_H..=MAX_NOTE_H).contains(h))
+                .ok_or_else(|| {
+                    format!(
+                        "{path}: \"note\" necesita \"h\", un número de {MIN_NOTE_H} a {MAX_NOTE_H}"
+                    )
+                })? as f32;
+            Node::Note {
+                placeholder: parse_placeholder(v, path)?,
+                h,
+            }
+        }
         "input" | "list" if !ctx.action => {
             return Err(format!(
                 "{path}: \"{ty}\" solo está disponible en widgets de acción (con \"action\")"
             ));
         }
         "input" => {
-            let placeholder = match v.get("placeholder") {
-                None => String::new(),
-                Some(p) => p
-                    .as_str()
-                    .filter(|p| p.chars().count() <= MAX_PLACEHOLDER)
-                    .ok_or_else(|| {
-                        format!("{path}: \"placeholder\" debe ser texto de hasta {MAX_PLACEHOLDER} caracteres")
-                    })?
-                    .to_owned(),
-            };
+            let placeholder = parse_placeholder(v, path)?;
             Node::Input { placeholder }
         }
         "list" => {
@@ -2534,6 +2607,64 @@ mod tests {
         // `title` y `body` ya son estilos válidos.
         for s in ["title", "body"] {
             assert!(load(&BASE.replace("\"caption\"", &format!("\"{s}\""))).is_ok());
+        }
+    }
+
+    const NOTES: &str = include_str!("../examples/notes/widget.json");
+
+    #[test]
+    fn notes() {
+        let w = load(NOTES).unwrap();
+        assert!(w.has_note() && w.on_desktop());
+        assert_eq!(
+            w.action.as_ref().unwrap().hotkey,
+            parse_hotkey("Alt+N").unwrap()
+        );
+        assert!(!load(SEARCH).unwrap().on_desktop());
+        assert!(load(BASE).unwrap().on_desktop());
+        let ui = |ui: &str, extra: &str| {
+            load(&format!(
+                r#"{{"format":1,"id":"dev.prueba.nota","name":"N","version":"1.0.0",
+                "size":{{"w":200,"h":200}},{extra}"ui":{ui}}}"#
+            ))
+        };
+        let note = r#"{"type":"note","h":100}"#;
+        // El atajo es opcional, y puede llevar datos como cualquier otro.
+        let w = ui(note, r#""data":{"t":{"provider":"time"}},"#).unwrap();
+        assert!(w.on_desktop() && w.action.is_none());
+        let hk = r#""data":{"t":{"provider":"time"}},"action":{"hotkey":"Alt+N"},"#;
+        assert!(ui(note, hk).is_ok());
+        for (src, extra, why) in [
+            (r#"{"type":"note"}"#.to_owned(), "", "\"h\""),
+            (r#"{"type":"note","h":10}"#.to_owned(), "", "\"h\""),
+            (
+                r#"{"type":"note","h":99,"color":"bad"}"#.to_owned(),
+                "",
+                "color",
+            ),
+            (
+                r#"{"type":"note","h":99,"placeholder":3}"#.to_owned(),
+                "",
+                "placeholder",
+            ),
+            (
+                format!(r#"{{"type":"row","children":[{note}]}}"#),
+                "",
+                "row",
+            ),
+            (
+                format!(r#"{{"type":"column","children":[{note},{note}]}}"#),
+                "",
+                "solo puede",
+            ),
+            (
+                note.to_owned(),
+                r#""action":{"hotkey":"Alt+N","web":"https://a.com/?q={query}"},"#,
+                "action.web",
+            ),
+        ] {
+            let err = ui(&src, extra).unwrap_err();
+            assert!(err.contains(why), "{why}: {err}");
         }
     }
 

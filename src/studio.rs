@@ -97,8 +97,16 @@ pub enum Command {
         value: u8,
         all: bool,
     },
-    /// «Sincronizar» el fondo de todas las copias; al encenderlo, con el de
-    /// la copia `copy`.
+    /// El tono del panel de una copia (`"claro"` u `"oscuro"`); con `all`,
+    /// de todas.
+    Tone {
+        copy: usize,
+        widget: String,
+        light: bool,
+        all: bool,
+    },
+    /// «Sincronizar» el fondo y el tono de todas las copias; al encenderlo,
+    /// con los de la copia `copy`.
     SameOpacity {
         on: bool,
         copy: usize,
@@ -117,6 +125,11 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
     let v: Value = serde_json::from_slice(data).ok()?;
     let text = |k: &str| v.get(k)?.as_str().map(str::to_owned);
     let index = |k: &str| usize::try_from(v.get(k)?.as_u64()?).ok();
+    // `"all"`: opcional, pero si está tiene que ser un booleano.
+    let all = || match v.get("all") {
+        None => Some(false),
+        Some(a) => a.as_bool(),
+    };
     let coord = |k: &str| i32::try_from(v.get(k)?.as_i64()?).ok();
     Some(match v.get("cmd")?.as_str()? {
         "state" => Command::State,
@@ -158,10 +171,13 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
             copy: index("copy")?,
             widget: text("widget")?,
             value: crate::desk::opacity(v.get("value")?)?,
-            all: match v.get("all") {
-                None => false,
-                Some(a) => a.as_bool()?,
-            },
+            all: all()?,
+        },
+        "tone" => Command::Tone {
+            copy: index("copy")?,
+            widget: text("widget")?,
+            light: crate::desk::parse_tone(v.get("value")?.as_str()?)?,
+            all: all()?,
         },
         "color" => Command::Color(crate::desk::parse_color(v.get("value")?.as_str()?)?),
         "search-look" => Command::SearchLook(Look::parse(v.get("value")?.as_str()?)?),
@@ -358,7 +374,18 @@ mod tests {
             p(r#"{"cmd": "search-look", "value": "mixto"}"#),
             Some(Command::SearchLook(Look::Mixed))
         );
+        assert_eq!(
+            p(r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": "claro"}"#),
+            Some(Command::Tone {
+                copy: 1,
+                widget: "clock".into(),
+                light: true,
+                all: false
+            })
+        );
         for bad in [
+            r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": true}"#,
+            r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": "claro", "all": "no"}"#,
             r#"{"cmd": "search-look", "value": "otro"}"#,
             r#"{"cmd": "search-look"}"#,
             r#"{"cmd": "color", "value": "azul"}"#,

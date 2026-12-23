@@ -26,10 +26,11 @@ use windows::core::*;
 
 use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
-use crate::desk::{self, Placement};
+use crate::desk::{self, Face, Placement};
 use crate::library::{self, Entry};
 use crate::media::MediaProvider;
 use crate::net::{self, HttpProvider};
+use crate::note;
 use crate::place;
 use crate::sched::Scheduler;
 use crate::search::{Event, Look, Outcome, Search};
@@ -169,6 +170,8 @@ pub enum Pointed {
     Capture,
     /// El clic en un botón se convirtió en arrastre: mover el widget.
     Drag,
+    /// Clic en una nota: abrirla para escribir.
+    Note,
 }
 
 /// Ventana de un widget; se destruye al soltarla.
@@ -196,6 +199,8 @@ struct Instance {
     slot_of: Vec<Option<usize>>,
     /// Sus ajustes (ver `settings`), ya validados.
     vals: Vec<Val>,
+    /// El texto de su nota, o por qué no se puede leer (ver `note`).
+    note: String,
     win: Window,
 }
 
@@ -218,7 +223,8 @@ fn zone_key(id: &str) -> u64 {
     h.finish() | 1 // nunca 0, que es la hora local
 }
 
-/// Widget de acción (buscador): sin ventana hasta que se pulsa su atajo.
+/// Widget con atajo: uno de acción (buscador), sin ventana hasta que se
+/// pulsa, o uno de notas, que además está en el escritorio.
 struct ActionItem {
     path: PathBuf,
     widget: Rc<Widget>,
@@ -252,6 +258,8 @@ pub struct App {
     live: bool,
     /// Comprobaciones del modo juego que quedan tras cambiar de ventana.
     game_checks: u8,
+    /// La última nota que se abrió: la que abre el atajo.
+    last_note: Option<u32>,
     /// El widget de acción abierto, si hay uno.
     search: Option<Search>,
     /// Comprobaciones de fondo animado que quedan tras cargar: al iniciar
@@ -309,6 +317,7 @@ impl App {
             desk_scale,
             live: false,
             game_checks: 0,
+            last_note: None,
             search: None,
             live_checks: 0,
             foreground_hook: None,
@@ -375,7 +384,7 @@ impl App {
                     continue;
                 }
             };
-            if w.action.is_none() {
+            if w.on_desktop() {
                 folders.push(folder(&path));
             }
             widgets.push((path, w));
@@ -442,8 +451,13 @@ impl App {
             .map(|s| s.hotkeys.clone())
             .unwrap_or_default();
 
-        let (actions, widgets): (Vec<_>, Vec<_>) =
-            widgets.into_iter().partition(|(_, w)| w.action.is_some());
+        // Uno con nota y atajo está en las dos listas.
+        let actions: Vec<_> = widgets
+            .iter()
+            .filter(|(_, w)| w.action.is_some())
+            .cloned()
+            .collect();
+        widgets.retain(|(_, w)| w.on_desktop());
         // Con un juego delante (p. ej. al recargar mientras se juega), los
         // atajos se registran al salir de él.
         GAME.store(
@@ -483,8 +497,14 @@ impl App {
         self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
         self.search_look = saved.as_ref().map(|s| s.search_look).unwrap_or_default();
         if self.same_opacity {
-            desk::even_opacity(&mut self.desk);
+            desk::even_faces(&mut self.desk);
         }
+        let notes_dir = desk_path.as_deref().and_then(Path::parent);
+        number_notes(&mut self.desk, notes_dir, |name| {
+            widgets
+                .iter()
+                .any(|(p, w)| folder(p) == name && w.has_note())
+        });
         crate::view::set_accent_rgb(
             saved
                 .as_ref()
@@ -540,13 +560,14 @@ impl App {
         let mut stacked = self.stack(&free, &taken).into_iter();
         for (copy, path, widget, size, pos) in placed {
             let pos = pos.or_else(|| stacked.next()).unwrap_or_default();
-            match self.create_window(widget, size, pos, self.desk[copy].opacity) {
+            match self.create_window(widget, size, pos, self.desk[copy].face) {
                 Ok(win) => self.items.push(Instance {
                     path: path.clone(),
                     widget: widget.clone(),
                     copy,
                     slot_of: Vec::new(),
                     vals: settings::values(&widget.settings, &self.desk[copy].settings),
+                    note: self.note_text(copy),
                     win,
                 }),
                 Err(e) => errors.push(format!("{}:\nError de Windows: {e}", path.display())),
@@ -582,13 +603,7 @@ impl App {
     }
 
     /// Crea la ventana (aún oculta) y su vista.
-    fn create_window(
-        &self,
-        widget: &Widget,
-        size: SIZE,
-        pos: POINT,
-        opacity: u8,
-    ) -> Result<Window> {
+    fn create_window(&self, widget: &Widget, size: SIZE, pos: POINT, face: Face) -> Result<Window> {
         unsafe {
             let instance = GetModuleHandleW(None)?;
             let title = HSTRING::from(widget.name.as_str());
@@ -613,7 +628,7 @@ impl App {
                 size,
                 pos,
                 self.backdrop.as_ref(),
-                opacity,
+                face,
             ) {
                 Ok(view) => Ok(Window { hwnd, view }),
                 Err(e) => {
@@ -797,6 +812,7 @@ impl App {
             widget,
             slot_of,
             vals,
+            note,
             win,
             ..
         } = &mut items[k];
@@ -848,6 +864,11 @@ impl App {
                 | Node::Grid { .. }
                 | Node::Input { .. }
                 | Node::List { .. } => {}
+                Node::Note { placeholder, h } => {
+                    if full {
+                        ch = win.view.set_note(gfx, i, note, placeholder, *h)?;
+                    }
+                }
                 Node::Sparkline {
                     src, field, points, ..
                 } => {
@@ -994,6 +1015,11 @@ impl App {
         if !changed.is_empty() {
             let res = view.update(&self.gfx, &item.widget, &changed, false);
             debug_assert!(res.is_ok(), "{res:?}");
+        }
+        if let Some(i) = act
+            && matches!(item.widget.nodes[i], Node::Note { .. })
+        {
+            return Pointed::Note;
         }
         if let Some(i) = act
             && let Node::Button { act, src, .. } = &item.widget.nodes[i]
@@ -1160,25 +1186,37 @@ impl App {
     }
 
     /// Orden de Studio: cuánto se ve el panel de la copia `copy` (0–100). Con
-    /// `all`, o con «Sincronizar» encendido, de todas las copias. Repinta y
-    /// guarda; sin recargar.
+    /// `all`, o con «Sincronizar» encendido, de todas las copias.
     pub fn set_opacity(&mut self, copy: usize, widget: &str, value: u8, all: bool) {
+        let value = value.min(desk::OPAQUE);
+        self.set_face(copy, widget, all, |f| f.opacity = value);
+    }
+
+    /// Orden de Studio: el tono del panel, claro u oscuro. Como
+    /// [`Self::set_opacity`].
+    pub fn set_tone(&mut self, copy: usize, widget: &str, light: bool, all: bool) {
+        self.set_face(copy, widget, all, |f| f.light = light);
+    }
+
+    /// Cambia el aspecto del panel de una copia, o de todas. Repinta y
+    /// guarda; sin recargar.
+    fn set_face(&mut self, copy: usize, widget: &str, all: bool, change: impl Fn(&mut Face)) {
         if self.item_of(copy, widget).is_none() {
             return;
         }
-        let value = value.min(desk::OPAQUE);
         let every = all || self.same_opacity;
         let mut changed = false;
         for (c, p) in self.desk.iter_mut().enumerate() {
-            if (every || c == copy) && p.opacity != value {
-                p.opacity = value;
-                changed = true;
+            if every || c == copy {
+                let before = p.face;
+                change(&mut p.face);
+                changed |= p.face != before;
             }
         }
         for k in 0..self.items.len() {
             let item = &mut self.items[k];
-            let target = every || item.copy == copy;
-            if target && item.win.view.set_opacity(value, self.backdrop.as_ref()) {
+            let face = self.desk[item.copy].face;
+            if item.win.view.set_face(face, self.backdrop.as_ref()) {
                 let _ = self.update_item(k, true);
             }
         }
@@ -1212,14 +1250,14 @@ impl App {
         self.save_desk();
     }
 
-    /// Orden de Studio: «Sincronizar» el fondo. Al encenderlo, todas las
-    /// copias toman el de la copia `copy`, la que se está viendo.
+    /// Orden de Studio: «Sincronizar» el fondo y el tono. Al encenderlo, todas
+    /// las copias toman los de la copia `copy`, la que se está viendo.
     pub fn set_same_opacity(&mut self, on: bool, copy: usize, widget: &str) {
         self.same_opacity = on;
         match self.desk.get(copy).filter(|_| on) {
             Some(p) if p.widget == widget => {
-                let value = p.opacity;
-                self.set_opacity(copy, widget, value, true);
+                let face = p.face;
+                self.set_face(copy, widget, true, |f| *f = face);
             }
             _ => {}
         }
@@ -1362,6 +1400,9 @@ impl App {
                 "hotkey_custom": action.is_some() && self.hotkeys.contains_key(&name),
                 "hotkey_default": w.action.as_ref().map(|a| a.hotkey.text()),
                 "hotkey_ok": action.map(|a| a.hotkey || GAME.load(Ordering::Relaxed)),
+                // Está en el escritorio; los demás, solo con su atajo.
+                "desktop": w.on_desktop(),
+                "note": w.has_note(),
                 "network": w.network,
                 "every_min": every,
                 "settings": w.settings.iter().map(settings::Setting::decl_json).collect::<Vec<_>>(),
@@ -1384,7 +1425,8 @@ impl App {
                     "w": r.right - r.left,
                     "h": r.bottom - r.top,
                     "values": settings::to_map(&i.widget.settings, &i.vals),
-                    "opacity": self.desk[i.copy].opacity,
+                    "opacity": self.desk[i.copy].face.opacity,
+                    "tone": desk::tone_name(self.desk[i.copy].face.light),
                 })
             })
             .collect();
@@ -1460,6 +1502,8 @@ impl App {
             can_remove: others,
             can_uninstall: self.uninstall_folder(&item.path).is_some(),
             locked: locked(),
+            face: self.desk[item.copy].face,
+            same_face: self.same_opacity,
             places: place_items(&item.widget, &item.vals),
             choices: choice_menus(&item.widget, &item.vals),
         })
@@ -1499,6 +1543,7 @@ impl App {
             name: widget.name.clone(),
             folder: self.uninstall_folder(path)?,
             copies: self.desk.iter().filter(|c| c.widget == folder_name).count(),
+            notes: widget.has_note(),
         })
     }
 
@@ -1513,17 +1558,35 @@ impl App {
                 self.set_locked(!locked());
                 return CopyAction::None;
             }
+            CMD_LIGHT | CMD_DARK => {
+                self.set_tone(copy, &c.widget, cmd == CMD_LIGHT, false);
+                return CopyAction::None;
+            }
+            CMD_SAME_FACE => {
+                self.set_same_opacity(!self.same_opacity, copy, &c.widget);
+                return CopyAction::None;
+            }
+            cmd if (CMD_OPACITY..=CMD_OPACITY + u32::from(desk::OPAQUE)).contains(&cmd) => {
+                self.set_opacity(copy, &c.widget, (cmd - CMD_OPACITY) as u8, false);
+                return CopyAction::None;
+            }
             CMD_ADD_COPY if self.desk.len() < library::MAX_WIDGETS => {
                 // Junto a la original si se movió; si no, al final de la pila.
                 // Con los mismos ajustes.
                 let d = (COPY_OFFSET * self.gfx.scale()).round() as i32;
+                // Otra copia de una nota es una nota nueva, en blanco.
+                let note = match (c.note, self.notes_dir()) {
+                    (Some(_), Some(dir)) => Some(note::fresh(dir, &self.note_ids())),
+                    _ => None,
+                };
                 self.desk.insert(
                     copy + 1,
                     Placement {
                         widget: c.widget,
                         pos: c.pos.map(|(x, y)| (x + d, y + d)),
                         settings: c.settings,
-                        opacity: c.opacity,
+                        face: c.face,
+                        note,
                     },
                 );
             }
@@ -1567,6 +1630,13 @@ impl App {
                 self.desk[copy].settings = settings::to_map(&w.settings, &vals);
             }
             CMD_REMOVE_COPY if others => {
+                // Con texto, quitarla lo borra: se pregunta antes.
+                if let Some(id) = c.note
+                    && let Some(i) = self.items.iter().find(|i| i.copy == copy)
+                    && !i.note.trim().is_empty()
+                {
+                    return CopyAction::RemoveNote { copy, id };
+                }
                 self.desk.remove(copy);
             }
             CMD_UNINSTALL => {
@@ -1580,6 +1650,92 @@ impl App {
         }
         self.save_desk();
         CopyAction::Reload
+    }
+
+    /// Quita la copia `copy` con su nota `id` y el texto (el usuario ya lo
+    /// confirmó). `Ok(false)` si mientras tanto dejó de ser esa.
+    pub fn remove_note(&mut self, copy: usize, id: u32) -> std::io::Result<bool> {
+        let Some(file) = self.notes_dir().map(|d| note::path(d, id)) else {
+            return Ok(false);
+        };
+        if self.desk.get(copy).is_none_or(|c| c.note != Some(id)) {
+            return Ok(false);
+        }
+        note::remove(&file)?;
+        self.desk.remove(copy);
+        self.save_desk();
+        Ok(true)
+    }
+
+    /// La carpeta de las notas: la de widgets. Sin ella (un solo widget, para
+    /// desarrollo), las notas se ven vacías y no se pueden escribir.
+    fn notes_dir(&self) -> Option<&Path> {
+        self.desk_path.as_deref()?.parent()
+    }
+
+    /// Los números de nota de las copias, en su orden.
+    fn note_ids(&self) -> Vec<u32> {
+        self.desk.iter().filter_map(|c| c.note).collect()
+    }
+
+    /// Lo que enseña la nota de la copia `copy`.
+    fn note_text(&self, copy: usize) -> String {
+        let id = self.desk.get(copy).and_then(|c| c.note);
+        let Some((dir, id)) = self.notes_dir().zip(id) else {
+            return String::new();
+        };
+        note::read(&note::path(dir, id))
+            .unwrap_or_else(|e| format!("No se puede leer la nota: {e}"))
+    }
+
+    /// Se guardó la nota `id` (ver `note`): la vuelve a leer y la repinta.
+    pub fn note_changed(&mut self, id: u32) -> Result<()> {
+        for k in 0..self.items.len() {
+            let copy = self.items[k].copy;
+            if self.desk[copy].note == Some(id) {
+                self.items[k].note = self.note_text(copy);
+                self.update_item(k, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lo que hace falta para abrir una nota: la del widget de la ventana
+    /// `over` o, sin él (con el atajo), la última que se abrió del widget en
+    /// `path`, o la primera.
+    fn note_editor(&mut self, over: Option<HWND>, path: &Path) -> Option<note::Open> {
+        let dir = self.notes_dir()?.to_path_buf();
+        // Solo las que están a la vista: su widget se pudo cargar.
+        let mut shown: Vec<&Instance> = self
+            .items
+            .iter()
+            .filter(|i| self.desk[i.copy].note.is_some() && i.widget.has_note())
+            .collect();
+        shown.sort_by_key(|i| i.copy);
+        let id_of = |i: &Instance| self.desk[i.copy].note.unwrap_or_default();
+        let at = match over {
+            Some(h) => shown.iter().position(|i| i.win.hwnd == h)?,
+            None => shown
+                .iter()
+                .position(|i| i.path == path && Some(id_of(i)) == self.last_note)
+                .or_else(|| shown.iter().position(|i| i.path == path))?,
+        };
+        let open = note::Open {
+            host: self.host,
+            dir,
+            all: shown.iter().map(|i| id_of(i)).collect(),
+            at,
+            over: over.map(|_| item_rect(shown[at])),
+            scale: self.gfx.scale(),
+            light: self.desk[shown[at].copy].face.light,
+        };
+        self.last_note = Some(open.all[at]);
+        Some(open)
+    }
+
+    /// Clic en la nota del widget de la ventana `hwnd`.
+    pub fn open_note(&mut self, hwnd: HWND) -> Option<note::Open> {
+        self.note_editor(Some(hwnd), Path::new(""))
     }
 
     /// Cambió el fondo de escritorio o la disposición de monitores: rehacer
@@ -1805,24 +1961,32 @@ impl App {
     }
 
     /// Se pulsó el atajo `id`: abre su widget de acción o, si ya hay uno
-    /// abierto, lo cierra. Devuelve el que haya que cerrar, para soltarlo
-    /// fuera del préstamo.
-    pub fn hotkey(&mut self, id: usize) -> Result<Option<Search>> {
-        if let Some(open) = self.search.take() {
-            return Ok(Some(open));
+    /// abierto, lo cierra. Devuelve el que haya que cerrar y la nota que haya
+    /// que abrir, para hacerlo fuera del préstamo.
+    pub fn hotkey(&mut self, id: usize) -> Result<(Option<Search>, Option<note::Open>)> {
+        let action = id.checked_sub(1).and_then(|k| self.actions.get(k));
+        let note = action.is_some_and(|a| a.widget.has_note());
+        // Con el buscador abierto, el atajo de las notas lo cierra y sigue.
+        let open = self.search.take();
+        if open.is_some() && !note {
+            return Ok((open, None));
         }
         // Una aplicación que pasó a pantalla completa sin cambiar de ventana
         // (Alt+Enter, F11) no avisa: se ve aquí, no se abre nada y se entra
         // en modo juego, con su comprobación para salir.
         if is_fullscreen(unsafe { GetForegroundWindow() }) {
             self.check_game(false);
-            return Ok(None);
+            return Ok((open, None));
         }
         let Some(action) = id.checked_sub(1).and_then(|k| self.actions.get(k)) else {
-            return Ok(None);
+            return Ok((open, None));
         };
+        if note {
+            let path = action.path.clone();
+            return Ok((open, self.note_editor(None, &path)));
+        }
         self.search = Some(Search::open(&self.gfx, &action.widget, self.search_look)?);
-        Ok(None)
+        Ok((None, None))
     }
 
     /// Un evento de la ventana del widget de acción abierto. Devuelve el
@@ -1985,6 +2149,19 @@ pub const CMD_ADD_COPY: u32 = 1;
 pub const CMD_REMOVE_COPY: u32 = 2;
 pub const CMD_UNINSTALL: u32 = 3;
 pub const CMD_LOCK: u32 = 4;
+/// Submenú «Fondo»: el tono, el mismo en todos los widgets, y cuánto se ve
+/// (`CMD_OPACITY` + 0 a 100).
+pub const CMD_LIGHT: u32 = 5;
+pub const CMD_DARK: u32 = 6;
+pub const CMD_SAME_FACE: u32 = 7;
+pub const CMD_OPACITY: u32 = 100;
+const OPACITIES: [(u8, PCWSTR); 5] = [
+    (100, w!("Entero")),
+    (75, w!("75 %")),
+    (50, w!("50 %")),
+    (25, w!("25 %")),
+    (0, w!("Sin fondo")),
+];
 /// Opción `o` del ajuste `s` (de tipo `choice`): `CMD_SETTING + s *
 /// CHOICE_SLOTS + o`.
 pub const CMD_SETTING: u32 = 1000;
@@ -2005,6 +2182,9 @@ pub struct CopyMenu {
     pub can_uninstall: bool,
     /// Las posiciones están bloqueadas.
     pub locked: bool,
+    /// El aspecto de su panel, y si es el mismo en todos los widgets.
+    pub face: Face,
+    pub same_face: bool,
     /// Los ajustes de tipo `place` de esta copia: índice y texto («Ciudad:
     /// Madrid…»). Abren una ventana para elegir el lugar.
     pub places: Vec<(usize, String)>,
@@ -2060,6 +2240,12 @@ pub enum CopyAction {
     Reload,
     /// Pedir confirmación, borrar la carpeta y recargar.
     Uninstall(Removable),
+    /// Pedir confirmación y quitar la copia `copy` con su nota `id`, que tiene
+    /// texto (ver [`App::remove_note`]).
+    RemoveNote {
+        copy: usize,
+        id: u32,
+    },
     /// Abrir la ventana para elegir el lugar de un ajuste `place` (ver
     /// `place`). `widget` es la carpeta del widget.
     PickPlace {
@@ -2082,6 +2268,8 @@ pub struct Removable {
     pub folder: PathBuf,
     /// Sus copias en el escritorio (0 en uno de acción).
     pub copies: usize,
+    /// Es un widget de notas.
+    pub notes: bool,
 }
 
 /// Muestra el menú de un widget en `(x, y)` y devuelve la orden elegida (0 si
@@ -2120,9 +2308,38 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
             let label = HSTRING::from(menu_text(&c.label));
             ok = ok.and_then(|_| AppendMenuW(menu, MF_POPUP, sub.0 as usize, &label));
         }
-        if !m.choices.is_empty() || !m.places.is_empty() {
-            ok = ok.and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
+        if let Ok(sub) = CreatePopupMenu() {
+            let mark = |on: bool| {
+                if on {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                }
+            };
+            ok = ok
+                .and_then(|_| {
+                    let on = mark(!m.face.light);
+                    AppendMenuW(sub, on, CMD_DARK as usize, w!("Oscuro"))
+                })
+                .and_then(|_| {
+                    let on = mark(m.face.light);
+                    AppendMenuW(sub, on, CMD_LIGHT as usize, w!("Claro"))
+                })
+                .and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None));
+            for (v, text) in OPACITIES {
+                let id = (CMD_OPACITY + u32::from(v)) as usize;
+                ok = ok.and_then(|_| AppendMenuW(sub, mark(m.face.opacity == v), id, text));
+            }
+            ok = ok
+                .and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None))
+                .and_then(|_| {
+                    let on = mark(m.same_face);
+                    let text = w!("Igual en todos los widgets");
+                    AppendMenuW(sub, on, CMD_SAME_FACE as usize, text)
+                })
+                .and_then(|_| AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Fondo")));
         }
+        ok = ok.and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None));
         ok = ok.and_then(|_| {
             AppendMenuW(
                 menu,
@@ -2188,6 +2405,28 @@ pub fn lock_flag(locked: bool) -> MENU_ITEM_FLAGS {
 /// siguiente como atajo y desaparecería.
 pub fn menu_text(s: &str) -> String {
     s.replace('&', "&&")
+}
+
+/// Da un número de nota a cada copia de un widget de notas que no tenga (o que
+/// repita el de otra), y se lo quita a las que no son de notas.
+fn number_notes(desk: &mut [Placement], dir: Option<&Path>, is_note: impl Fn(&str) -> bool) {
+    let mut used: Vec<u32> = desk.iter().filter_map(|c| c.note).collect();
+    let mut seen: Vec<u32> = Vec::new();
+    for c in desk {
+        // El de un widget que ahora no se puede leer se conserva.
+        if let Some(n) = c.note
+            && !seen.contains(&n)
+        {
+            seen.push(n);
+            continue;
+        }
+        c.note = dir.filter(|_| is_note(&c.widget)).map(|d| {
+            let n = note::adopt(d, &used);
+            used.push(n);
+            seen.push(n);
+            n
+        });
+    }
 }
 
 /// Nombre de la carpeta de un widget a partir de la ruta de su `widget.json`.
@@ -2278,6 +2517,39 @@ fn slot_for(keys: &mut Vec<SlotKey>, provider: Provider, every_ms: u32, key: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_notes() {
+        let dir = std::env::temp_dir().join(format!("harusaka-numeros-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(note::path(&dir, 2), "de nadie").unwrap();
+        let copy = |widget: &str, note| Placement {
+            widget: widget.into(),
+            pos: None,
+            settings: Map::new(),
+            face: Face::default(),
+            note,
+        };
+        let mut desk = vec![
+            copy("notes", Some(1)),
+            copy("notes", Some(1)),
+            copy("clock", None),
+            copy("notes", None),
+            copy("roto", Some(9)),
+        ];
+        number_notes(&mut desk, Some(&dir), |w| w == "notes");
+        let got: Vec<_> = desk.iter().map(|c| c.note).collect();
+        // La repetida recupera la 2, que no era de nadie; la otra, una nueva.
+        assert_eq!(got, [Some(1), Some(2), None, Some(3), Some(9)]);
+        let before = desk.clone();
+        number_notes(&mut desk, Some(&dir), |w| w == "notes");
+        assert_eq!(desk, before);
+        // Sin carpeta (un solo widget, para desarrollo), sin número.
+        let mut one = vec![copy("notes", None)];
+        number_notes(&mut one, None, |_| true);
+        assert_eq!(one[0].note, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn shared_slots() {

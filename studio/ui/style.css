@@ -143,6 +143,9 @@ h1 { margin: 0; font-size: 28px; font-weight: 600; flex: 1 1 auto; }
 .mini { position: absolute; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(18, 18, 22, 0.55); overflow: hidden; cursor: pointer; display: flex; align-items: center; justify-content: center; touch-action: none; }
 .mini img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .mini span { font-size: 11px; color: var(--soft); padding: 4px; text-align: center; }
+.mini.light { border-color: rgba(0, 0, 0, 0.25); background: rgba(247, 247, 250, 0.7); }
+/* La vista previa es del panel oscuro: se invierte, sin cambiar los tonos. */
+.mini.light img { filter: invert(1) hue-rotate(180deg); }
 .mini.selected { border: 2px solid var(--accent); z-index: 2; }
 .mini.dragging { opacity: 0.85; cursor: grabbing; z-index: 3; }
 .desk-wrap .chips { margin-top: 14px; }
