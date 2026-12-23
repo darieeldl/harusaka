@@ -3,6 +3,12 @@
 ## Dónde lo dejamos (23-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión publicada:** 0.16.0 («Inglés y español», 23-12-2026): los dos idiomas, Studio con una sola página de widgets y el Reloj mundial de cuatro ciudades.
+- **Siguiente, la 0.17.0: crear widgets, que sea fácil** (decidido por el usuario el 23-12-2026). Revisión de cómo es hoy, para alguien que no programa:
+  - En Harusaka y en Studio no hay nada para crear: hay que saber que existe la guía en GitHub.
+  - Empezar pide abrir `%APPDATA%`, crear una carpeta y escribir JSON a mano. Los widgets de serie tienen entre 27 y 123 líneas.
+  - Lo que ya ayuda: recarga al guardar, y errores con línea y columna.
+  - Compartir es lo más difícil: capturar y recortar la vista previa con un script, comprimir en PowerShell y, para el catálogo, un fork y una propuesta en GitHub.
+  - Conclusión: fácil para quien edita texto; fuera del alcance de quien no programa. Alcance por decidir con el usuario, con maquetas.
 - **Antes, la 0.15.0** («Pulido», 23-12-2026): fondo de color, el mejiro y Studio unificado (#67).
 - **Antes, la 0.14.0** («Notas y tonos», 22-12-2026): widget de notas, panel claro y «Fondo» en el menú del widget (#66).
 - **Antes, la 0.13.0** («Etiquetas y buscador a tu gusto», 22-12-2026): etiquetas en Studio (#64), tres estilos de buscador, «Sistema» rediseñado y nombres en español. En el catálogo: Sistema 1.2.0, Reloj 1.0.3, Clima 1.1.3 y, por primera vez, el Buscador 1.0.3.
@@ -54,7 +60,6 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Pendientes, sin versión asignada:**
   - **Cambiar la fuente del texto**, solo si cabe: 4 o 5 fuentes elegidas, no todas las de Windows (cada una ocupa distinto y puede cortar textos). Hay que medirla.
   - **Residuos de color en el cristal con fondos animados** (visto por el usuario el 23-12-2026). No es un fallo: el cristal es una captura que se renueva cada minuto (`LIVE_RETRY_MS`), y si el fondo cambia de paleta quedan los colores de antes. El fondo de color es la salida para quien le moleste. Ideas sin probar: mezclar cada captura con la anterior, capturar más a menudo si los colores cambian mucho, o que desenfoque Windows.
-  - **Facilitar la creación de widgets:** revisar qué tan fácil es hoy para alguien que no programa.
 - **Después:** el formato (`docs/hwidget-v1.md`) en inglés. Antes del lanzamiento grande, además: la firma y una beta con 5 a 10 personas, alguna con dos monitores. El «tema» del escritorio (guardar y compartir) queda para más adelante.
 - **Recomendado no hacer:** pasar Studio «a Rust». Ya lo está; solo la interfaz es web. Obligaría a rehacer todas las pantallas para ahorrar memoria solo mientras está abierto.
 
@@ -245,4 +250,3 @@ En este orden. Regla: nada que rompa lo que hace especial a Harusaka (libre, sin
 ## Fuera del código
 - Firma de código, por Smart App Control (bloquea los programas sin firma, sin excepciones por programa). Opciones vistas el 20-12-2026: SignPath Foundation (gratis para código abierto, hay que solicitarlo y pueden rechazar proyectos pequeños; firma como «SignPath Foundation»), Certum para código abierto (unos 69 € el primer año y 29 €/año, precio sin confirmar), Azure Artifact Signing (unos 10 $/mes; para particulares, solo EE. UU. y Canadá). Propuesto: solicitar SignPath, ahora que Harusaka ya es público. Lo decide el usuario (gasto).
 - Comprobar la marca «Harusaka» en INDECOPI. Lo decide el usuario.
-- Idioma: Harusaka y Studio solo están en español. Traducirlos al inglés ampliaría quién puede usarlo y crear widgets. Es una decisión de producto del usuario.
