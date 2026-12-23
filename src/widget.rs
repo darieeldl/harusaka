@@ -2299,45 +2299,56 @@ mod tests {
     #[test]
     fn first_widget_guide() {
         // Con CRLF si git lo saca así (como en la integración continua).
-        let doc = include_str!("../docs/primer-widget.md").replace("\r\n", "\n");
-        let first = doc
-            .split("```json\n")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
-        let w = load(first).unwrap();
-        assert_eq!(w.id, "dev.tunombre.mi-reloj");
+        for (doc, id) in [
+            (
+                include_str!("../docs/primer-widget.md"),
+                "dev.tunombre.mi-reloj",
+            ),
+            (
+                include_str!("../docs/first-widget.md"),
+                "dev.yourname.my-clock",
+            ),
+        ] {
+            let doc = doc.replace("\r\n", "\n");
+            let first = doc
+                .split("```json\n")
+                .nth(1)
+                .unwrap()
+                .split("```")
+                .next()
+                .unwrap();
+            let w = load(first).unwrap();
+            assert_eq!(w.id, id);
 
-        let row = doc
-            .split("```json\n")
-            .nth(2)
-            .unwrap()
-            .split("```")
-            .next()
-            .unwrap();
-        let with_row = first.replace("\"1m\"", "\"1s\"").replace(
-            "{ \"type\": \"text\", \"value\": \"{{now.hh}}:{{now.mm}}\", \"style\": \"display\" },",
-            &format!("{},", row.trim()),
-        );
-        assert!(with_row.contains("\"row\"") && with_row.contains("\"1s\""));
-        assert!(load(&with_row).is_ok(), "{with_row}");
-
-        let system = first
-            .replace(
-                "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }",
-                "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }, \"sys\": { \"provider\": \"system\", \"every\": \"2s\" }",
-            )
-            .replace(
-                "\"style\": \"caption\" }",
-                "\"style\": \"caption\" }, { \"type\": \"bar\", \"value\": \"{{sys.cpu}}\" }, { \"type\": \"ring\", \"value\": \"{{sys.mem}}\", \"label\": \"{{sys.mem}}%\" }",
+            let row = doc
+                .split("```json\n")
+                .nth(2)
+                .unwrap()
+                .split("```")
+                .next()
+                .unwrap();
+            let with_row = first.replace("\"1m\"", "\"1s\"").replace(
+                "{ \"type\": \"text\", \"value\": \"{{now.hh}}:{{now.mm}}\", \"style\": \"display\" },",
+                &format!("{},", row.trim()),
             );
-        assert!(system.contains("\"sys\"") && system.contains("\"ring\""));
-        assert!(load(&system).is_ok(), "{system}");
+            assert!(with_row.contains("\"row\"") && with_row.contains("\"1s\""));
+            assert!(load(&with_row).is_ok(), "{with_row}");
 
-        let err = load(&first.replace("{{now.mm}}", "{{now.minutos}}")).unwrap_err();
-        assert!(err.contains("\"minutos\" (tiene: hh, mm, ss"), "{err}");
+            let system = first
+                .replace(
+                    "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }",
+                    "\"now\": { \"provider\": \"time\", \"every\": \"1m\" }, \"sys\": { \"provider\": \"system\", \"every\": \"2s\" }",
+                )
+                .replace(
+                    "\"style\": \"caption\" }",
+                    "\"style\": \"caption\" }, { \"type\": \"bar\", \"value\": \"{{sys.cpu}}\" }, { \"type\": \"ring\", \"value\": \"{{sys.mem}}\", \"label\": \"{{sys.mem}}%\" }",
+                );
+            assert!(system.contains("\"sys\"") && system.contains("\"ring\""));
+            assert!(load(&system).is_ok(), "{system}");
+
+            let err = load(&first.replace("{{now.mm}}", "{{now.minutos}}")).unwrap_err();
+            assert!(err.contains("\"minutos\" (tiene: hh, mm, ss"), "{err}");
+        }
     }
 
     #[test]
