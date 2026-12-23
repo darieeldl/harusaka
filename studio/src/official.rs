@@ -40,6 +40,7 @@ const OFFICIAL: &[Official] = &[
         "estado-1.png",
         "siguiente.png"
     ),
+    official!("notes"),
     official!("search"),
     official!("system"),
     official!("weather"),

@@ -15,7 +15,8 @@
 //! desenfocado que queda bajo la ventana (si lo hay).
 //!
 //! El ajuste `fondo` de cada copia (ver `desk`) rebaja el tinte, el borde y
-//! el fondo desenfocado a la vez; el contenido siempre se pinta entero.
+//! el fondo desenfocado a la vez; el contenido siempre se pinta entero. El
+//! ajuste `tono` cambia todos los colores (ver [`Theme`]).
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,7 @@ use windows::core::*;
 use windows_numerics::Vector2;
 
 use crate::backdrop::{self, Backdrop};
+use crate::desk::Face;
 use crate::image::Image;
 use crate::widget::{Ink, Node, Style, Surface, Widget};
 
@@ -42,9 +44,7 @@ const RADIUS: f32 = 14.0;
 const PADDING: f32 = 16.0;
 const ROW_GAP: f32 = 6.0;
 const COLUMN_GAP: f32 = 0.0;
-const GLASS_BG: D2D1_COLOR_F = rgba(0.08, 0.09, 0.11, 0.62);
-const GLASS_EDGE: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.10);
-/// Opacidad mínima del tinte: con el 62 % de `GLASS_BG`, un alfa de 2/255,
+/// Opacidad mínima del tinte: con el 62 % del panel oscuro, un alfa de 2/255,
 /// invisible pero suficiente para que Windows lleve los clics a la ventana.
 const MIN_HIT: f32 = 0.0125;
 
@@ -69,29 +69,63 @@ const GRID_GAP: f32 = 8.0;
 /// Anillos: diámetro exterior y grosor del trazo.
 const RING_D: f32 = 64.0;
 const RING_STROKE: f32 = 6.0;
-/// Fondo de barras y anillos.
-const TRACK: D2D1_COLOR_F = rgba(1.0, 1.0, 1.0, 0.14);
-/// Colores con nombre de `color` (ver `widget::Ink`): `good`, `warn` y
-/// `bad`. `accent` es el color de Harusaka, y `muted`, el del estilo
-/// `caption`. Los tres, legibles sobre el panel oscuro.
-const GOOD: D2D1_COLOR_F = rgba(
-    0x4F as f32 / 255.0,
-    0xC9 as f32 / 255.0,
-    0xA4 as f32 / 255.0,
-    1.0,
-);
-const WARN: D2D1_COLOR_F = rgba(
-    0xE9 as f32 / 255.0,
-    0xB4 as f32 / 255.0,
-    0x4C as f32 / 255.0,
-    1.0,
-);
-const BAD: D2D1_COLOR_F = rgba(
-    0xF2 as f32 / 255.0,
-    0x66 as f32 / 255.0,
-    0x5E as f32 / 255.0,
-    1.0,
-);
+/// Nota: cuánto sobresale el resalte al pasar el ratón, y su radio.
+const NOTE_PAD: f32 = 8.0;
+const NOTE_RADIUS: f32 = 8.0;
+/// Los colores de un tono del panel.
+struct Theme {
+    bg: D2D1_COLOR_F,
+    edge: D2D1_COLOR_F,
+    /// Fondo de barras y anillos.
+    track: D2D1_COLOR_F,
+    /// Texto de cada estilo, indexado por `Style as usize`.
+    text: [D2D1_COLOR_F; 4],
+    /// Colores con nombre de `color` (ver `widget::Ink`): `good`, `warn` y
+    /// `bad`, legibles sobre `bg`. `accent` es el color de Harusaka, y
+    /// `muted`, el del estilo `caption`.
+    status: [D2D1_COLOR_F; 3],
+}
+
+const fn hex(rgb: u32, a: f32) -> D2D1_COLOR_F {
+    rgba(
+        ((rgb >> 16) & 0xFF) as f32 / 255.0,
+        ((rgb >> 8) & 0xFF) as f32 / 255.0,
+        (rgb & 0xFF) as f32 / 255.0,
+        a,
+    )
+}
+
+const DARK: Theme = Theme {
+    bg: rgba(0.08, 0.09, 0.11, 0.62),
+    edge: rgba(1.0, 1.0, 1.0, 0.10),
+    track: rgba(1.0, 1.0, 1.0, 0.14),
+    text: [
+        rgba(1.0, 1.0, 1.0, 0.96),
+        rgba(1.0, 1.0, 1.0, 0.96),
+        rgba(1.0, 1.0, 1.0, 0.96),
+        rgba(1.0, 1.0, 1.0, 0.62),
+    ],
+    status: [hex(0x4FC9A4, 1.0), hex(0xE9B44C, 1.0), hex(0xF2665E, 1.0)],
+};
+
+/// El panel tapa más que el oscuro: así el texto se lee también con un
+/// fondo de escritorio oscuro detrás.
+const LIGHT: Theme = Theme {
+    bg: hex(0xF7F7FA, 0.76),
+    edge: rgba(0.0, 0.0, 0.0, 0.10),
+    track: rgba(0.0, 0.0, 0.0, 0.13),
+    text: [
+        hex(0x1B1D22, 0.96),
+        hex(0x1B1D22, 0.96),
+        hex(0x1B1D22, 0.96),
+        hex(0x1B1D22, 0.70),
+    ],
+    status: [hex(0x14795A, 1.0), hex(0x8F5B00, 1.0), hex(0xBF3029, 1.0)],
+};
+
+fn theme(light: bool) -> &'static Theme {
+    if light { &LIGHT } else { &DARK }
+}
 
 /// El color de Harusaka por defecto (Sakura, el del logo), 0xRRGGBB.
 pub const DEFAULT_ACCENT: u32 = 0xE0709A;
@@ -113,16 +147,37 @@ pub fn set_accent_rgb(rgb: u32) {
 
 /// El color de Harusaka con alfa `a`.
 pub(crate) fn accent(a: f32) -> D2D1_COLOR_F {
-    let rgb = accent_rgb();
-    let ch = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
-    rgba(ch(16), ch(8), ch(0), a)
+    hex(accent_rgb(), a)
+}
+
+/// El color de Harusaka para un tono del panel. Sobre el claro se oscurece lo
+/// justo para que se lea (4,5:1 con blanco), sin cambiar de matiz.
+pub fn accent_on(light: bool) -> u32 {
+    let mut c = accent_rgb();
+    while light && luminance(c) > 0.18 {
+        let ch = |s: u32| ((c >> s) & 0xFF) * 95 / 100;
+        c = (ch(16) << 16) | (ch(8) << 8) | ch(0);
+    }
+    c
+}
+
+/// Luminancia relativa (WCAG) de un color 0xRRGGBB, de 0 a 1.
+fn luminance(rgb: u32) -> f32 {
+    let lin = |s: u32| {
+        let c = ((rgb >> s) & 0xFF) as f32 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
 }
 
 struct StyleDef {
     family: PCWSTR,
     weight: DWRITE_FONT_WEIGHT,
     size: f32,
-    color: D2D1_COLOR_F,
 }
 
 /// Indexado por `Style as usize`.
@@ -131,25 +186,21 @@ const STYLES: [StyleDef; 4] = [
         family: w!("Segoe UI Variable Display"),
         weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
         size: 48.0,
-        color: rgba(1.0, 1.0, 1.0, 0.96),
     },
     StyleDef {
         family: w!("Segoe UI Variable Display"),
         weight: DWRITE_FONT_WEIGHT_SEMI_BOLD,
         size: 20.0,
-        color: rgba(1.0, 1.0, 1.0, 0.96),
     },
     StyleDef {
         family: w!("Segoe UI Variable Text"),
         weight: DWRITE_FONT_WEIGHT_REGULAR,
         size: 14.0,
-        color: rgba(1.0, 1.0, 1.0, 0.96),
     },
     StyleDef {
         family: w!("Segoe UI Variable Text"),
         weight: DWRITE_FONT_WEIGHT_REGULAR,
         size: 14.0,
-        color: rgba(1.0, 1.0, 1.0, 0.62),
     },
 ];
 
@@ -209,19 +260,41 @@ impl Target {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let brush = |c: &D2D1_COLOR_F| rt.CreateSolidColorBrush(c, None);
             Ok(Self {
-                bg: brush(&GLASS_BG)?,
-                edge: brush(&GLASS_EDGE)?,
-                track: brush(&TRACK)?,
+                bg: brush(&DARK.bg)?,
+                edge: brush(&DARK.edge)?,
+                track: brush(&DARK.track)?,
                 accent: brush(&accent(1.0))?,
                 brushes: [
-                    brush(&STYLES[0].color)?,
-                    brush(&STYLES[1].color)?,
-                    brush(&STYLES[2].color)?,
-                    brush(&STYLES[3].color)?,
+                    brush(&DARK.text[0])?,
+                    brush(&DARK.text[1])?,
+                    brush(&DARK.text[2])?,
+                    brush(&DARK.text[3])?,
                 ],
-                status: [brush(&GOOD)?, brush(&WARN)?, brush(&BAD)?],
+                status: [
+                    brush(&DARK.status[0])?,
+                    brush(&DARK.status[1])?,
+                    brush(&DARK.status[2])?,
+                ],
                 rt,
             })
+        }
+    }
+
+    /// Pone los colores de un tono (se crea con el oscuro) y el color de
+    /// Harusaka de ahora.
+    fn set_tone(&self, light: bool) {
+        let t = theme(light);
+        unsafe {
+            self.bg.SetColor(&t.bg);
+            self.edge.SetColor(&t.edge);
+            self.track.SetColor(&t.track);
+            self.accent.SetColor(&hex(accent_on(light), 1.0));
+            for (b, c) in self.brushes.iter().zip(&t.text) {
+                b.SetColor(c);
+            }
+            for (b, c) in self.status.iter().zip(&t.status) {
+                b.SetColor(c);
+            }
         }
     }
 }
@@ -327,6 +400,16 @@ fn spark_runs(
     runs.push(run);
     runs.retain(|r| r.len() >= 2);
     runs
+}
+
+/// Un rectángulo en píxeles: izquierda, arriba, derecha y abajo.
+struct Area([f32; 4]);
+
+impl Area {
+    fn contains(&self, x: f32, y: f32) -> bool {
+        let [l, t, r, b] = self.0;
+        x >= l && x < r && y >= t && y < b
+    }
 }
 
 /// Caja de un nodo en píxeles. `base` es la línea base relativa a `y`.
@@ -492,8 +575,10 @@ pub struct View {
     panel: ID2D1RoundedRectangleGeometry,
     /// Radio de las esquinas del panel, en píxeles.
     radius: f32,
-    /// Cuánto se ve el panel, de 0 a 1 (ver `desk::Placement::opacity`).
+    /// Cuánto se ve el panel, de 0 a 1 (ver `desk::Face`).
     opacity: f32,
+    /// Panel claro.
+    light: bool,
     max_text_w: f32,
     frames: Vec<Frame>,
     /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
@@ -559,7 +644,7 @@ impl View {
         size: SIZE,
         pos: POINT,
         backdrop: Option<&Backdrop>,
-        opacity: u8,
+        face: Face,
     ) -> Result<Self> {
         let Surface::Glass = widget.surface;
         let (panel, radius) = panel_geometry(gfx, size)?;
@@ -570,7 +655,8 @@ impl View {
             glass: None,
             panel,
             radius,
-            opacity: panel_opacity(opacity),
+            opacity: panel_opacity(face.opacity),
+            light: face.light,
             max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
             frames: vec![Frame::default(); n],
             old_frames: vec![Frame::default(); n],
@@ -586,6 +672,7 @@ impl View {
             hover: None,
             pressed: None,
         };
+        view.c.t.set_tone(face.light);
         view.set_backdrop(backdrop);
         Ok(view)
     }
@@ -606,18 +693,24 @@ impl View {
 
     /// Toma el color de Harusaka actual (ver [`set_accent_rgb`]). No repinta.
     pub fn refresh_accent(&self) {
-        unsafe { self.c.t.accent.SetColor(&accent(1.0)) };
+        self.c.t.set_tone(self.light);
     }
 
-    /// Cambia cuánto se ve el panel (de 0 a 100) y rehace su capa de fondo.
+    /// Cambia cuánto se ve el panel y su tono, y rehace su capa de fondo.
     /// No repinta. `false` si ya era ese.
-    pub fn set_opacity(&mut self, opacity: u8, backdrop: Option<&Backdrop>) -> bool {
-        let o = panel_opacity(opacity);
-        if o == self.opacity {
+    pub fn set_face(&mut self, face: Face, backdrop: Option<&Backdrop>) -> bool {
+        let o = panel_opacity(face.opacity);
+        if o == self.opacity && face.light == self.light {
             return false;
         }
-        self.opacity = o;
-        self.set_backdrop(backdrop);
+        if face.light != self.light {
+            self.light = face.light;
+            self.c.t.set_tone(face.light);
+        }
+        if o != self.opacity {
+            self.opacity = o;
+            self.set_backdrop(backdrop);
+        }
         true
     }
 
@@ -677,6 +770,100 @@ impl View {
                 base: line[0].baseline.round(),
             });
         }
+        Ok(true)
+    }
+
+    /// Cambia el texto de una nota (o el de ayuda, si está vacía) en una caja
+    /// del ancho del widget y `h` DIP de alto. Con más de una línea, la
+    /// primera va en negrita, como un título. Lo que no cabe se corta con «…».
+    /// Devuelve `true` si era distinto.
+    pub fn set_note(
+        &mut self,
+        gfx: &Gfx,
+        node: usize,
+        text: &str,
+        placeholder: &str,
+        h: f32,
+    ) -> Result<bool> {
+        let (s, style) = match text.trim_end() {
+            "" => (placeholder, Style::Caption),
+            t => (t, Style::Body),
+        };
+        if self.texts[node]
+            .as_ref()
+            .is_some_and(|t| t.s == s && t.style == style)
+        {
+            return Ok(false);
+        }
+        let (w, h) = (self.max_text_w.floor(), gfx.px(h).round());
+        let mut wide: Vec<u16> = s.encode_utf16().collect();
+        let layout = |wide: &[u16]| -> Result<IDWriteTextLayout> {
+            unsafe {
+                let l = gfx
+                    .dw
+                    .CreateTextLayout(wide, &gfx.formats[style as usize], w, h)?;
+                l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                if let Some(end) = wide.iter().position(|&c| c == u16::from(b'\n')) {
+                    let range = DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: end as u32,
+                    };
+                    l.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, range)?;
+                }
+                Ok(l)
+            }
+        };
+        let mut l = layout(&wide)?;
+        // Las líneas que caben enteras; si hay más, se corta ahí.
+        let mut count = 0;
+        unsafe {
+            // Solo para saber cuántas hay: con el búfer vacío da error.
+            let _ = l.GetLineMetrics(None, &mut count);
+            let mut lines = vec![DWRITE_LINE_METRICS::default(); count as usize];
+            l.GetLineMetrics(Some(&mut lines), &mut count)?;
+            let (mut y, mut chars, mut fit) = (0.0, 0usize, 0usize);
+            for line in &lines {
+                if y + line.height > h && fit > 0 {
+                    break;
+                }
+                y += line.height;
+                chars += line.length as usize;
+                fit += 1;
+            }
+            if fit < lines.len() {
+                wide.truncate(chars);
+                let blank = |c: &u16| matches!(*c, 0x20 | 0x0A | 0x0D | 0x09);
+                while wide.last().is_some_and(blank) {
+                    wide.pop();
+                }
+                wide.push(0x2026);
+                l = layout(&wide)?;
+                // Si «…» no cabe en la última línea, se quita algo más (sin
+                // partir un par sustituto).
+                loop {
+                    let mut now = 0;
+                    let _ = l.GetLineMetrics(None, &mut now);
+                    if now as usize <= fit || wide.len() < 2 {
+                        break;
+                    }
+                    wide.truncate(wide.len() - 2);
+                    if wide.last().is_some_and(|c| (0xD800..0xDC00).contains(c)) {
+                        wide.pop();
+                    }
+                    wide.push(0x2026);
+                    l = layout(&wide)?;
+                }
+            }
+        }
+        self.texts[node] = Some(TextCache {
+            ink: [0.0, 0.0, w, h],
+            s: s.to_owned(),
+            style,
+            layout: l,
+            w,
+            h,
+            base: 0.0,
+        });
         Ok(true)
     }
 
@@ -749,16 +936,25 @@ impl View {
         std::mem::replace(&mut self.enabled[node], on) != on
     }
 
-    /// El botón que se puede pulsar en ese punto de la ventana.
+    /// El botón que se puede pulsar, o la nota, en ese punto de la ventana.
     pub fn button_at(&self, widget: &Widget, x: i32, y: i32) -> Option<usize> {
         let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
         widget.nodes.iter().enumerate().position(|(i, n)| {
             let f = &self.frames[i];
+            if matches!(n, Node::Note { .. }) {
+                return self.note_box(f).contains(x, y);
+            }
             let r = f.w / 2.0;
             matches!(n, Node::Button { .. })
                 && self.enabled[i]
                 && (x - f.x - r).hypot(y - f.y - r) <= r
         })
+    }
+
+    /// La nota y su resalte, en píxeles.
+    fn note_box(&self, f: &Frame) -> Area {
+        let p = (NOTE_PAD * self.radius / RADIUS).round();
+        Area([f.x - p, f.y - p, f.x + f.w + p, f.y + f.h + p])
     }
 
     pub fn hover(&self) -> Option<usize> {
@@ -811,19 +1007,24 @@ impl View {
     }
 
     /// Tinte de una imagen con `color` (`0xRRGGBB` y opacidad), o `None`:
-    /// sin `color`, la imagen sale con sus colores.
-    fn image_tint(&self, ink: Ink) -> Option<(u32, f32)> {
+    /// sin `color`, la imagen sale con sus colores (salvo un icono blanco en
+    /// el panel claro, que toma el color del texto).
+    fn image_tint(&self, ink: Ink, img: &Image) -> Option<(u32, f32)> {
         let rgb = |c: D2D1_COLOR_F| {
             let ch = |v: f32| (v * 255.0).round() as u32;
             ((ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b), c.a)
         };
+        let t = theme(self.light);
         Some(match ink {
+            Ink::Default if self.light && crate::image::is_white(img) => {
+                rgb(t.text[Style::Body as usize])
+            }
             Ink::Default => return None,
-            Ink::Accent => (accent_rgb(), 1.0),
-            Ink::Good => rgb(GOOD),
-            Ink::Warn => rgb(WARN),
-            Ink::Bad => rgb(BAD),
-            Ink::Muted => rgb(STYLES[Style::Caption as usize].color),
+            Ink::Accent => (accent_on(self.light), 1.0),
+            Ink::Good => rgb(t.status[0]),
+            Ink::Warn => rgb(t.status[1]),
+            Ink::Bad => rgb(t.status[2]),
+            Ink::Muted => rgb(t.text[Style::Caption as usize]),
         })
     }
 
@@ -890,6 +1091,11 @@ impl View {
                 None => Frame::default(),
             },
             Node::Input { .. } | Node::List { .. } => Frame::default(),
+            Node::Note { h, .. } => Frame {
+                w: self.max_text_w.floor(),
+                h: gfx.px(*h).round(),
+                ..Default::default()
+            },
             Node::Sparkline { h, .. } => Frame {
                 w: self.max_text_w.floor(),
                 h: gfx.px(*h).round(),
@@ -1009,6 +1215,7 @@ impl View {
         self.frames[i].y = y;
         match &widget.nodes[i] {
             Node::Text { .. }
+            | Node::Note { .. }
             | Node::Bar(_)
             | Node::Ring { .. }
             | Node::Image { .. }
@@ -1067,6 +1274,7 @@ impl View {
         let shape = [f.x, f.y, f.x + f.w, f.y + f.h];
         let [l, t, r, b] = match node {
             Node::Text { .. } => text?,
+            Node::Note { .. } => self.note_box(f).0,
             Node::Bar(_)
             | Node::Image { .. }
             | Node::Button { .. }
@@ -1150,6 +1358,7 @@ impl View {
                         }
                     }
                     Node::Button { .. } => self.draw_button(i, f),
+                    Node::Note { .. } if self.hover == Some(i) => self.draw_note_hover(gfx, f),
                     Node::Calendar { .. } => {
                         if let Some(m) = &self.cals[i]
                             && let Err(e) = self.draw_calendar(gfx, f, m, self.inks[i])
@@ -1173,7 +1382,10 @@ impl View {
                         },
                         &t.layout,
                         self.text_brush(ink, t.style),
-                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        match node {
+                            Node::Note { .. } => D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            _ => D2D1_DRAW_TEXT_OPTIONS_NONE,
+                        },
                     );
                 }
             }
@@ -1204,7 +1416,7 @@ impl View {
             let x = (f.x + (f.w - img.w as f32) / 2.0).round() as i32;
             let y = (f.y + (f.h - img.h as f32) / 2.0).round() as i32;
             let mut own = self
-                .image_tint(self.inks[i])
+                .image_tint(self.inks[i], img)
                 .map(|(rgb, a)| crate::image::tint(img, rgb, a));
             if matches!(widget.nodes[i], Node::Button { .. }) && !self.enabled[i] {
                 own = Some(crate::image::fade(
@@ -1341,6 +1553,28 @@ impl View {
             text(&d.to_string(), Style::Body, at)?;
         }
         Ok(())
+    }
+
+    /// Al pasar el ratón por la nota se aclara un poco: se puede pulsar.
+    fn draw_note_hover(&self, gfx: &Gfx, f: &Frame) {
+        let [left, top, right, bottom] = self.note_box(f).0;
+        let r = NOTE_RADIUS * gfx.scale;
+        let area = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            radiusX: r,
+            radiusY: r,
+        };
+        let track = &self.c.t.track;
+        unsafe {
+            track.SetOpacity(0.45);
+            self.c.t.rt.FillRoundedRectangle(&area, track);
+            track.SetOpacity(1.0);
+        }
     }
 
     /// El círculo de un botón: al pasar el ratón se aclara y, al pulsarlo,
@@ -1536,6 +1770,10 @@ mod tests {
         let gfx = Gfx::new(1.0).unwrap();
         let size = SIZE { cx: 260, cy: 120 };
         let alpha = |opacity: u8| -> (u32, u32) {
+            let face = Face {
+                opacity,
+                light: false,
+            };
             unsafe {
                 let hwnd = CreateWindowExW(
                     WS_EX_LAYERED | WS_EX_TOOLWINDOW,
@@ -1553,7 +1791,7 @@ mod tests {
                 )
                 .unwrap();
                 let mut view =
-                    View::new(&gfx, hwnd, &widget, size, POINT::default(), None, opacity).unwrap();
+                    View::new(&gfx, hwnd, &widget, size, POINT::default(), None, face).unwrap();
                 view.set_text(&gfx, 2, Style::Display, "88:88").unwrap();
                 view.update(&gfx, &widget, &[], true).unwrap();
                 let px = std::slice::from_raw_parts(view.c.bits, (size.cx * size.cy) as usize);
@@ -1599,8 +1837,16 @@ mod tests {
                 None,
             )
             .unwrap();
-            let mut view =
-                View::new(&gfx, hwnd, &widget, size, POINT::default(), None, 100).unwrap();
+            let mut view = View::new(
+                &gfx,
+                hwnd,
+                &widget,
+                size,
+                POINT::default(),
+                None,
+                Face::default(),
+            )
+            .unwrap();
             let cal = widget
                 .nodes
                 .iter()
@@ -1672,8 +1918,16 @@ mod tests {
                 None,
             )
             .unwrap();
-            let mut view =
-                View::new(&gfx, hwnd, &widget, size, POINT::default(), None, 100).unwrap();
+            let mut view = View::new(
+                &gfx,
+                hwnd,
+                &widget,
+                size,
+                POINT::default(),
+                None,
+                Face::default(),
+            )
+            .unwrap();
             view.update(&gfx, &widget, &[], true).unwrap();
             // La caja: de (16, 20) a (56, 60).
             assert_eq!(view.button_at(&widget, 36, 40), None, "no se puede pulsar");
@@ -1697,6 +1951,129 @@ mod tests {
             assert_eq!(look(None, None), (false, rest));
             drop(view);
             let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// El panel claro: el tinte claro, el texto oscuro, y el color de Harusaka
+    /// siempre legible.
+    #[test]
+    fn light_panel() {
+        let widget = crate::widget::load(include_str!("../examples/clock/widget.json")).unwrap();
+        let gfx = Gfx::new(1.0).unwrap();
+        let size = SIZE { cx: 260, cy: 120 };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                size.cx,
+                size.cy,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let dark = Face::default();
+            let light = Face {
+                light: true,
+                ..dark
+            };
+            let mut view =
+                View::new(&gfx, hwnd, &widget, size, POINT::default(), None, dark).unwrap();
+            view.set_text(&gfx, 2, Style::Display, "88:88").unwrap();
+            // El tinte del panel, y cuántos píxeles tienen texto oscuro.
+            let look = |view: &mut View| {
+                view.update(&gfx, &widget, &[], true).unwrap();
+                let px = std::slice::from_raw_parts(view.c.bits, (size.cx * size.cy) as usize);
+                let dark = |p: &&u32| **p >> 24 > 240 && (**p & 0xFF) < 0x40;
+                (
+                    px[(size.cy / 2 * size.cx + 6) as usize] & 0xFF,
+                    px.iter().filter(dark).count(),
+                )
+            };
+            let before = look(&mut view);
+            assert!(before.0 < 40 && before.1 == 0, "{before:?}");
+            assert!(view.set_face(light, None));
+            assert!(!view.set_face(light, None), "sin cambios");
+            let (bg, text) = look(&mut view);
+            assert!(bg > 180 && text > 300, "{bg} {text}");
+            assert!(view.set_face(dark, None));
+            assert_eq!(look(&mut view), before);
+            drop(view);
+            let _ = DestroyWindow(hwnd);
+        }
+        assert_eq!(accent_on(false), accent_rgb());
+        assert!(luminance(accent_on(true)) <= 0.18);
+        assert!(luminance(0xFFFFFF) > 0.99 && luminance(0) == 0.0);
+    }
+
+    /// Una nota larga se corta en la última línea que cabe entera, y un clic
+    /// en ella cuenta como en un botón.
+    #[test]
+    fn long_notes_are_cut() {
+        let widget = crate::widget::load(include_str!("../examples/notes/widget.json")).unwrap();
+        let note = widget
+            .nodes
+            .iter()
+            .position(|n| matches!(n, Node::Note { .. }))
+            .unwrap();
+        for scale in [1.0, 1.5] {
+            let gfx = Gfx::new(scale).unwrap();
+            let size = SIZE {
+                cx: (widget.w * scale) as i32,
+                cy: (widget.h * scale) as i32,
+            };
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    size.cx,
+                    size.cy,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+                let face = Face::default();
+                let mut v =
+                    View::new(&gfx, hwnd, &widget, size, POINT::default(), None, face).unwrap();
+                let long = "Lista\n".to_owned() + &"palabras 🙂 y más ".repeat(400);
+                for text in [
+                    "",
+                    "Pan",
+                    long.as_str(),
+                    &"\n".repeat(500),
+                    &"x".repeat(9000),
+                ] {
+                    v.set_note(&gfx, note, text, "Ayuda", 166.0).unwrap();
+                    assert!(!v.set_note(&gfx, note, text, "Ayuda", 166.0).unwrap());
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    v.texts[note]
+                        .as_ref()
+                        .unwrap()
+                        .layout
+                        .GetMetrics(&mut m)
+                        .unwrap();
+                    assert!(m.height <= gfx.px(166.0), "{} con {}", m.height, text.len());
+                }
+                v.update(&gfx, &widget, &[], true).unwrap();
+                let f = v.frames[note];
+                assert!(f.y + f.h <= size.cy as f32, "cabe en el widget: {f:?}");
+                let mid = size.cx / 2;
+                assert_eq!(v.button_at(&widget, mid, size.cy / 2), Some(note));
+                assert_eq!(v.button_at(&widget, mid, 4), None);
+                drop(v);
+                let _ = DestroyWindow(hwnd);
+            }
         }
     }
 
@@ -1726,8 +2103,16 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                let mut view =
-                    View::new(&gfx, hwnd, &widget, size, POINT::default(), None, 100).unwrap();
+                let mut view = View::new(
+                    &gfx,
+                    hwnd,
+                    &widget,
+                    size,
+                    POINT::default(),
+                    None,
+                    Face::default(),
+                )
+                .unwrap();
                 view.set_value(1, 100.0);
                 view.set_ink(1, ink);
                 view.update(&gfx, &widget, &[], true).unwrap();

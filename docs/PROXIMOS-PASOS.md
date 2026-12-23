@@ -2,7 +2,8 @@
 
 ## Dónde lo dejamos (22-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión publicada:** 0.13.0 («Etiquetas y buscador a tu gusto», 22-12-2026): etiquetas en Studio (#64), tres estilos de buscador, «Sistema» rediseñado y nombres en español. En el catálogo: Sistema 1.2.0, Reloj 1.0.3, Clima 1.1.3 y, por primera vez, el Buscador 1.0.3.
+- **Última versión publicada:** 0.14.0 («Notas y tonos», 22-12-2026): widget de notas, panel claro y «Fondo» en el menú del widget (#66).
+- **Antes, la 0.13.0** («Etiquetas y buscador a tu gusto», 22-12-2026): etiquetas en Studio (#64), tres estilos de buscador, «Sistema» rediseñado y nombres en español. En el catálogo: Sistema 1.2.0, Reloj 1.0.3, Clima 1.1.3 y, por primera vez, el Buscador 1.0.3.
 - **Antes, la 0.12.0** («Botones y música», 22-12-2026): botones en los widgets (#62) y el widget «Música» (`dev.harusaka.music` 1.0.0) en el catálogo.
 - **Antes, la 0.11.0** («Más piezas para tus widgets», 21-12-2026): los arreglos del PR #46, la caché de iconos del buscador (#48) y la ampliación de las clases 1 y 2: colores con nombre y condiciones (#53), imágenes (#54), batería y red (#55), cuadrícula y calendario (#56), gráficas (#57) y música (#59). Instalada en el equipo del usuario (a petición suya). En el catálogo: `dev.harusaka.system` 1.1.0 (con colores) y `dev.harusaka.calendar` 1.0.0.
 - **Aviso de actualización, confirmado** (22-12-2026): con la 0.11.0, «Buscar ahora» le ofreció la 0.12.0 al usuario, que ya la tiene instalada.
@@ -21,8 +22,16 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
   - En la cuadrícula, ← y → eligen solo con el cursor al final del texto; si no, siguen moviendo el cursor.
   - El Buscador entra en el catálogo: sin él, quien ya lo tenía no recibiría el nombre nuevo y perdería el sello «Oficial».
   - «Sistema» pasa de 260 × 200 a 300 × 260: al actualizarlo puede pisar un widget vecino.
+- **Hecho (22-12-2026, 0.14.0): «Notas y tonos».** Widget de notas (`examples/notes`, componente `note`), panel claro u oscuro por copia, y «Fondo» en el menú del widget. Medido, sin coste para quien no lo usa (ver `CLAUDE.md`). Decisiones técnicas:
+  - **Una nota por copia**, en un archivo de texto normal (`nota-<n>.txt`) y no dentro de `escritorio.json`: el usuario puede abrirlas o copiarlas sin Harusaka, y una nota rota no estropea el escritorio.
+  - Está en el escritorio *y* tiene atajo: `action` con `note` no lo convierte en widget de acción.
+  - Se escribe en una ventana con el campo de texto de Windows (`EDIT`), no con uno propio: deshacer, métodos de entrada y accesibilidad ya hechos. Solo existe mientras se escribe.
+  - No perder nunca lo escrito: si la nota no se puede leer, no se abre para no guardar encima; si no se puede guardar, la ventana se queda abierta y dice por qué; quitar el widget conserva los archivos.
+  - Un widget no puede leer la nota: ni plantilla ni fuente la dan.
+  - **El tono lo elige el usuario, no el widget**, y va con el fondo en «Aplicar a todos» y «Sincronizar». El color de Harusaka se oscurece solo sobre el panel claro, y los iconos blancos se tiñen.
 - **Siguiente (plan propuesto, lo elige el usuario):**
-  1. Lo que quede de «Siguiente» y «Sugerencias» (abajo): notas rápidas, la prueba de memoria de 3 h (cuando el usuario deje la PC encendida), la vista previa real del Reloj mundial, «Fondo» en el menú del widget…
+  0. Para la 0.15.0: guardar y compartir el «tema» del escritorio. El inglés, justo antes de darle publicidad.
+  1. Lo que quede de «Siguiente» y «Sugerencias» (abajo): la prueba de memoria de 3 h (cuando el usuario deje la PC encendida), la vista previa real del Reloj mundial…
 
 ## Hecho
 - Prototipo 0: reloj en una ventana con capas, Direct2D por software.
@@ -178,7 +187,7 @@ Harusaka base sigue siendo la idea original: instalas y hay widgets ligeros y se
 
 ## Siguiente (opciones para elegir)
 - **Más widgets** (paso grande A), propuesto en este orden (20-12-2026); el aspecto ya está decidido:
-   1. **Notas rápidas**: widget de acción como el buscador (atajo, campo de texto, guardado en disco). Decisiones del usuario pendientes: el atajo (propuesto Alt+N), una nota o varias, y si además puede quedarse en el escritorio como un pósit.
+   1. **Notas rápidas**: hecho en la 0.14.0 (ver «Dónde lo dejamos»).
    2. ~~Calendario~~: hecho con la ampliación (arriba). Los eventos (Outlook, Google) necesitan cuentas e internet: más adelante.
    3. **Música que suena**: canción, artista y estado, hechos (proveedor `media`; WinRT sin coste de memoria privada, ver `CLAUDE.md`). **Faltan los botones** (pausa, siguiente): necesitan que los widgets de escritorio se puedan pulsar, algo nuevo en el motor.
 - **Vista previa real del Reloj mundial:** la `preview.png` de `examples/world-clock` y de `dev.harusaka.world-clock` en el catálogo es la misma imagen que la del reloj (comprobado el 21-12-2026: mismo archivo). Hace falta una captura del widget con varias ciudades, recortada con `redondear-vista-previa.ps1`, y subir su `version` en el catálogo. Los widgets están pegados al fondo (Harusaka los devuelve abajo aunque otro programa los ponga delante), así que la captura se saca con el escritorio a la vista: Win + D y Win + Mayús + S. Lo hace el usuario, para no mover sus ventanas sin que esté.
@@ -188,8 +197,8 @@ Harusaka base sigue siendo la idea original: instalas y hay widgets ligeros y se
 
 ## Sugerencias (sin decidir)
 Ideas de Claude para proponer al usuario (21-12-2026):
-- **«Fondo» en el menú del widget** (clic derecho): un submenú con 100, 75, 50, 25 y 0 %, para cambiarlo sin abrir Studio. Reutiliza la orden de la transparencia.
-- **Panel claro** por copia («Tono: oscuro / claro»): sobre fondos de escritorio claros, un panel blanco translúcido con texto oscuro se lee mejor que el oscuro casi transparente. Es otra superficie del dibujo, sin coste en reposo.
+- **«Fondo» en el menú del widget** (clic derecho): hecho en la 0.14.0.
+- **Panel claro** por copia: hecho en la 0.14.0.
 - **El escritorio en miniatura de Studio** con el fondo real del escritorio (hoy un degradado) y cada widget con su fondo y su color, para ver el resultado sin mirar el escritorio.
 - **Exportar e importar el escritorio** (copias, posiciones, fondos, color): para pasar la configuración a otro equipo o compartir un «tema» junto con los widgets.
 - En Studio: botón «Usar mi ubicación» para el clima (servicio de ubicación de Windows, con su permiso; nunca adivinarla por la IP) y peso aproximado de cada widget en Instalados.

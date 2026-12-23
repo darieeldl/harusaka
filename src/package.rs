@@ -347,7 +347,7 @@ fn check(pkg: &Path) -> Result<serde_json::Value, String> {
         "license": w.license,
         "homepage": w.homepage,
         "size": { "w": w.w, "h": w.h },
-        "action": w.action.is_some(),
+        "action": !w.on_desktop(),
         "network": w.network,
     }))
 }

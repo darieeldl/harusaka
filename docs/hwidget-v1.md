@@ -104,8 +104,10 @@ esté vacía) no la toca.
   `bloqueado` (opcional, `false` si falta) impide moverlos arrastrando. `fondo`
   (opcional, en cada copia, de 0 a 100; 100 si falta) es cuánto se ve el panel
   de esa copia: el tinte, el borde y el fondo desenfocado; el contenido se pinta
-  siempre entero. `fondo_igual` (opcional) hace que cambiarlo en una copia lo
-  cambie en todas. `color` (opcional, `"#RRGGBB"`) es el color de
+  siempre entero. `tono` (opcional, en cada copia: `"oscuro"`, el de por
+  defecto, o `"claro"`) es el tema de su panel (§5). `fondo_igual` (opcional)
+  hace que cambiar el fondo o el tono en una copia los cambie en todas. `nota`
+  (en las copias de un widget con `note`, §3) es el número de su nota. `color` (opcional, `"#RRGGBB"`) es el color de
   Harusaka, el de barras y anillos; sin él, Sakura (`#E0709A`). Un widget sin ninguna copia es uno recién instalado y
   recibe una al final; las
   copias de un widget que ya no está se descartan; las de uno que no se pudo
@@ -127,6 +129,8 @@ esté vacía) no la toca.
     copia» (en gris si es la única) y «Quitar widget…», que quita el widget
     con todas sus copias: pide confirmación (diciendo cuántas copias
     desaparecen) y borra su carpeta. Los widgets de acción no tienen copias.
+  - «**Fondo**» (en ese menú): panel oscuro o claro, cuánto se ve (entero,
+    75, 50 o 25 %, o sin fondo) e «Igual en todos los widgets».
   - «**Bloquear posición**» (en ese menú y en el de la bandeja) deja todos
     los widgets quietos: arrastrar no los mueve, y el clic derecho sigue
     abriendo el menú.
@@ -170,12 +174,12 @@ esté vacía) no la toca.
 | `license`     | texto   | no          | Licencia del widget, hasta 64 caracteres; mejor su identificador SPDX (`MIT`, `Apache-2.0`, `CC-BY-4.0`). |
 | `homepage`    | texto   | no          | Página del widget: `https://`, hasta 512 caracteres. La galería la ofrece como enlace. |
 | `size`        | objeto  | sí          | `{ "w": …, "h": … }` en píxeles lógicos (96 ppp); el motor escala según los ppp del monitor. |
-| `surface`     | texto   | no          | Fondo del widget. Solo `glass` (por defecto): panel oscuro translúcido con esquinas redondeadas y borde sutil, con el fondo de escritorio desenfocado detrás. |
+| `surface`     | texto   | no          | Fondo del widget. Solo `glass` (por defecto): panel translúcido con esquinas redondeadas y borde sutil, con el fondo de escritorio desenfocado detrás. Oscuro o claro (desde Harusaka 0.14.0): lo elige el usuario en cada copia, no el widget. |
 | `permissions` | objeto  | no          | Ver §6. Sin esta clave, el widget no tiene acceso a red. |
 | `data`        | objeto  | no          | Fuentes de datos con nombre (§4). |
 | `settings`    | objeto  | no          | Lo que cada copia puede ajustar, como la ciudad o las unidades (§4.2). |
 | `ui`          | nodo    | sí          | Raíz del árbol de componentes (§3). |
-| `action`      | objeto  | no          | Lo convierte en **widget de acción** (§3.1): no va en el escritorio, sino que aparece encima con un atajo. |
+| `action`      | objeto  | no          | Lo convierte en **widget de acción** (§3.1): no va en el escritorio, sino que aparece encima con un atajo. Con un `note` (§3) sí va en el escritorio, y el atajo abre la nota. |
 
 Los textos que se enseñan (`name`, `description`, `author`, `license`) no
 pueden estar vacíos ni llevar saltos de línea u otros caracteres de control.
@@ -207,6 +211,7 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 | `sparkline` | hoja        | Gráfica de línea de ancho completo con los últimos valores de un campo de `system`. Desde Harusaka 0.11.0. |
 | `calendar`  | hoja        | El mes de una fuente `time` (`source`), de ancho completo, con hoy marcado. Desde Harusaka 0.11.0. |
 | `button`    | hoja        | Botón redondo con un icono de `assets/` (`icon`) que envía una orden a la música (`do`). Desde Harusaka 0.12.0. |
+| `note`      | hoja        | Una nota que escribe el usuario, de ancho completo y alto `h`. Desde Harusaka 0.14.0. |
 | `input`     | hoja        | Campo de texto; solo en widgets de acción (§3.1). |
 | `list`      | hoja        | Los resultados de una fuente `apps`; solo en widgets de acción (§3.1). |
 
@@ -357,6 +362,44 @@ de que el componente es desconocido y pide actualizar Harusaka).
   `every` de `1m` basta. El mes y el año, como título, van en un `text` con
   `{{hoy.month_name}}` y `{{hoy.year}}`.
 
+### `note`
+
+Desde Harusaka 0.14.0 (un añadido al formato 1, §8). Texto que escribe el
+usuario, guardado solo en su equipo. Ejemplo completo: `examples/notes`.
+
+```json
+"action": { "hotkey": "Alt+N" },
+"ui": {
+  "type": "column",
+  "children": [
+    { "type": "text", "value": "Nota", "style": "caption", "color": "accent" },
+    { "type": "note", "h": 166, "placeholder": "Haz clic para escribir" }
+  ]
+}
+```
+
+- `h` (obligatorio, 40–1200): alto en píxeles lógicos. Ocupa todo el ancho,
+  así que no puede ir dentro de `row`. Uno por widget como mucho.
+- `placeholder` (opcional, hasta 120 caracteres): lo que se ve en una nota
+  vacía, atenuado.
+- Se dibuja con el estilo `body`; si tiene varias líneas, la primera va en
+  seminegrita, como título. Lo que no cabe se corta con «…» y se lee entero al
+  abrirla. No admite `color`.
+- **Un clic** la abre en una ventana para escribir, encima del widget. Se
+  guarda sola (poco después de dejar de escribir y al cerrar), y se cierra con
+  Esc o al hacer clic fuera. Ctrl+Tab pasa a la nota siguiente. Hasta 10.000
+  caracteres, sin formato.
+- `action` es opcional: su `hotkey` (§3.1) abre la última nota que se
+  escribió, en el centro de la pantalla, y al repetirlo la cierra. `web` no
+  vale aquí.
+- **Cada copia es una nota distinta.** Se guardan como texto normal (UTF-8) en
+  la carpeta de widgets, junto a `escritorio.json`: `nota-1.txt`,
+  `nota-2.txt`… Quitar una copia con texto pregunta antes y borra su archivo.
+  Al quitar el widget entero, los archivos se quedan: si se vuelve a instalar,
+  sus copias los recuperan.
+- El widget **no puede leer** lo escrito: no hay ninguna plantilla ni fuente
+  que lo dé, así que no puede acabar en una `url` de `http-json`.
+
 ### `color`: colores con nombre y condiciones
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
@@ -395,6 +438,8 @@ ignora y dibuja el widget con sus colores de siempre). Vale en `text`, `bar`,
 - Solo se repinta lo que cambia de color, cuando cambia el campo que mira.
 
 ### 3.1 Widgets de acción: `action`, `input` y `list`
+
+(Un widget con `note` y `action` no es un widget de acción: ver `note` en §3.)
 
 Un widget con `action` no se coloca en el escritorio: no existe hasta que el
 usuario pulsa su atajo. Entonces aparece encima de todo, centrado en el
@@ -643,13 +688,18 @@ sí y con Windows, y el usuario puede cambiar el tema de una vez.
 
 Los colores de `color` (§3) también los pone el tema:
 
-| Color    | Significa               | Tema por defecto |
-|----------|-------------------------|------------------|
-| `accent` | Lo destacado            | El color de Harusaka del usuario (por defecto Sakura, `#E0709A`) |
-| `good`   | Bien, en orden          | `#4FC9A4` |
-| `warn`   | Atención                | `#E9B44C` |
-| `bad`    | Mal, urgente            | `#F2665E` |
-| `muted`  | Secundario, apagado     | El de `caption` |
+| Color    | Significa               | Panel oscuro (por defecto) | Panel claro |
+|----------|-------------------------|------------------|------------------|
+| `accent` | Lo destacado            | El color de Harusaka del usuario (por defecto Sakura, `#E0709A`) | El mismo, oscurecido hasta que se lea sobre blanco |
+| `good`   | Bien, en orden          | `#4FC9A4` | `#14795A` |
+| `warn`   | Atención                | `#E9B44C` | `#8F5B00` |
+| `bad`    | Mal, urgente            | `#F2665E` | `#BF3029` |
+| `muted`  | Secundario, apagado     | El de `caption` | El de `caption` |
+
+El **tono** del panel, oscuro o claro, lo elige el usuario en cada copia (menú
+del widget > «Fondo», o Harusaka Studio). El widget no tiene que hacer nada: el
+texto pasa a oscuro. Un PNG blanco con transparencia (un icono) se ve también en
+oscuro; las demás imágenes, tal cual.
 
 Sin `style`, un `text` usa `body`.
 
@@ -695,6 +745,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px |
 | `size` de `button`                  | 24–96 px lógicos |
 | `columns` de `grid`                 | 1–12 |
+| `note`                              | una por widget; `h` 40–1200 px lógicos; `placeholder` de 120 caracteres; 10.000 caracteres escritos |
 | `sparkline`                         | `points` 10–120; `h` 16–128 px lógicos |
 | Widgets cargados a la vez           | 32 (los siguientes se avisan y no se cargan) |
 | Copias en el escritorio (ventanas)  | 32 en total; «Añadir otra copia» se desactiva al llegar |
@@ -747,8 +798,7 @@ añadido (§8), y cambiar antes de llegar:
   `sparkline` de otras fuentes (la de `system` ya está, §3) y `heatmap`
   (cuadrícula de intensidades).
 - Superficies: `solid` (panel opaco) y `none` (sin panel).
-- Ajustes en los widgets de acción, y otros widgets de acción (notas
-  rápidas).
+- Ajustes en los widgets de acción, y otros widgets de acción.
 - Más acciones para `button`.
 - Textos traducidos según el idioma de Windows.
 

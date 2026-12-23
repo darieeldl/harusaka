@@ -220,4 +220,11 @@ Estilos del buscador (`buscador` en `escritorio.json`: lista, cuadrícula con ic
 - Sin medir: el buscador abierto en cuadrícula (los iconos de 40 px son 6,4 KB cada uno, y se ven 10 como mucho).
 - Binario: 1.061.376 B (+9 KB). Sin dependencias ni características nuevas.
 
+Notas y tonos (componente `note` con su editor, panel claro u oscuro por copia, «Fondo» en el menú del widget; ejemplo `examples/notes`), build release, 96 ppp, Windows 11, 22-12-2026. Tanda alterna main (`df7df76`) / rama, con una copia de los widgets del usuario (ninguno con notas), conjunto de trabajo privado a los 60 s:
+- main: 8.364 y 7.616 KB; rama: 7.600 y 7.692 KB. Los mismos 46 módulos. **Sin coste.** CPU (segundos 5 a 60): main 2,46 y 2,13 M ciclos/s; rama 2,33 y 2,42 M.
+- La rama con el widget de notas además, y todos los paneles en claro (una sola tanda): 8.692 KB, 46 módulos (+1,0 MB sobre la media de la rama; un widget más con glass son unos 0,5, ver el P4, y el resto está sin separar: puede ser oscilación, main dio 8.364 en una tanda). CPU: 2,21 M ciclos/s, sin cambio: una nota no se repinta sola.
+- El editor (otra tanda, una sola vez; a los 30 s y no a los 60): 8.656 KB antes de abrirlo, 8.372 KB abierto y 8.532 KB tras 5 usos, sin quedar su ventana. No se ve coste en el conjunto de trabajo; quedan cargadas 4 bibliotecas más (46 → 50 módulos).
+- Binario: 1.095.680 B (+34 KB). Sin dependencias nuevas.
+- Lección: `PrintWindow` sobre el editor da a veces el campo de texto vacío aunque en pantalla se vea. Para comprobarlo, copiar de la pantalla el rectángulo de la ventana.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

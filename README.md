@@ -46,7 +46,10 @@ Necesita Windows 11 (64 bits).
 ## Usar
 
 - **Mover un widget:** arrástralo. Clic derecho para sus opciones (ajustes,
-  otra copia, quitarlo, bloquear la posición).
+  fondo claro u oscuro y su transparencia, otra copia, quitarlo, bloquear la
+  posición).
+- **Notas** (se instala desde «Explorar», en Studio): apunta algo con un clic o con `Alt+N`; se guarda solo, en un
+  archivo de texto de tu equipo.
 - **Buscador:** `Alt+Espacio` abre apps o busca en la web. El atajo se cambia
   en Harusaka Studio.
 - **Harusaka Studio** (en el menú Inicio o en el icono de la bandeja): la

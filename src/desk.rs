@@ -23,8 +23,12 @@
 //! de Harusaka (ver `update`).
 //! `fondo` (opcional, en cada copia): cuánto se ve el panel del widget, de 0
 //! (solo el contenido) a 100 (el panel entero, como sin el ajuste).
-//! `fondo_igual` (opcional): `true` si cambiar el fondo de una copia lo cambia
-//! en todas («Sincronizar» en Studio).
+//! `tono` (opcional, en cada copia): `"claro"` para el panel claro con el texto
+//! oscuro; sin él, el oscuro de siempre.
+//! `fondo_igual` (opcional): `true` si cambiar el fondo (o el tono) de una copia
+//! lo cambia en todas («Sincronizar» en Studio).
+//! `nota` (opcional, en las copias de un widget de notas): el número de su nota,
+//! que se guarda en `nota-<número>.txt`, en esta misma carpeta (ver `note`).
 //! `color` (opcional): el color de Harusaka, `"#RRGGBB"` (ver `view::accent`);
 //! sin él, el de por defecto.
 //! `buscador` (opcional): el estilo del buscador, `"cuadricula"` o `"mixto"`
@@ -128,6 +132,39 @@ const MAX_FILE_BYTES: u64 = 64 * 1024;
 /// El panel entero: el valor de `fondo` si no está.
 pub const OPAQUE: u8 = 100;
 
+/// El aspecto del panel de una copia: lo que cambia en todas a la vez con
+/// «Sincronizar».
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Face {
+    /// Cuánto se ve el panel (`"fondo"`), de 0 a [`OPAQUE`].
+    pub opacity: u8,
+    /// Panel claro con el texto oscuro (`"tono": "claro"`).
+    pub light: bool,
+}
+
+impl Default for Face {
+    fn default() -> Self {
+        Self {
+            opacity: OPAQUE,
+            light: false,
+        }
+    }
+}
+
+/// Un tono, por su nombre en `escritorio.json` y en las órdenes de Studio:
+/// `true` si es el claro.
+pub fn parse_tone(s: &str) -> Option<bool> {
+    match s {
+        "claro" => Some(true),
+        "oscuro" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn tone_name(light: bool) -> &'static str {
+    if light { "claro" } else { "oscuro" }
+}
+
 /// Una copia de un widget en el escritorio.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Placement {
@@ -138,8 +175,9 @@ pub struct Placement {
     /// Sus ajustes (`"ajustes"`), tal como están guardados: se validan al
     /// usarlos (ver `settings`). Vacío: los de por defecto.
     pub settings: Map<String, Value>,
-    /// Cuánto se ve el panel (`"fondo"`), de 0 a [`OPAQUE`].
-    pub opacity: u8,
+    pub face: Face,
+    /// El número de su nota (`"nota"`), si es un widget de notas.
+    pub note: Option<u32>,
 }
 
 /// Un valor de `fondo` leído de un archivo o de Studio: de 0 a [`OPAQUE`].
@@ -191,7 +229,19 @@ fn parse(src: &str) -> Result<Saved, String> {
                 widget: widget.to_owned(),
                 pos,
                 settings,
-                opacity: c.get("fondo").and_then(opacity).unwrap_or(OPAQUE),
+                face: Face {
+                    opacity: c.get("fondo").and_then(opacity).unwrap_or(OPAQUE),
+                    light: c
+                        .get("tono")
+                        .and_then(Value::as_str)
+                        .and_then(parse_tone)
+                        .unwrap_or(false),
+                },
+                note: c
+                    .get("nota")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|&n| n > 0),
             })
         })
         .take(MAX_WIDGETS)
@@ -252,14 +302,20 @@ pub fn write(
             if !c.settings.is_empty() {
                 o["ajustes"] = Value::Object(c.settings.clone());
             }
-            if c.opacity != OPAQUE {
-                o["fondo"] = json!(c.opacity);
+            if c.face.opacity != OPAQUE {
+                o["fondo"] = json!(c.face.opacity);
+            }
+            if c.face.light {
+                o["tono"] = json!(tone_name(true));
+            }
+            if let Some(n) = c.note {
+                o["nota"] = json!(n);
             }
             o
         })
         .collect();
-    // `bloqueado`, `atajos`, `versiones`, `fondo`, `fondo_igual`, `color`
-    // y `buscador` solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
+    // `bloqueado`, `atajos`, `versiones`, `fondo`, `tono`, `fondo_igual`,
+    // `color` y `buscador` solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if prefs.locked {
         doc["bloqueado"] = json!(true);
@@ -306,7 +362,8 @@ pub fn plan(saved: Option<&[Placement]>, widgets: &[&str]) -> Vec<Placement> {
                 widget: (*w).to_owned(),
                 pos: None,
                 settings: Map::new(),
-                opacity: OPAQUE,
+                face: Face::default(),
+                note: None,
             });
         }
     }
@@ -314,16 +371,16 @@ pub fn plan(saved: Option<&[Placement]>, widgets: &[&str]) -> Vec<Placement> {
     out
 }
 
-/// Con «Sincronizar» (`fondo_igual`): todas las copias con el fondo de la
-/// primera. Hace falta tras [`plan`], que da el panel entero a las copias de
+/// Con «Sincronizar» (`fondo_igual`): todas las copias con el fondo y el tono de
+/// la primera. Hace falta tras [`plan`], que da el panel de siempre a las copias de
 /// widgets recién instalados. `true` si cambió alguna.
-pub fn even_opacity(copies: &mut [Placement]) -> bool {
-    let Some(first) = copies.first().map(|c| c.opacity) else {
+pub fn even_faces(copies: &mut [Placement]) -> bool {
+    let Some(first) = copies.first().map(|c| c.face) else {
         return false;
     };
     let mut changed = false;
-    for c in copies.iter_mut().filter(|c| c.opacity != first) {
-        c.opacity = first;
+    for c in copies.iter_mut().filter(|c| c.face != first) {
+        c.face = first;
         changed = true;
     }
     changed
@@ -388,7 +445,8 @@ mod tests {
             widget: widget.into(),
             pos,
             settings: Map::new(),
-            opacity: OPAQUE,
+            face: Face::default(),
+            note: None,
         }
     }
 
@@ -498,13 +556,16 @@ mod tests {
     #[test]
     fn new_copies_follow_synced_opacity() {
         let mut clock = p("clock", Some((1, 2)));
-        clock.opacity = 40;
+        clock.face = Face {
+            opacity: 40,
+            light: true,
+        };
         let mut desk = plan(Some(&[clock]), &["clock", "nuevo"]);
-        assert_eq!(desk[1].opacity, OPAQUE);
-        assert!(even_opacity(&mut desk));
-        assert_eq!(desk[1].opacity, 40);
-        assert!(!even_opacity(&mut desk));
-        assert!(!even_opacity(&mut []));
+        assert_eq!(desk[1].face, Face::default());
+        assert!(even_faces(&mut desk));
+        assert_eq!(desk[1].face, desk[0].face);
+        assert!(!even_faces(&mut desk));
+        assert!(!even_faces(&mut []));
     }
 
     #[test]
@@ -526,6 +587,25 @@ mod tests {
     }
 
     #[test]
+    fn reads_tones_and_notes() {
+        let saved = parse(
+            r#"{"copias": [
+                {"widget": "a", "tono": "claro", "nota": 3}, {"widget": "b", "tono": "oscuro", "nota": 0},
+                {"widget": "c", "tono": "verde", "nota": -1}, {"widget": "d", "tono": 1, "nota": "2"},
+                {"widget": "e", "nota": 99999999999}
+            ]}"#,
+        )
+        .unwrap();
+        let got: Vec<(bool, Option<u32>)> = saved
+            .copies
+            .iter()
+            .map(|c| (c.face.light, c.note))
+            .collect();
+        assert_eq!(got[0], (true, Some(3)));
+        assert!(got[1..].iter().all(|g| *g == (false, None)), "{got:?}");
+    }
+
+    #[test]
     fn reads_opacity() {
         let saved = parse(
             r#"{"fondo_igual": true, "copias": [
@@ -536,7 +616,7 @@ mod tests {
             ]}"#,
         )
         .unwrap();
-        let got: Vec<u8> = saved.copies.iter().map(|c| c.opacity).collect();
+        let got: Vec<u8> = saved.copies.iter().map(|c| c.face.opacity).collect();
         assert_eq!(got, [0, 60, 100, 100, 100, 100, 100]);
         assert!(saved.same_opacity);
         assert!(!parse(r#"{"copias": []}"#).unwrap().same_opacity);
@@ -554,9 +634,11 @@ mod tests {
         )
         .unwrap();
         let mut clock = p("clock", Some((-5, 7)));
-        clock.opacity = 0;
+        clock.face.opacity = 0;
+        clock.face.light = true;
         let mut system = p("system", None);
-        system.opacity = 45;
+        system.face.opacity = 45;
+        system.note = Some(7);
         let copies = vec![clock, system, weather];
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
@@ -583,14 +665,14 @@ mod tests {
             assert_eq!(saved.color, on.then_some(0x4DB2EC));
             assert_eq!(saved.search_look, prefs.search_look);
         }
-        // Con el panel entero, `fondo` no se escribe.
+        // Lo que está como siempre no se escribe.
         let prefs = Prefs {
             color: crate::view::DEFAULT_ACCENT,
             ..Prefs::default()
         };
         write(&path, &[p("clock", None)], &Map::new(), 1.0, prefs).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for key in ["fondo", "color", "buscador"] {
+        for key in ["fondo", "tono", "nota", "color", "buscador"] {
             assert!(!text.contains(key), "{text}");
         }
         std::fs::remove_dir_all(&dir).unwrap();

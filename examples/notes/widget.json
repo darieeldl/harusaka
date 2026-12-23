@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "dev.harusaka.notes",
+  "name": "Notas",
+  "version": "1.0.0",
+  "description": "Una nota siempre a la vista. Haz clic, o pulsa Alt+N, para escribir: se guarda sola. Añade más copias para tener más notas.",
+  "author": "Harusaka",
+  "license": "Apache-2.0",
+  "size": { "w": 260, "h": 220 },
+  "surface": "glass",
+  "action": { "hotkey": "Alt+N" },
+  "ui": {
+    "type": "column",
+    "children": [
+      { "type": "text", "value": "Nota", "style": "caption", "color": "accent" },
+      { "type": "note", "h": 166, "placeholder": "Haz clic para escribir" }
+    ]
+  }
+}

@@ -37,6 +37,7 @@ mod jsonpos;
 mod library;
 mod media;
 mod net;
+mod note;
 mod package;
 mod place;
 mod sched;
@@ -97,7 +98,7 @@ const DPI_MSG: u32 = WM_APP + 8;
 /// Terminó el proceso hijo que busca versiones nuevas: `wParam` dice cómo
 /// (ver `update`).
 const UPDATE_MSG: u32 = WM_APP + 9;
-// `WM_APP + 10` es `media::MSG`.
+// `WM_APP + 10` es `media::MSG`, y `WM_APP + 11`, `note::MSG`.
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -291,6 +292,8 @@ fn run(dir: PathBuf) -> Result<()> {
             }
         }
 
+        note::register(instance.into())?;
+
         // De nivel superior pero nunca visible. No es de solo mensajes porque
         // esas no reciben las difusiones (`TaskbarCreated`, cambios de hora y
         // de formato regional).
@@ -475,6 +478,15 @@ fn studio_commands() {
                     a.set_opacity(copy, &widget, value, all);
                     CopyAction::None
                 }
+                Command::Tone {
+                    copy,
+                    widget,
+                    light,
+                    all,
+                } => {
+                    a.set_tone(copy, &widget, light, all);
+                    CopyAction::None
+                }
                 Command::Color(rgb) => {
                     a.set_color(rgb);
                     CopyAction::None
@@ -512,6 +524,8 @@ fn studio_commands() {
                 }
                 reload_after = true;
             }
+            // Esta pregunta la hace Harusaka: Studio no sabe si tiene texto.
+            Some(CopyAction::RemoveNote { copy, id }) => reload_after |= remove_note(copy, id),
             _ => {}
         }
     }
@@ -646,6 +660,11 @@ fn copy_command(cmd: u32, copy: usize) {
     match action {
         Some(CopyAction::Reload) => reload(),
         Some(CopyAction::Uninstall(r)) => uninstall(&r),
+        Some(CopyAction::RemoveNote { copy, id }) => {
+            if remove_note(copy, id) {
+                reload();
+            }
+        }
         Some(CopyAction::PickPlace {
             widget,
             copy,
@@ -662,13 +681,41 @@ fn copy_command(cmd: u32, copy: usize) {
     }
 }
 
+/// Pide confirmación y quita una copia con su nota. `true` si la quitó (falta
+/// recargar).
+fn remove_note(copy: usize, id: u32) -> bool {
+    if !confirm("¿Quitar esta nota?\n\nSe borrará lo que tiene escrito.") {
+        return false;
+    }
+    let res = APP.with(|a| {
+        let mut a = a.try_borrow_mut().ok()?;
+        Some(a.as_mut()?.remove_note(copy, id))
+    });
+    match res {
+        Some(Ok(done)) => done,
+        Some(Err(e)) => {
+            warn(&format!("No se pudo borrar la nota.\n\n{e}"));
+            false
+        }
+        None => false,
+    }
+}
+
+/// Abre el editor de una nota (fuera del préstamo de la `App`).
+fn open_note(o: note::Open) {
+    if let Err(e) = note::open(o) {
+        warn(&format!("No se pudo abrir la nota.\n\n{e}"));
+    }
+}
+
 /// Pide confirmación, borra la carpeta del widget y recarga.
 fn uninstall(r: &app::Removable) {
     let folder = &r.folder;
     let msg = format!(
-        "¿Quitar el widget «{}»?{}\n\nSe borrará su carpeta:\n{}",
+        "¿Quitar el widget «{}»?{}{}\n\nSe borrará su carpeta:\n{}",
         r.name,
         copies_note(r.copies),
+        if r.notes { NOTES_KEPT } else { "" },
         folder.display()
     );
     if confirm(&msg) {
@@ -678,6 +725,9 @@ fn uninstall(r: &app::Removable) {
         reload();
     }
 }
+
+/// Al quitar el widget de notas, los textos se quedan (ver `note::adopt`).
+const NOTES_KEPT: &str = " Lo que has escrito se guarda: vuelve si instalas el widget otra vez.";
 
 /// Aviso de cuántas copias desaparecen al quitar un widget (nada si es una o
 /// ninguna).
@@ -872,6 +922,12 @@ fn pointer(hwnd: HWND, p: Pointer) {
     unsafe {
         match out.unwrap_or(Pointed::Nothing) {
             Pointed::Nothing => {}
+            Pointed::Note => {
+                let open = APP.with(|a| a.try_borrow_mut().ok()?.as_mut()?.open_note(hwnd));
+                if let Some(o) = open {
+                    open_note(o);
+                }
+            }
             Pointed::Track => {
                 let mut t = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1088,11 +1144,23 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             // Atajo de un widget de acción: abre su ventana o cierra la abierta.
             WM_HOTKEY => {
                 let id = wp.0;
-                let closed = APP.with(|a| {
+                let was_open = note::is_open();
+                let res = APP.with(|a| {
                     let mut a = a.try_borrow_mut().ok()?;
-                    a.as_mut()?.hotkey(id).ok().flatten()
+                    a.as_mut()?.hotkey(id).ok()
                 });
-                drop(closed); // fuera del préstamo
+                // Fuera del préstamo.
+                if let Some((closed, open)) = res {
+                    drop(closed);
+                    match open {
+                        // El mismo atajo cierra la nota abierta.
+                        Some(_) if was_open => {
+                            note::close();
+                        }
+                        Some(o) => open_note(o),
+                        None => {}
+                    }
+                }
                 LRESULT(0)
             }
             // Cambió la ventana activa: entra o sale del modo juego.
@@ -1237,6 +1305,10 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 with_app(App::net_ready);
                 LRESULT(0)
             }
+            note::MSG => {
+                with_app(|a| a.note_changed(wp.0 as u32));
+                LRESULT(0)
+            }
             media::MSG => {
                 // Antes de releer: un aviso que llegue durante la lectura
                 // deja otro mensaje.
@@ -1298,6 +1370,8 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                 LRESULT(0)
             }
             WM_DESTROY => {
+                // Guarda la nota que se esté escribiendo.
+                note::close();
                 PostQuitMessage(0);
                 LRESULT(0)
             }
