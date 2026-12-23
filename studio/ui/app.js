@@ -515,12 +515,13 @@ function renderDesk() {
     if (cx < screen.x || cy < screen.y || cx > screen.x + screen.w || cy > screen.y + screen.h) continue;
     const isSel = selected && selected.copy === c.copy && selected.widget === c.widget;
     const mini = el("div", {
-      class: "mini" + (c.tone === "claro" ? " light" : "") + (isSel ? " selected" : ""),
+      class: "mini" + (c.tone === "claro" ? " light" : "") + (c.panel ? " solid" : "") + (isSel ? " selected" : ""),
       role: "button",
       tabindex: "0",
       "aria-label": w.name,
       "aria-pressed": isSel ? "true" : "false",
     }, preview(w));
+    if (c.panel) mini.style.backgroundColor = c.panel;
     mini.style.left = (c.x - screen.x) / screen.w * 100 + "%";
     mini.style.top = (c.y - screen.y) / screen.h * 100 + "%";
     mini.style.width = c.w / screen.w * 100 + "%";
@@ -695,6 +696,40 @@ window.addEventListener("pointerup", () => { sliding = false; }, true);
 let opacityTimer = null;
 let opacityLast = 0;
 
+// Gama del color liso del panel. El texto claro u oscuro lo decide Harusaka.
+const PANELS = [
+  ["#1B1D22", "Carbón"], ["#1F2A44", "Noche"], ["#3B2340", "Ciruela"], ["#4A1F2E", "Vino"],
+  ["#1F3A32", "Bosque"], ["#F3EBDD", "Crema"], ["#F6D3DF", "Cerezo"], ["#CFE3F5", "Cielo"],
+];
+// El último color liso de cada copia, para volver a él desde el cristal.
+const lastPanel = new Map();
+
+function panelSwatches(c) {
+  const choose = (hex) => {
+    if (hex.toUpperCase() !== c.panel) send({ cmd: "panel", copy: c.copy, widget: c.widget, value: hex.toUpperCase() });
+  };
+  const custom = !PANELS.some(([hex]) => hex === c.panel);
+  const picker = el("input", {
+    type: "color", class: "sr", value: c.panel.toLowerCase(), tabindex: "-1", "aria-label": "Color del panel",
+    // Sin el foco: con él, el panel de Studio no se vuelve a pintar.
+    onchange: (e) => { const v = e.target.value; e.target.blur(); choose(v); },
+  });
+  return el("div", { class: "swatches panels", role: "group", "aria-label": "Color del panel" },
+    ...PANELS.map(([hex, name], i) => {
+      const b = el("button", {
+        id: `panel-${i}`, class: "swatch", title: name, "aria-label": name,
+        "aria-pressed": hex === c.panel ? "true" : "false", onclick: () => choose(hex),
+      });
+      b.style.setProperty("--c", hex);
+      return b;
+    }),
+    el("button", {
+      id: "panel-custom", class: "swatch any", title: custom ? `Personalizado: ${c.panel}` : "Personalizado…",
+      "aria-label": "Color personalizado", "aria-pressed": custom ? "true" : "false", onclick: () => picker.click(),
+    }),
+    picker);
+}
+
 function opacityField(c) {
   const copies = state.copies.length;
   const value = c.opacity ?? 100;
@@ -727,16 +762,25 @@ function opacityField(c) {
   });
   const help = state.same_opacity
     ? "Igual en todos los widgets: al cambiarlo aquí, cambia en todos."
-    : "El claro va mejor con fondos de escritorio claros. La barra es la transparencia: el contenido se ve siempre nítido.";
-  const tone = c.tone ?? "oscuro";
-  const tones = el("div", { class: "segmented", role: "group", "aria-label": "Tono del widget" },
-    ...[["oscuro", "Oscuro"], ["claro", "Claro"]].map(([id, text]) => el("button", {
-      text, "aria-pressed": id === tone ? "true" : "false",
-      onclick: () => { if (id !== tone) send({ cmd: "tone", copy: c.copy, widget: c.widget, value: id }); },
-    })));
+    : c.panel
+      ? "Color liso, sin cristal. La barra es la transparencia: al bajarla, se ve el escritorio detrás."
+      : "El claro va mejor con fondos de escritorio claros. La barra es la transparencia: el contenido se ve siempre nítido.";
+  if (c.panel) lastPanel.set(`${c.copy}/${c.widget}`, c.panel);
+  const look = c.panel ? "color" : c.tone ?? "oscuro";
+  // La orden que pone el aspecto `id` (cristal oscuro, cristal claro o color).
+  const lookCommand = (id) => id === "color"
+    ? { cmd: "panel", copy: c.copy, widget: c.widget, value: c.panel ?? lastPanel.get(`${c.copy}/${c.widget}`) ?? PANELS[0][0] }
+    : { cmd: "tone", copy: c.copy, widget: c.widget, value: id };
+  const looks = el("div", { class: "segmented", role: "group", "aria-label": "Fondo del widget" },
+    ...[["oscuro", "Oscuro", "Cristal oscuro"], ["claro", "Claro", "Cristal claro"], ["color", "Color", "Color liso"]]
+      .map(([id, text, title]) => el("button", {
+        id: `look-${id}`, text, title, "aria-pressed": id === look ? "true" : "false",
+        onclick: () => { if (id !== look) send(lookCommand(id)); },
+      })));
   return el("div", { class: "field" },
     el("div", { class: "field-head" }, el("label", { class: "field-label", for: "opacity", text: "Fondo" }), shown),
-    tones,
+    looks,
+    c.panel ? panelSwatches(c) : null,
     range,
     el("div", { class: "field-help muted", text: help }),
     el("div", { class: "opacity-actions" },
@@ -746,7 +790,7 @@ function opacityField(c) {
         disabled: copies < 2 || state.same_opacity,
         title: state.same_opacity ? "Ya están sincronizados" : copies < 2 ? "Solo hay un widget en el escritorio" : "Pone este fondo a todos los widgets del escritorio",
         onclick: () => {
-          send({ cmd: "tone", copy: c.copy, widget: c.widget, value: tone, all: true });
+          send({ ...lookCommand(look), all: true });
           send({ cmd: "opacity", copy: c.copy, widget: c.widget, value: Number(range.value), all: true });
         },
       }),

@@ -105,8 +105,10 @@ esté vacía) no la toca.
   (opcional, en cada copia, de 0 a 100; 100 si falta) es cuánto se ve el panel
   de esa copia: el tinte, el borde y el fondo desenfocado; el contenido se pinta
   siempre entero. `tono` (opcional, en cada copia: `"oscuro"`, el de por
-  defecto, o `"claro"`) es el tema de su panel (§5). `fondo_igual` (opcional)
-  hace que cambiar el fondo o el tono en una copia los cambie en todas. `nota`
+  defecto, o `"claro"`) es el tema de su panel (§5). `panel` (opcional, en cada
+  copia, `"#RRGGBB"`) es un color liso en vez del cristal; con él, `tono` no
+  cuenta. `fondo_igual` (opcional)
+  hace que cambiar el fondo, el tono o el color en una copia los cambie en todas. `nota`
   (en las copias de un widget con `note`, §3) es el número de su nota. `color` (opcional, `"#RRGGBB"`) es el color de
   Harusaka, el de barras y anillos; sin él, Sakura (`#E0709A`). Un widget sin ninguna copia es uno recién instalado y
   recibe una al final; las
@@ -700,6 +702,10 @@ El **tono** del panel, oscuro o claro, lo elige el usuario en cada copia (menú
 del widget > «Fondo», o Harusaka Studio). El widget no tiene que hacer nada: el
 texto pasa a oscuro. Un PNG blanco con transparencia (un icono) se ve también en
 oscuro; las demás imágenes, tal cual.
+
+En vez del cristal, el usuario puede elegir un **color liso** (en Studio). El
+texto se pone oscuro o claro, el que mejor se lea sobre ese color, y los colores
+con nombre se acercan al del texto lo justo para distinguirse.
 
 Sin `style`, un `text` usa `body`.
 

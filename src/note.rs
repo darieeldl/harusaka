@@ -25,6 +25,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+use crate::desk::Face;
+use crate::view;
+
 pub const NOTE_CLASS: PCWSTR = w!("HarusakaNote");
 /// Aviso a la anfitriona: se guardó la nota `wParam`.
 pub const MSG: u32 = WM_APP + 11;
@@ -158,7 +161,7 @@ pub struct Open {
     /// encima. Con el atajo, en el centro.
     pub over: Option<RECT>,
     pub scale: f32,
-    pub light: bool,
+    pub face: Face,
 }
 
 struct Editor {
@@ -191,13 +194,21 @@ impl Drop for Editor {
 }
 
 /// Fondo, texto y texto tenue del editor, como el panel pero opacos.
-fn colors(light: bool) -> [COLORREF; 3] {
+fn colors(face: Face) -> [COLORREF; 3] {
+    if let Some(bg) = face.solid {
+        return [bg, view::text_on(bg), view::muted_on(bg)].map(colorref);
+    }
     // COLORREF es 0x00BBGGRR.
-    if light {
+    if face.light {
         [COLORREF(0xFAF7F7), COLORREF(0x221D1B), COLORREF(0x6B6462)]
     } else {
         [COLORREF(0x211B19), COLORREF(0xF5F5F5), COLORREF(0xA8A19E)]
     }
+}
+
+/// Un color 0xRRGGBB como `COLORREF` (0x00BBGGRR).
+fn colorref(rgb: u32) -> COLORREF {
+    COLORREF((rgb & 0xFF) << 16 | (rgb & 0xFF00) | rgb >> 16)
 }
 
 /// Registra la clase de la ventana. Se llama una vez, al arrancar.
@@ -329,8 +340,7 @@ unsafe fn create(o: Open, text: String) -> Result<()> {
             &corner as *const _ as _,
             size_of_val(&corner) as u32,
         );
-        let rgb = crate::view::accent_on(o.light);
-        let border = COLORREF((rgb & 0xFF) << 16 | (rgb & 0xFF00) | rgb >> 16);
+        let border = colorref(view::accent_on(o.face));
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_BORDER_COLOR,
@@ -360,7 +370,7 @@ unsafe fn create(o: Open, text: String) -> Result<()> {
         // Sin los márgenes de `EDIT` (izquierdo y derecho): ya los pone la ventana.
         SendMessageW(edit, EM_SETMARGINS, Some(WPARAM(3)), Some(LPARAM(0)));
         SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(MAX_CHARS)), None);
-        let brush = CreateSolidBrush(colors(o.light)[0]);
+        let brush = CreateSolidBrush(colors(o.face)[0]);
         #[allow(clippy::fn_to_numeric_cast)]
         let edit_proc = SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize);
         EDITOR.with(|e| {
@@ -537,7 +547,7 @@ unsafe fn paint(hwnd: HWND) {
             r.top = r.bottom - px(FOOT);
             let old = SelectObject(dc, e.small.into());
             SetBkMode(dc, TRANSPARENT);
-            let [_, text, muted] = colors(e.o.light);
+            let [_, text, muted] = colors(e.o.face);
             SetTextColor(dc, if e.error.is_some() { text } else { muted });
             let mut wide: Vec<u16> = foot(e.o.at, e.o.all.len(), e.error.as_deref())
                 .encode_utf16()
@@ -565,7 +575,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             WM_CTLCOLOREDIT => {
                 let look = EDITOR.with(|e| {
                     let e = e.try_borrow().ok()?;
-                    e.as_ref().map(|e| (colors(e.o.light), e.brush))
+                    e.as_ref().map(|e| (colors(e.o.face), e.brush))
                 });
                 let Some(([bg, text, _], brush)) = look else {
                     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -747,7 +757,7 @@ mod tests {
                 at: 0,
                 over: None,
                 scale: 1.0,
-                light: false,
+                face: Face::default(),
             };
             create(o, String::new()).unwrap();
             // Otra ventana activa puede cerrarlo en cualquier momento; aquí no
@@ -784,7 +794,10 @@ mod tests {
                 at: 0,
                 over: None,
                 scale: 1.0,
-                light: true,
+                face: Face {
+                    light: true,
+                    ..Face::default()
+                },
             };
             create(o, String::new()).unwrap();
             let edit = EDITOR

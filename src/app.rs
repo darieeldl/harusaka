@@ -1192,10 +1192,16 @@ impl App {
         self.set_face(copy, widget, all, |f| f.opacity = value);
     }
 
-    /// Orden de Studio: el tono del panel, claro u oscuro. Como
+    /// Orden de Studio: el cristal, claro u oscuro. Como
     /// [`Self::set_opacity`].
     pub fn set_tone(&mut self, copy: usize, widget: &str, light: bool, all: bool) {
-        self.set_face(copy, widget, all, |f| f.light = light);
+        self.set_face(copy, widget, all, |f| f.set_glass(light));
+    }
+
+    /// Orden de Studio: un color liso (0xRRGGBB) en vez del cristal. Como
+    /// [`Self::set_opacity`].
+    pub fn set_panel(&mut self, copy: usize, widget: &str, rgb: u32, all: bool) {
+        self.set_face(copy, widget, all, |f| f.set_solid(rgb));
     }
 
     /// Cambia el aspecto del panel de una copia, o de todas. Repinta y
@@ -1427,6 +1433,7 @@ impl App {
                     "values": settings::to_map(&i.widget.settings, &i.vals),
                     "opacity": self.desk[i.copy].face.opacity,
                     "tone": desk::tone_name(self.desk[i.copy].face.light),
+                    "panel": self.desk[i.copy].face.solid.map(desk::color_text),
                 })
             })
             .collect();
@@ -1727,7 +1734,7 @@ impl App {
             at,
             over: over.map(|_| item_rect(shown[at])),
             scale: self.gfx.scale(),
-            light: self.desk[shown[at].copy].face.light,
+            face: self.desk[shown[at].copy].face,
         };
         self.last_note = Some(open.all[at]);
         Some(open)
@@ -2318,14 +2325,19 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
             };
             ok = ok
                 .and_then(|_| {
-                    let on = mark(!m.face.light);
+                    let on = mark(!m.face.light && m.face.solid.is_none());
                     AppendMenuW(sub, on, CMD_DARK as usize, w!("Oscuro"))
                 })
                 .and_then(|_| {
-                    let on = mark(m.face.light);
+                    let on = mark(m.face.light && m.face.solid.is_none());
                     AppendMenuW(sub, on, CMD_LIGHT as usize, w!("Claro"))
-                })
-                .and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None));
+                });
+            // Un color liso se elige en Studio: aquí solo se ve que lo hay.
+            if m.face.solid.is_some() {
+                let on = MF_STRING | MF_CHECKED | MF_GRAYED;
+                ok = ok.and_then(|_| AppendMenuW(sub, on, 0, w!("Color (en Studio)")));
+            }
+            ok = ok.and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None));
             for (v, text) in OPACITIES {
                 let id = (CMD_OPACITY + u32::from(v)) as usize;
                 ok = ok.and_then(|_| AppendMenuW(sub, mark(m.face.opacity == v), id, text));

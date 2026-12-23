@@ -138,8 +138,26 @@ pub const OPAQUE: u8 = 100;
 pub struct Face {
     /// Cuánto se ve el panel (`"fondo"`), de 0 a [`OPAQUE`].
     pub opacity: u8,
-    /// Panel claro con el texto oscuro (`"tono": "claro"`).
+    /// Panel claro con el texto oscuro (`"tono": "claro"`). Con un color
+    /// liso lo decide el color (ver [`Face::set_solid`]).
     pub light: bool,
+    /// Color liso del panel, 0xRRGGBB (`"panel": "#RRGGBB"`), en vez del
+    /// cristal.
+    pub solid: Option<u32>,
+}
+
+impl Face {
+    /// El cristal, claro u oscuro.
+    pub fn set_glass(&mut self, light: bool) {
+        self.light = light;
+        self.solid = None;
+    }
+
+    /// Un color liso, con el texto que mejor se lea sobre él.
+    pub fn set_solid(&mut self, rgb: u32) {
+        self.light = crate::view::dark_text_on(rgb);
+        self.solid = Some(rgb);
+    }
 }
 
 impl Default for Face {
@@ -147,6 +165,7 @@ impl Default for Face {
         Self {
             opacity: OPAQUE,
             light: false,
+            solid: None,
         }
     }
 }
@@ -225,18 +244,20 @@ fn parse(src: &str) -> Result<Saved, String> {
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
+            let name = |k: &str| c.get(k).and_then(Value::as_str);
+            let mut face = Face {
+                opacity: c.get("fondo").and_then(opacity).unwrap_or(OPAQUE),
+                light: name("tono").and_then(parse_tone).unwrap_or(false),
+                solid: None,
+            };
+            if let Some(rgb) = name("panel").and_then(parse_color) {
+                face.set_solid(rgb);
+            }
             Some(Placement {
                 widget: widget.to_owned(),
                 pos,
                 settings,
-                face: Face {
-                    opacity: c.get("fondo").and_then(opacity).unwrap_or(OPAQUE),
-                    light: c
-                        .get("tono")
-                        .and_then(Value::as_str)
-                        .and_then(parse_tone)
-                        .unwrap_or(false),
-                },
+                face,
                 note: c
                     .get("nota")
                     .and_then(Value::as_u64)
@@ -305,7 +326,9 @@ pub fn write(
             if c.face.opacity != OPAQUE {
                 o["fondo"] = json!(c.face.opacity);
             }
-            if c.face.light {
+            if let Some(rgb) = c.face.solid {
+                o["panel"] = json!(color_text(rgb));
+            } else if c.face.light {
                 o["tono"] = json!(tone_name(true));
             }
             if let Some(n) = c.note {
@@ -314,7 +337,7 @@ pub fn write(
             o
         })
         .collect();
-    // `bloqueado`, `atajos`, `versiones`, `fondo`, `tono`, `fondo_igual`,
+    // `bloqueado`, `atajos`, `versiones`, `fondo`, `tono`, `panel`, `fondo_igual`,
     // `color` y `buscador` solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if prefs.locked {
@@ -559,6 +582,7 @@ mod tests {
         clock.face = Face {
             opacity: 40,
             light: true,
+            solid: None,
         };
         let mut desk = plan(Some(&[clock]), &["clock", "nuevo"]);
         assert_eq!(desk[1].face, Face::default());
@@ -605,6 +629,32 @@ mod tests {
         assert!(got[1..].iter().all(|g| *g == (false, None)), "{got:?}");
     }
 
+    /// Un color liso manda sobre el tono, y el texto sale del color.
+    #[test]
+    fn reads_solid_panels() {
+        let saved = parse(
+            r##"{"copias": [
+                {"widget": "a", "panel": "#F6D3DF", "fondo": 80}, {"widget": "b", "panel": "#1f2a44", "tono": "claro"},
+                {"widget": "c", "panel": "rosa", "tono": "claro"}, {"widget": "d", "panel": 5}
+            ]}"##,
+        )
+        .unwrap();
+        let got: Vec<_> = saved
+            .copies
+            .iter()
+            .map(|c| (c.face.solid, c.face.light, c.face.opacity))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (Some(0xF6D3DF), true, 80),
+                (Some(0x1F2A44), false, 100),
+                (None, true, 100),
+                (None, false, 100),
+            ]
+        );
+    }
+
     #[test]
     fn reads_opacity() {
         let saved = parse(
@@ -638,6 +688,7 @@ mod tests {
         clock.face.light = true;
         let mut system = p("system", None);
         system.face.opacity = 45;
+        system.face.set_solid(0xF3EBDD);
         system.note = Some(7);
         let copies = vec![clock, system, weather];
         let hotkeys: Map<String, Value> =
@@ -672,7 +723,7 @@ mod tests {
         };
         write(&path, &[p("clock", None)], &Map::new(), 1.0, prefs).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
-        for key in ["fondo", "tono", "nota", "color", "buscador"] {
+        for key in ["fondo", "tono", "panel", "nota", "color", "buscador"] {
             assert!(!text.contains(key), "{text}");
         }
         std::fs::remove_dir_all(&dir).unwrap();

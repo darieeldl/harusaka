@@ -16,7 +16,8 @@
 //!
 //! El ajuste `fondo` de cada copia (ver `desk`) rebaja el tinte, el borde y
 //! el fondo desenfocado a la vez; el contenido siempre se pinta entero. El
-//! ajuste `tono` cambia todos los colores (ver [`Theme`]).
+//! ajuste `tono` cambia todos los colores (ver [`Theme`]). Con `panel`, un
+//! color liso ocupa el sitio del tinte y no hay fondo desenfocado.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -123,8 +124,83 @@ const LIGHT: Theme = Theme {
     status: [hex(0x14795A, 1.0), hex(0x8F5B00, 1.0), hex(0xBF3029, 1.0)],
 };
 
-fn theme(light: bool) -> &'static Theme {
-    if light { &LIGHT } else { &DARK }
+/// Los colores de un aspecto del panel: los del tono o, con un color liso,
+/// los del tono que toca ajustados para que se lean sobre él.
+fn theme(face: Face) -> Theme {
+    let mut t = if face.light { LIGHT } else { DARK };
+    if let Some(bg) = face.solid {
+        t.bg = hex(bg, 1.0);
+        t.text[Style::Caption as usize] = hex(muted_on(bg), 1.0);
+        for c in &mut t.status {
+            *c = hex(legible(to_rgb(*c), bg), 1.0);
+        }
+    }
+    t
+}
+
+/// Texto oscuro y claro, los de [`LIGHT`] y [`DARK`].
+const INK_DARK: u32 = 0x1B1D22;
+const INK_LIGHT: u32 = 0xFFFFFF;
+/// Contraste mínimo (WCAG) sobre un color liso: el del texto tenue, y el de
+/// barras, anillos y colores con nombre.
+const MIN_TEXT: f32 = 4.5;
+const MIN_SHAPE: f32 = 3.0;
+
+/// Contraste (WCAG) entre dos colores 0xRRGGBB, de 1 a 21.
+fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Sobre un panel de color `bg`, el texto oscuro se lee mejor que el blanco.
+pub fn dark_text_on(bg: u32) -> bool {
+    contrast(INK_DARK, bg) > contrast(INK_LIGHT, bg)
+}
+
+/// El color del texto sobre un panel de color `bg`.
+pub fn text_on(bg: u32) -> u32 {
+    if dark_text_on(bg) {
+        INK_DARK
+    } else {
+        INK_LIGHT
+    }
+}
+
+/// Mezcla de `a` y `b`: `percent` de 0 (todo `a`) a 100 (todo `b`).
+fn mix(a: u32, b: u32, percent: u32) -> u32 {
+    let ch = |s: u32| {
+        let (a, b) = ((a >> s) & 0xFF, (b >> s) & 0xFF);
+        ((a * (100 - percent) + b * percent + 50) / 100) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+/// El texto tenue sobre un panel de color `bg`: tan apagado como en el
+/// cristal, o menos si no se leería.
+pub fn muted_on(bg: u32) -> u32 {
+    let ink = text_on(bg);
+    (62..100)
+        .step_by(2)
+        .map(|p| mix(bg, ink, p))
+        .find(|&c| contrast(c, bg) >= MIN_TEXT)
+        .unwrap_or(ink)
+}
+
+/// `c` acercado al color del texto lo justo para que se distinga sobre un
+/// panel de color `bg`.
+fn legible(c: u32, bg: u32) -> u32 {
+    let ink = text_on(bg);
+    (0..100)
+        .step_by(5)
+        .map(|p| mix(c, ink, p))
+        .find(|&c| contrast(c, bg) >= MIN_SHAPE)
+        .unwrap_or(ink)
+}
+
+/// 0xRRGGBB de un color de Direct2D, sin su alfa.
+fn to_rgb(c: D2D1_COLOR_F) -> u32 {
+    let ch = |v: f32| (v * 255.0).round() as u32;
+    (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
 }
 
 /// El color de Harusaka por defecto (Sakura, el del logo), 0xRRGGBB.
@@ -150,11 +226,15 @@ pub(crate) fn accent(a: f32) -> D2D1_COLOR_F {
     hex(accent_rgb(), a)
 }
 
-/// El color de Harusaka para un tono del panel. Sobre el claro se oscurece lo
-/// justo para que se lea (4,5:1 con blanco), sin cambiar de matiz.
-pub fn accent_on(light: bool) -> u32 {
+/// El color de Harusaka para un aspecto del panel. Sobre el cristal claro se
+/// oscurece lo justo para que se lea (4,5:1 con blanco), sin cambiar de matiz;
+/// sobre un color liso, ver [`legible`].
+pub fn accent_on(face: Face) -> u32 {
     let mut c = accent_rgb();
-    while light && luminance(c) > 0.18 {
+    if let Some(bg) = face.solid {
+        return legible(c, bg);
+    }
+    while face.light && luminance(c) > 0.18 {
         let ch = |s: u32| ((c >> s) & 0xFF) * 95 / 100;
         c = (ch(16) << 16) | (ch(8) << 8) | ch(0);
     }
@@ -280,15 +360,15 @@ impl Target {
         }
     }
 
-    /// Pone los colores de un tono (se crea con el oscuro) y el color de
-    /// Harusaka de ahora.
-    fn set_tone(&self, light: bool) {
-        let t = theme(light);
+    /// Pone los colores de un aspecto (se crea con el cristal oscuro) y el
+    /// color de Harusaka de ahora.
+    fn set_colors(&self, face: Face) {
+        let t = theme(face);
         unsafe {
             self.bg.SetColor(&t.bg);
             self.edge.SetColor(&t.edge);
             self.track.SetColor(&t.track);
-            self.accent.SetColor(&hex(accent_on(light), 1.0));
+            self.accent.SetColor(&hex(accent_on(face), 1.0));
             for (b, c) in self.brushes.iter().zip(&t.text) {
                 b.SetColor(c);
             }
@@ -569,16 +649,14 @@ pub struct View {
     c: Canvas,
     /// Fondo de escritorio desenfocado bajo la ventana, ya con la forma del
     /// panel (BGRA premultiplicado, del tamaño de la ventana), o `None` para
-    /// el panel translúcido sin fondo. Se compone debajo de lo que dibuja
+    /// el panel translúcido sin fondo o de color liso. Se compone debajo de lo que dibuja
     /// Direct2D: pintar bitmaps con Direct2D por software cargaba ~1,7 MB.
     glass: Option<Vec<u32>>,
     panel: ID2D1RoundedRectangleGeometry,
     /// Radio de las esquinas del panel, en píxeles.
     radius: f32,
-    /// Cuánto se ve el panel, de 0 a 1 (ver `desk::Face`).
-    opacity: f32,
-    /// Panel claro.
-    light: bool,
+    /// Aspecto del panel.
+    face: Face,
     max_text_w: f32,
     frames: Vec<Frame>,
     /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
@@ -655,8 +733,7 @@ impl View {
             glass: None,
             panel,
             radius,
-            opacity: panel_opacity(face.opacity),
-            light: face.light,
+            face,
             max_text_w: (size.cx as f32 - 2.0 * PADDING * gfx.scale).max(1.0),
             frames: vec![Frame::default(); n],
             old_frames: vec![Frame::default(); n],
@@ -672,7 +749,7 @@ impl View {
             hover: None,
             pressed: None,
         };
-        view.c.t.set_tone(face.light);
+        view.c.t.set_colors(face);
         view.set_backdrop(backdrop);
         Ok(view)
     }
@@ -682,9 +759,11 @@ impl View {
     /// translúcido sin fondo. No repinta.
     pub fn set_backdrop(&mut self, backdrop: Option<&Backdrop>) {
         let (w, h, r) = (self.c.size.cx as f32, self.c.size.cy as f32, self.radius);
-        let o = self.opacity;
-        // Con el panel invisible, el fondo desenfocado no hace falta.
-        self.glass = backdrop.filter(|_| o > 0.0).and_then(|b| {
+        let o = panel_opacity(self.face.opacity);
+        // Con el panel invisible o de color liso, el fondo desenfocado no
+        // hace falta.
+        let needed = o > 0.0 && self.face.solid.is_none();
+        self.glass = backdrop.filter(|_| needed).and_then(|b| {
             b.under(self.c.pos, self.c.size, |x, y| {
                 panel_cover(x, y, w, h, r) * o
             })
@@ -693,22 +772,18 @@ impl View {
 
     /// Toma el color de Harusaka actual (ver [`set_accent_rgb`]). No repinta.
     pub fn refresh_accent(&self) {
-        self.c.t.set_tone(self.light);
+        self.c.t.set_colors(self.face);
     }
 
-    /// Cambia cuánto se ve el panel y su tono, y rehace su capa de fondo.
-    /// No repinta. `false` si ya era ese.
+    /// Cambia el aspecto del panel y, si hace falta, su capa de fondo. No
+    /// repinta. `false` si ya era ese.
     pub fn set_face(&mut self, face: Face, backdrop: Option<&Backdrop>) -> bool {
-        let o = panel_opacity(face.opacity);
-        if o == self.opacity && face.light == self.light {
+        if face == self.face {
             return false;
         }
-        if face.light != self.light {
-            self.light = face.light;
-            self.c.t.set_tone(face.light);
-        }
-        if o != self.opacity {
-            self.opacity = o;
+        let before = std::mem::replace(&mut self.face, face);
+        self.c.t.set_colors(face);
+        if face.opacity != before.opacity || face.solid.is_some() != before.solid.is_some() {
             self.set_backdrop(backdrop);
         }
         true
@@ -1010,17 +1085,14 @@ impl View {
     /// sin `color`, la imagen sale con sus colores (salvo un icono blanco en
     /// el panel claro, que toma el color del texto).
     fn image_tint(&self, ink: Ink, img: &Image) -> Option<(u32, f32)> {
-        let rgb = |c: D2D1_COLOR_F| {
-            let ch = |v: f32| (v * 255.0).round() as u32;
-            ((ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b), c.a)
-        };
-        let t = theme(self.light);
+        let rgb = |c: D2D1_COLOR_F| (to_rgb(c), c.a);
+        let t = theme(self.face);
         Some(match ink {
-            Ink::Default if self.light && crate::image::is_white(img) => {
+            Ink::Default if self.face.light && crate::image::is_white(img) => {
                 rgb(t.text[Style::Body as usize])
             }
             Ink::Default => return None,
-            Ink::Accent => (accent_on(self.light), 1.0),
+            Ink::Accent => (accent_on(self.face), 1.0),
             Ink::Good => rgb(t.status[0]),
             Ink::Warn => rgb(t.status[1]),
             Ink::Bad => rgb(t.status[2]),
@@ -1321,8 +1393,9 @@ impl View {
             // El tinte nunca baja a 0: un píxel con alfa 0 no recibe clics, y
             // el widget se tiene que poder arrastrar y abrir su menú también
             // sin panel. Con `MIN_HIT` no se ve.
-            tg.bg.SetOpacity(self.opacity.max(MIN_HIT));
-            tg.edge.SetOpacity(self.opacity);
+            let o = panel_opacity(self.face.opacity);
+            tg.bg.SetOpacity(o.max(MIN_HIT));
+            tg.edge.SetOpacity(o);
             rt.FillGeometry(&self.panel, &tg.bg, None);
             rt.DrawGeometry(&self.panel, &tg.edge, 1.0, None);
             let mut res = Ok(());
@@ -1772,7 +1845,7 @@ mod tests {
         let alpha = |opacity: u8| -> (u32, u32) {
             let face = Face {
                 opacity,
-                light: false,
+                ..Face::default()
             };
             unsafe {
                 let hwnd = CreateWindowExW(
@@ -2003,12 +2076,50 @@ mod tests {
             assert!(bg > 180 && text > 300, "{bg} {text}");
             assert!(view.set_face(dark, None));
             assert_eq!(look(&mut view), before);
+            // Un color liso tapa del todo y elige el texto que se lee.
+            let mut solid = dark;
+            solid.set_solid(0xF6D3DF);
+            assert!(view.set_face(solid, None));
+            let (bg, text) = look(&mut view);
+            assert!(bg == 0xDF && text > 300, "{bg:x} {text}");
+            let middle = (size.cy / 2 * size.cx + 6) as usize;
+            assert_eq!(*view.c.bits.add(middle) >> 24, 255);
+            assert!(view.set_face(dark, None));
+            assert_eq!(look(&mut view), before);
             drop(view);
             let _ = DestroyWindow(hwnd);
+            assert_eq!(accent_on(dark), accent_rgb());
+            assert!(luminance(accent_on(light)) <= 0.18);
         }
-        assert_eq!(accent_on(false), accent_rgb());
-        assert!(luminance(accent_on(true)) <= 0.18);
         assert!(luminance(0xFFFFFF) > 0.99 && luminance(0) == 0.0);
+    }
+
+    /// Sobre cualquier color liso se leen el texto, el texto tenue, el color
+    /// de Harusaka y los colores con nombre.
+    #[test]
+    fn solid_panels_stay_legible() {
+        let steps = [0u32, 0x33, 0x66, 0x80, 0x99, 0xCC, 0xFF];
+        for r in steps {
+            for g in steps {
+                for b in steps {
+                    let bg = r << 16 | g << 8 | b;
+                    let mut face = Face::default();
+                    face.set_solid(bg);
+                    let ink = text_on(bg);
+                    assert!(contrast(ink, bg) >= 4.0, "{bg:06X}");
+                    assert!(
+                        muted_on(bg) == ink || contrast(muted_on(bg), bg) >= MIN_TEXT,
+                        "{bg:06X}"
+                    );
+                    assert!(contrast(accent_on(face), bg) >= MIN_SHAPE, "{bg:06X}");
+                    for c in theme(face).status {
+                        assert!(contrast(to_rgb(c), bg) >= MIN_SHAPE, "{bg:06X}");
+                    }
+                }
+            }
+        }
+        // Donde ya se lee, el color de Harusaka no cambia.
+        assert_eq!(legible(DEFAULT_ACCENT, 0x1B1D22), DEFAULT_ACCENT);
     }
 
     /// Una nota larga se corta en la última línea que cabe entera, y un clic
