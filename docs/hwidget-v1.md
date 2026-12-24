@@ -229,7 +229,7 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 
 | Tipo        | Clase       | Descripción |
 |-------------|-------------|-------------|
-| `column`    | contenedor  | Apila los hijos (`children`) en vertical. |
+| `column`    | contenedor  | Apila los hijos (`children`) en vertical. Con `scroll`, se recorre con la rueda del ratón: `true` (solo en la primera de `ui`) recorre lo que no cabe en el alto del widget, y un número (24–1600) es el alto que se ve. No puede ir dentro de `row`, `grid` ni otra con `scroll`, ni llevar una `note`, que ya se recorre sola. Desde Harusaka 0.18.0. |
 | `row`       | contenedor  | Coloca los hijos (`children`) en horizontal, alineados por la línea base del texto. |
 | `free`      | contenedor  | Cada hijo en su sitio (`x`, `y`). Solo como primer componente. Desde Harusaka 0.17.0. |
 | `grid`      | contenedor  | Coloca los hijos (`children`) en `columns` columnas iguales, de ancho completo. Desde Harusaka 0.11.0. |
@@ -464,8 +464,8 @@ usuario, guardado solo en su equipo. Ejemplo completo: `examples/notes`.
 - `placeholder` (opcional, hasta 120 caracteres): lo que se ve en una nota
   vacía, atenuado.
 - Se dibuja con el estilo `body`; si tiene varias líneas, la primera va en
-  seminegrita, como título. Lo que no cabe se corta con «…» y se lee entero al
-  abrirla. No admite `color`.
+  seminegrita, como título. Lo que no cabe se recorre con la rueda del ratón
+  (antes de Harusaka 0.18.0 se cortaba con «…») y se lee también al abrirla. No admite `color`.
 - **Un clic** la abre en una ventana para escribir, encima del widget. Se
   guarda sola (poco después de dejar de escribir y al cerrar), y se cierra con
   Esc o al hacer clic fuera. Ctrl+Tab pasa a la nota siguiente. Hasta 10.000

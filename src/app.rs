@@ -873,6 +873,7 @@ impl App {
             let mut ch = false;
             match node {
                 Node::Column(_)
+                | Node::Scroll { .. }
                 | Node::Row(_)
                 | Node::Grid { .. }
                 | Node::Free { .. }
@@ -981,6 +982,23 @@ impl App {
             .iter()
             .find(|i| i.win.hwnd == hwnd)
             .is_some_and(|i| i.win.view.button_at(&i.widget, x, y).is_some())
+    }
+
+    /// La rueda, en un punto de la ventana: `dy` píxeles hacia abajo. Solo
+    /// repinta si algo se movió. `false`: ahí no hay nada que recorrer.
+    pub fn wheel(&mut self, hwnd: HWND, x: i32, y: i32, dy: f32) -> bool {
+        let Some(item) = self.items.iter_mut().find(|i| i.win.hwnd == hwnd) else {
+            return false;
+        };
+        let view = &mut item.win.view;
+        let Some(i) = view.scroll_at(&item.widget, x, y) else {
+            return false;
+        };
+        if view.scroll_by(i, dy) {
+            let res = view.update(&self.gfx, &item.widget, &[i], false);
+            debug_assert!(res.is_ok(), "{res:?}");
+        }
+        true
     }
 
     /// El ratón sobre los botones de un widget: repinta el que cambia de

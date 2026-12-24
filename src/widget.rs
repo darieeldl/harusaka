@@ -24,6 +24,8 @@ const NEWER_EN: &str = "if the widget is for a newer version of Harusaka, update
 pub const MAX_JSON_BYTES: u64 = 256 * 1024;
 pub const MAX_ASSETS_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_NODES: usize = 256;
+/// Alto mínimo de una columna que se recorre con la rueda.
+const MIN_SCROLL_H: f64 = 24.0;
 /// Profundidad máxima del árbol `ui` (la raíz es 1). `serde_json` además
 /// corta el JSON a 128 niveles, así que el análisis no agota la pila.
 pub const MAX_UI_DEPTH: usize = 16;
@@ -460,6 +462,12 @@ impl Do {
 #[derive(Debug)]
 pub enum Node {
     Column(Vec<usize>),
+    /// Una columna que se recorre con la rueda (`scroll`): se ve hasta `h`
+    /// DIP de alto, o lo que mida el widget.
+    Scroll {
+        h: Option<f32>,
+        kids: Vec<usize>,
+    },
     Row(Vec<usize>),
     /// Cuadrícula de ancho completo: los hijos, de izquierda a derecha y de
     /// arriba abajo, en `columns` columnas iguales. Cada uno, centrado en su
@@ -814,6 +822,7 @@ fn load_in(src: &str, lang: &str) -> Result<Widget, String> {
     let ctx = Ctx {
         action: quick,
         in_row: false,
+        in_scroll: false,
         settings: &settings,
     };
     build(
@@ -1485,6 +1494,9 @@ fn check_action_ui(nodes: &[Node]) -> Result<(), String> {
 struct Ctx<'a> {
     action: bool,
     in_row: bool,
+    /// Dentro de una columna que se recorre: ahí no cabe otra, ni una nota
+    /// (que ya se recorre sola).
+    in_scroll: bool,
     settings: &'a [Setting],
 }
 
@@ -1587,6 +1599,37 @@ fn parse_pos(v: &Value, key: &str, path: &str) -> Result<Pos, String> {
     })
 }
 
+/// El `scroll` de una columna: `true` (solo la primera: todo el alto del
+/// widget) o el alto que se ve. `None`: no se recorre.
+fn parse_scroll(
+    v: &Value,
+    path: &str,
+    depth: usize,
+    ctx: Ctx,
+) -> Result<Option<Option<f32>>, String> {
+    let h = match v.get("scroll") {
+        None | Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) if depth == 1 => None,
+        Some(s) => Some(
+            s.as_f64()
+                .filter(|h| (MIN_SCROLL_H..=f64::from(MAX_SIZE)).contains(h))
+                .ok_or_else(|| {
+                    crate::tr!(
+                        "{path}: \"scroll\" must be a number from {MIN_SCROLL_H} to {MAX_SIZE} (or true, only in the first \"column\")",
+                        "{path}: \"scroll\" debe ser un número de {MIN_SCROLL_H} a {MAX_SIZE} (o true, solo en la primera \"column\")"
+                    )
+                })? as f32,
+        ),
+    };
+    if ctx.in_row || ctx.in_scroll || ctx.action {
+        return Err(crate::tr!(
+            "{path}: a \"column\" with \"scroll\" can’t go inside \"row\", \"grid\", another one with \"scroll\" or a search widget",
+            "{path}: una \"column\" con \"scroll\" no puede ir dentro de \"row\", \"grid\", otra con \"scroll\" ni un buscador"
+        ));
+    }
+    Ok(Some(h))
+}
+
 fn build(
     v: &Value,
     sources: &mut [Source],
@@ -1635,6 +1678,10 @@ fn build(
                     "{path}: \"{ty}\" necesita \"children\""
                 )
             })?;
+            let scroll = match ty {
+                "column" => parse_scroll(v, path, depth, ctx)?,
+                _ => None,
+            };
             let mut kids = Vec::with_capacity(list.len());
             for (i, c) in list.iter().enumerate() {
                 kids.push(build(
@@ -1646,12 +1693,15 @@ fn build(
                     depth + 1,
                     Ctx {
                         in_row: ctx.in_row || ty == "row",
+                        in_scroll: ctx.in_scroll || scroll.is_some(),
                         ..ctx
                     },
                 )?);
             }
             if ty == "row" {
                 Node::Row(kids)
+            } else if let Some(h) = scroll {
+                Node::Scroll { h, kids }
             } else {
                 Node::Column(kids)
             }
@@ -2019,6 +2069,12 @@ fn build(
             }
         }
         "note" => {
+            if ctx.in_scroll {
+                return Err(crate::tr!(
+                    "{path}: \"note\" can’t go inside a \"column\" with \"scroll\": it already scrolls",
+                    "{path}: \"note\" no puede ir dentro de una \"column\" con \"scroll\": ya se recorre sola"
+                ));
+            }
             if ctx.in_row {
                 return Err(crate::tr!(
                     "{path}: \"note\" takes the full width and can’t go inside \"row\" or \"grid\"",

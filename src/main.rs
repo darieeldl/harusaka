@@ -1068,6 +1068,36 @@ fn over_button(hwnd: HWND, x: i32, y: i32) -> bool {
     })
 }
 
+/// La rueda sobre un widget, en un punto de la pantalla: `delta` es 120 por
+/// muesca (menos, en un panel táctil). Se mueve las líneas que diga Windows.
+fn wheel(hwnd: HWND, x: i32, y: i32, delta: i16) -> bool {
+    let (mut r, mut lines) = (RECT::default(), 3u32);
+    unsafe {
+        if GetWindowRect(hwnd, &mut r).is_err() {
+            return false;
+        }
+        let _ = SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some((&raw mut lines).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    // «Una pantalla cada vez» llega como `u32::MAX`.
+    let lines = lines.min(10) as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+    let dy = -f32::from(delta) / 120.0 * lines * WHEEL_LINE * dpi;
+    APP.with(|a| {
+        a.try_borrow_mut().is_ok_and(|mut a| {
+            a.as_mut()
+                .is_some_and(|a| a.wheel(hwnd, x - r.left, y - r.top, dy))
+        })
+    })
+}
+
+/// Lo que se mueve un widget por cada línea de la rueda, en DIP.
+const WHEEL_LINE: f32 = 20.0;
+
 /// Procedimiento de las ventanas de widget. No se cierran con el ratón: para
 /// salir está el menú de la bandeja.
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1110,6 +1140,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 let _ = ReleaseCapture();
                 LRESULT(0)
             }
+            // Windows la envía a la ventana que está bajo el ratón, sin
+            // activarla.
+            WM_MOUSEWHEEL if wheel(hwnd, px, py, (wp.0 >> 16) as i16) => LRESULT(0),
             WM_MOUSELEAVE => {
                 pointer(hwnd, Pointer::Leave);
                 LRESULT(0)

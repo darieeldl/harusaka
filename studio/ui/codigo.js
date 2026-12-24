@@ -286,7 +286,7 @@ TOP LEVEL
 (The real answer must be plain JSON, without comments.)
 
 PIECES ("type")
-- column: { "children": [...] } stacks from top to bottom.
+- column: { "children": [...] } stacks from top to bottom. The first one may add "scroll": true, and what doesn't fit in the widget's height is seen with the mouse wheel. Other columns may use "scroll": the visible height in px; not inside row, grid or another scroll, and without a note inside.
 - row: { "children": [...] } side by side.
 - grid: { "columns": 1-12, "align": "center" | "start", "children": [...] } equal columns, filled left to right.
 - text: { "value": "{{now.hh}}:{{now.mm}}", "style": "display" | "title" | "body" | "caption", "size": 8-200, "font": "bahnschrift" | "palatino" | "consolas" | "ink-free" | "segoe-script" | "impact" | "comic-sans", "color": COLOR }. Default sizes: display 48, title 20, body 14, caption 14 and dimmed. One line; if it is too long it ends in "…". "size", "font" and "color" are optional.

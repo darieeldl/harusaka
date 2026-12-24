@@ -89,10 +89,15 @@ const SCRIPT: &str = include_str!("../ui/app.js");
 const MAKER: &str = include_str!("../ui/crear.js");
 /// Su panel de código, instrucciones para una IA y guía.
 const CODE: &str = include_str!("../ui/codigo.js");
+const MEJIRO: &str = include_str!("../ui/mejiro.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 /// El mejiro, la mascota: las poses que usa la página, por su nombre.
-const BIRDS: [(&str, &str); 5] = [
+const BIRDS: [(&str, &str); 6] = [
+    (
+        "normal",
+        include_str!("../../assets/mascota/mejiro-normal.svg"),
+    ),
     (
         "saluda",
         include_str!("../../assets/mascota/mejiro-saluda.svg"),
@@ -738,6 +743,10 @@ fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
         "/codigo.js" => Some((
             "text/javascript; charset=utf-8",
             Cow::Borrowed(CODE.as_bytes()),
+        )),
+        "/mejiro.js" => Some((
+            "text/javascript; charset=utf-8",
+            Cow::Borrowed(MEJIRO.as_bytes()),
         )),
         // De donde sale la pieza «Clima» del editor.
         "/clima.json" => {

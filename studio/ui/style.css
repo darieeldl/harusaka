@@ -82,7 +82,7 @@ h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
 .btn.danger { border-color: #5a2f3c; background: transparent; color: var(--danger); }
 .btn.danger:hover { background: #3a252c; }
 .btn.small { white-space: nowrap; min-height: 32px; padding: 0 12px; font-size: var(--body); }
-.link { border: 0; background: none; padding: 0; color: var(--muted); font-size: var(--small); text-decoration: underline; }
+.link { border: 0; background: none; margin: -5px 0; padding: 5px 0; color: var(--muted); font-size: var(--small); text-decoration: underline; }
 .link:hover { color: var(--danger); }
 
 .search { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: var(--r-control); background: #2b2b30; border: 1px solid var(--line2); flex: 0 1 320px; }
@@ -115,7 +115,7 @@ h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
 .card-desc { font-size: var(--small); margin: 4px 0 2px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Clase (Básico, Conectado) y sello (Oficial), dentro de las líneas de texto */
 .tagline { display: flex; align-items: center; gap: 7px; margin-top: 5px; min-width: 0; font-size: var(--small); color: var(--muted); }
-.tag-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 9px 0 6px; border-radius: var(--r-pill); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.tag-pill { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 21px; padding: 0 8px; border-radius: var(--r-pill); font-weight: 600; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
 .tag-pill svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tag-pill img { width: 13px; height: 13px; }
 .tag-pill.official { color: #ffd3e1; background: linear-gradient(100deg, #6a3550, #43303a); }
@@ -124,7 +124,7 @@ h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
 .tag-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; padding: 0 14px 12px; }
 .card-where { flex: 1 1 auto; font-size: var(--small); color: var(--muted); }
-.card-foot { padding: 0 14px 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+.card-foot { padding: 0 14px 12px; display: flex; flex-wrap: wrap; gap: 6px; }
 .noart { color: var(--muted); font-size: var(--body); }
 .empty { color: var(--muted); }
 .card-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -238,7 +238,7 @@ select.input { appearance: auto; }
 
 /* Crear un widget: por dónde empezar */
 .lead { margin: 0; color: var(--soft); }
-.links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.links { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .start { padding: 0; text-align: left; color: inherit; }
 .start:hover { border-color: var(--accent-line); }
 .start .card-body { display: block; }
@@ -363,3 +363,21 @@ select.input { appearance: auto; }
 .fonts.shapes { grid-template-columns: repeat(3, 1fr); }
 .shapes button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 60px; font-size: var(--small); }
 .shapes svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+
+/* El mejiro que acompaña (mejiro.js): en el menú y sobre el widget que se
+   edita. Un clic, un consejo. */
+.mejiro-box { position: relative; margin-top: auto; padding-left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.mejiro-box + .status { margin-top: 0; }
+.mejiro-box[hidden] + .status { margin-top: auto; }
+.mejiro { padding: 0; border: 0; border-radius: var(--r-control); background: none; cursor: pointer; }
+.mejiro img { display: block; width: 80px; height: 80px; }
+.mejiro-say { position: relative; max-width: 204px; margin-left: -4px; padding: 10px 12px; border-radius: var(--r-card); background: #34343b; color: var(--text); font-size: var(--small); line-height: 1.45; }
+.mejiro-say::after { content: ""; position: absolute; left: 40px; bottom: -4px; width: 10px; height: 10px; background: inherit; transform: rotate(45deg); }
+.ed-stage .mejiro-box { position: absolute; margin: 0; padding: 0; align-items: flex-end; pointer-events: none; }
+.ed-stage .mejiro { pointer-events: auto; }
+.ed-stage .mejiro img { width: 60px; height: 60px; }
+.ed-stage .mejiro-say { position: absolute; right: 68px; bottom: 14px; width: max-content; max-width: 220px; margin: 0; }
+.ed-stage .mejiro-say::after { left: auto; right: -4px; bottom: 14px; }
+.ed-stage .in-corner .mejiro-say { right: 0; bottom: 68px; }
+.ed-stage .in-corner .mejiro-say::after { right: 24px; bottom: -4px; }
+@media (max-height: 560px) { .side .mejiro-box { display: none; } .side .status { margin-top: auto; } }
