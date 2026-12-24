@@ -278,4 +278,21 @@ Recortar imágenes (`crop`), recorrer con la rueda (`scroll` en `column`, y las 
 - Binario: 1.268.736 B (+13 KB). Studio: 870.912 B (+18 KB). Sin dependencias nuevas.
 - Lección: con `SetTrimming`, DirectWrite descarta las líneas que no caben en el alto del layout y `GetLineMetrics` no las cuenta. Para saber cuánto ocupa un texto, el alto tiene que sobrar.
 
+GIF (PNG animado en `image`; Studio convierte), build release, 96 ppp, Windows 11, 24-12-2026. Tres copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario (8, sin el buscador), conjunto de trabajo privado a los 60 s:
+- 0.18.0: 7.212 y 6.808 KB; ahora, sin GIF: 7.364 y 7.000 KB (+0,2 MB, por debajo del umbral). Los mismos 47 módulos. CPU (segundos 5 a 60): 0.18.0 4,00 y 3,26 M ciclos/s; ahora 4,26 y 3,08 M. **Sin coste para quien no los usa.**
+- Con un widget de 160 × 160 con un GIF de 128 px, 30 fotogramas y 10 por segundo, obligado a moverse siempre: 9.532 y 9.108 KB (**+2,1 MB**: 1,9 los fotogramas) y 17,32 y 13,70 M ciclos/s (**+11–13 M, unos 0,2–0,3 % de un núcleo**). Pasa del umbral del reposo, pero solo mientras se ve: tapado o con «Animaciones» apagado no se mueve ni arma su temporizador (probado con otra ventana encima).
+- Binario: 1.280.512 B (+12 KB). Sin dependencias nuevas (característica `Win32_System_SystemServices` del crate `windows`).
+- A 25 fotogramas por segundo y sin pasar por Direct2D (`View::advance`: se guarda una vez lo que hay debajo del GIF y cada fotograma se compone encima a mano), el mismo día, cinco copias a la vez, dos rondas con el orden invertido; el mismo GIF de 128 px (3 s), siempre en movimiento:
+  - 0.18.0, sin GIF: 6.624 y 6.812 KB; 2,21 y 2,23 M ciclos/s.
+  - Lo anterior, a 10 por segundo: 9.212 y 9.060 KB; 10,53 y 10,06 M (**+8,1 M**).
+  - Ahora, a 10: 8.908 y 8.852 KB; 4,38 y 3,97 M (**+2,0 M**). A 20: 11.120 y 11.200 KB; 5,85 y 6,42 M (+3,9 M). A 25: 12.252 y 11.876 KB; 7,65 y 6,44 M (**+4,8 M, un 0,1 % de un núcleo**; 24,8 cambios por segundo contados en la ventana).
+  - La memoria son los fotogramas (ancho × alto × 4 cada uno): 75 de 128 px, 4,7 MB. Tope: 8 MB por imagen y 12 entre todas.
+  - Binario: 1.284.608 B. Studio: 886.784 B. Sin dependencias nuevas.
+- Lección: Windows no avisa por el gancho de ventana activa si se cierra una ventana que no era la activa: el GIF que tapaba sigue quieto hasta el siguiente cambio de ventana.
+
+Degradado en el fondo de los widgets (`degradado` por copia en `escritorio.json`; pinceles lineal y radial de Direct2D), build release, 96 ppp, Windows 11, 24-12-2026. Cinco copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario (8, sin el buscador ni GIF), todos con el mismo fondo, conjunto de trabajo privado a los 60 s:
+- Con cristal: 0.18.0, 6.716 y 7.548 KB; ahora, 7.244 y 7.108 KB. **Sin coste para quien no lo usa.** CPU (segundos 5 a 60): 0.18.0 4,01 y 3,04 M ciclos/s; ahora 3,22 y 3,15 M.
+- Los 8 en color liso: 7.404 y 7.160 KB; 2,76 y 3,11 M ciclos/s. En degradado recto: 8.072 y 8.152 KB; 3,35 y 3,68 M. En círculo: 8.212 y 8.064 KB; 3,25 y 3,80 M. Frente al liso, **+0,8 MB entre los 8 (unos 100 KB por widget) y +0,6 M ciclos/s**, por debajo de los umbrales.
+- Binario: 1.291.264 B. Studio: 898.048 B. Sin dependencias ni características nuevas.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

@@ -4,7 +4,7 @@
 
 /// Tolerancia al comparar vencimientos: `GetTickCount64` avanza a saltos de
 /// ~15,6 ms, así que un vencimiento «casi alcanzado» se da por cumplido.
-const SLACK_MS: u64 = 16;
+pub const SLACK_MS: u64 = 16;
 
 #[derive(Default)]
 pub struct Scheduler {

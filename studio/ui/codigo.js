@@ -296,7 +296,7 @@ PIECES ("type")
 - calendar: { "source": "now" } this month; needs a "time" source. Full width, 168 px high.
 - divider: { } a thin line, full width.
 - note: { "h": 40-1200, "placeholder": "..." } a note the user writes. Only one per widget.
-- image: { "src": "assets/x.png", "w": 8-256, "h": 8-256, "crop": { "shape": "square" | "rounded" | "circle" | "flower" | "hexagon", "x": 0-100, "y": 0-100, "zoom": 1-4, "radius": 0-128 } } only with the image files listed at the end. "crop" is optional: the image fills the box and is cut to the shape; "x" and "y" say which part shows (50 is the center).
+- image: { "src": "assets/x.png", "w": 8-256, "h": 8-256, "crop": { "shape": "square" | "rounded" | "circle" | "flower" | "hexagon", "x": 0-100, "y": 0-100, "zoom": 1-4, "radius": 0-128 } } only with the image files listed at the end. "crop" is optional: the image fills the box and is cut to the shape; "x" and "y" say which part shows (50 is the center). An animated image moves by itself; there is nothing to set.
 - button: { "icon": "assets/x.png", "do": "media.toggle" | "media.next" | "media.previous", "size": 24-96 } music only. Needs a "media" source. Icons that always exist: "assets/anterior.png" (previous), "assets/siguiente.png" (next) and "assets/estado-{{music.playing}}.png" (play or pause, where "music" is the name of the media source).
 - free: { "children": [...] } only as the first piece of "ui", instead of column. Each child adds "x" and "y": "start", "center", "end" or a number of px from the left or top edge, and full width pieces can add "w". Pieces may overlap. Images are drawn below everything else.
 

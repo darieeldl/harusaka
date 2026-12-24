@@ -208,8 +208,9 @@ impl Drop for Editor {
 
 /// Fondo, texto y texto tenue del editor, como el panel pero opacos.
 fn colors(face: Face) -> [COLORREF; 3] {
-    if let Some(bg) = face.solid {
-        return [bg, view::text_on(bg), view::muted_on(bg)].map(colorref);
+    // De un degradado, el color de en medio: aquí se escribe.
+    if let Some(bg) = view::shades(face) {
+        return [bg[1], view::text_on(bg[1]), view::muted_on(bg)].map(colorref);
     }
     // COLORREF es 0x00BBGGRR.
     if face.light {
@@ -798,7 +799,7 @@ mod tests {
             let instance = GetModuleHandleW(None).unwrap();
             register(instance.into()).unwrap();
             let mut pink = Face::default();
-            pink.set_solid(0xF6D3DF);
+            pink.set_solid(0xF6D3DF, None);
             let back = || {
                 let mut b = LOGBRUSH::default();
                 EDITOR.with(|e| {

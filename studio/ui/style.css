@@ -157,12 +157,6 @@ h1 { margin: 0; font-size: var(--display); font-weight: 600; flex: 1 1 auto; }
 .mini img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .mini span { font-size: var(--small); color: var(--soft); padding: 4px; text-align: center; }
 .mini.light { border-color: rgba(0, 0, 0, 0.25); background: rgba(247, 247, 250, 0.7); }
-/* La vista previa es del panel oscuro: se invierte, sin cambiar los tonos. */
-.mini.light img { filter: invert(1) hue-rotate(180deg); }
-/* Color liso: la vista previa se mezcla con él y solo quedan sus dibujos. */
-.mini.solid { isolation: isolate; }
-.mini.solid img { mix-blend-mode: screen; }
-.mini.solid.light img { mix-blend-mode: multiply; }
 .mini.selected { border: 2px solid var(--accent); z-index: 2; }
 .mini.dragging { opacity: 0.85; cursor: grabbing; z-index: 3; }
 .desk-wrap .chips { margin-top: 14px; }
@@ -233,6 +227,18 @@ select.input { appearance: auto; }
 .swatches.panels .swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
 .swatches.panels .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
 .swatch.any { background: conic-gradient(#f26d6d, #f2c66d, #6ddb8f, #6dc8f2, #a98cf2, #f26d6d); }
+/* Fondo del widget: cuatro aspectos en una fila, y el degradado */
+.segmented.backs button { flex: 1 1 auto; padding: 0 4px; }
+.fade { display: flex; flex-direction: column; gap: 12px; }
+.fade-ends { display: flex; align-items: center; gap: 12px; }
+.fade-ends .btn { margin-left: auto; }
+.fade-end { display: flex; align-items: center; gap: 8px; font-size: var(--body); color: var(--soft); cursor: pointer; }
+.fade-end input { width: 30px; height: 30px; padding: 0; border: 1px solid var(--line2); border-radius: 50%; background: none; overflow: hidden; cursor: pointer; }
+.fade-end input::-webkit-color-swatch-wrapper { padding: 0; }
+.fade-end input::-webkit-color-swatch { border: 0; }
+.ways { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.ways button { height: 34px; padding: 0; border: 1px solid var(--line2); border-radius: var(--r-control); font-size: var(--body); }
+.ways button[aria-pressed="true"] { border-color: transparent; box-shadow: 0 0 0 2px var(--accent); }
 .btn.custom { margin-left: 6px; }
 .btn.custom[aria-pressed="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
 
@@ -366,18 +372,18 @@ select.input { appearance: auto; }
 
 /* El mejiro que acompaña (mejiro.js): en el menú y sobre el widget que se
    edita. Un clic, un consejo. */
-.mejiro-box { position: relative; margin-top: auto; padding-left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.mejiro-box { position: relative; margin-top: auto; padding-left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .mejiro-box + .status { margin-top: 0; }
 .mejiro-box[hidden] + .status { margin-top: auto; }
 .mejiro { padding: 0; border: 0; border-radius: var(--r-control); background: none; cursor: pointer; }
-.mejiro img { display: block; width: 80px; height: 80px; }
+.mejiro img { position: relative; display: block; width: 80px; height: 80px; }
 .mejiro-say { position: relative; max-width: 204px; margin-left: -4px; padding: 10px 12px; border-radius: var(--r-card); background: #34343b; color: var(--text); font-size: var(--small); line-height: 1.45; }
-.mejiro-say::after { content: ""; position: absolute; left: 40px; bottom: -4px; width: 10px; height: 10px; background: inherit; transform: rotate(45deg); }
+.mejiro-say::after { content: ""; position: absolute; left: 37px; bottom: -4px; width: 10px; height: 10px; background: inherit; transform: rotate(45deg); }
 .ed-stage .mejiro-box { position: absolute; margin: 0; padding: 0; align-items: flex-end; pointer-events: none; }
 .ed-stage .mejiro { pointer-events: auto; }
 .ed-stage .mejiro img { width: 60px; height: 60px; }
-.ed-stage .mejiro-say { position: absolute; right: 68px; bottom: 14px; width: max-content; max-width: 220px; margin: 0; }
-.ed-stage .mejiro-say::after { left: auto; right: -4px; bottom: 14px; }
+.ed-stage .mejiro-say { position: absolute; right: 68px; bottom: 10px; width: max-content; max-width: 260px; margin: 0; }
+.ed-stage .mejiro-say::after { left: auto; right: -4px; bottom: 18px; }
 .ed-stage .in-corner .mejiro-say { right: 0; bottom: 68px; }
 .ed-stage .in-corner .mejiro-say::after { right: 24px; bottom: -4px; }
 @media (max-height: 560px) { .side .mejiro-box { display: none; } .side .status { margin-top: auto; } }

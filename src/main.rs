@@ -58,6 +58,7 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT, NINF_KEY};
@@ -100,7 +101,8 @@ const DPI_MSG: u32 = WM_APP + 8;
 /// Terminó el proceso hijo que busca versiones nuevas: `wParam` dice cómo
 /// (ver `update`).
 const UPDATE_MSG: u32 = WM_APP + 9;
-// `WM_APP + 10` es `media::MSG`, y `WM_APP + 11`, `note::MSG`.
+// `WM_APP + 10` es `media::MSG`; `WM_APP + 11`, `note::MSG`, y `WM_APP + 12`,
+// `app::ANIM_MSG`.
 /// Bits de `wParam` en los mensajes del ratón (`MK_LBUTTON`, `MK_SHIFT`):
 /// solo dos números, no merecen otra característica del crate `windows`.
 const MK_LBUTTON: usize = 0x1;
@@ -518,9 +520,10 @@ fn studio_commands() {
                     copy,
                     widget,
                     rgb,
+                    fade,
                     all,
                 } => {
-                    a.set_panel(copy, &widget, rgb, all);
+                    a.set_panel(copy, &widget, rgb, fade, all);
                     CopyAction::None
                 }
                 Command::Color(rgb) => {
@@ -530,6 +533,10 @@ fn studio_commands() {
                 Command::SearchLook(look) => {
                     a.set_search_look(look);
                     CopyAction::None
+                }
+                Command::Animations(on) => {
+                    a.set_still(!on);
+                    CopyAction::Reload
                 }
                 Command::SameOpacity { on, copy, widget } => {
                     a.set_same_opacity(on, copy, &widget);
@@ -1307,6 +1314,30 @@ extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     Ok(())
                 });
                 LRESULT(0)
+            }
+            // Puede haber quedado a la vista una imagen animada.
+            app::ANIM_MSG => {
+                with_app(|a| {
+                    a.wake_anims();
+                    Ok(())
+                });
+                LRESULT(0)
+            }
+            WM_TIMER if wp.0 == app::ANIM_TIMER_ID => {
+                with_app(App::animate);
+                LRESULT(0)
+            }
+            // La pantalla se apagó o se encendió (solo con imágenes animadas).
+            WM_POWERBROADCAST if wp.0 == PBT_POWERSETTINGCHANGE as usize && lp.0 != 0 => {
+                let s = &*(lp.0 as *const windows::Win32::System::Power::POWERBROADCAST_SETTING);
+                if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+                    let on = s.Data[0] != 0;
+                    with_app(|a| {
+                        a.screen(on);
+                        Ok(())
+                    });
+                }
+                LRESULT(1)
             }
             WM_TIMER if wp.0 == app::TIMER_ID => {
                 with_app(|a| a.refresh(false, false));

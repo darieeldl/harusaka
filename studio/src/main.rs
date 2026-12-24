@@ -93,7 +93,7 @@ const MEJIRO: &str = include_str!("../ui/mejiro.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 /// El mejiro, la mascota: las poses que usa la página, por su nombre.
-const BIRDS: [(&str, &str); 6] = [
+const BIRDS: [(&str, &str); 7] = [
     (
         "normal",
         include_str!("../../assets/mascota/mejiro-normal.svg"),
@@ -115,6 +115,10 @@ const BIRDS: [(&str, &str); 6] = [
         include_str!("../../assets/mascota/mejiro-celebra.svg"),
     ),
     ("rama", include_str!("../../assets/mascota/mejiro-rama.svg")),
+    (
+        "rama-duerme",
+        include_str!("../../assets/mascota/mejiro-rama-duerme.svg"),
+    ),
 ];
 
 /// Lo que se sabe del último estado, para lo que se pide fuera de la página:
@@ -715,6 +719,27 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
         std::thread::spawn(move || {
             let color = KNOWN.lock().ok().and_then(|k| k.color.clone());
             let png = maker::template(&name, color.as_deref());
+            responder.respond(response(png.map(|p| ("image/png", Cow::Owned(p)))));
+        });
+        return;
+    }
+    // Una miniatura del escritorio con el panel claro o de color.
+    if let (Some(folder), Some(panel)) = (
+        path.strip_prefix("/preview/").and_then(percent_decode),
+        req.uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("panel="))),
+    ) {
+        let panel = panel.to_owned();
+        std::thread::spawn(move || {
+            let (dir, color) = KNOWN.lock().map_or((None, None), |k| {
+                let dir = k.widgets.iter().find(|(f, _)| *f == folder);
+                (dir.map(|(_, p)| p.clone()), k.color.clone())
+            });
+            let png = dir
+                .and_then(|d| maker::look(&d, &panel, color.as_deref()))
+                // Mejor la de siempre que un hueco.
+                .or_else(|| preview(&folder));
             responder.respond(response(png.map(|p| ("image/png", Cow::Owned(p)))));
         });
         return;

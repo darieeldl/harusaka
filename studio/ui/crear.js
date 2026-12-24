@@ -279,6 +279,7 @@ const SVG = {
   ring: ["M12 4a8 8 0 1 0 8 8", "M15.500 4.800a8 8 0 0 1 3.700 3.700"],
   bar: ["M5 9h14a3 3 0 0 1 0 6H5a3 3 0 0 1 0-6z", "M5 12h6"],
   sparkline: ["M3 16l5-6l4 4l4-7l5 6"],
+  gif: ["M4 5h16v14H4z", "M10 9l5 3l-5 3z"],
   image: ["M4 5h16v14H4z", "M4 16l5-5l4 4l3-3l4 4", "M15 9h.01"],
   media: ["M9 18V6l10-2v12", "M9 18a2.500 2.500 0 1 1-5 0a2.500 2.500 0 1 1 5 0", "M19 16a2.500 2.500 0 1 1-5 0a2.500 2.500 0 1 1 5 0"],
   calendar: ["M4 6h16v14H4z", "M4 10h16", "M8 14h.01", "M12 14h.01", "M16 14h.01", "M8 17h.01", "M12 17h.01"],
@@ -314,6 +315,7 @@ const PIECES = [
       { type: "grid", columns: 3, children: [b("anterior", "previous", 40), b(`estado-{{${m}.playing}}`, "toggle", 56, "accent"), b("siguiente", "next", 40)] }];
   } },
   { id: "image", t: tr("Image", "Imagen"), before: pickImage, make: (img) => [{ type: "image", src: img.src, w: img.w, h: img.h }] },
+  { id: "gif", t: "GIF", before: () => pickImage("image/gif,image/webp,image/png,image/apng"), make: (img) => [{ type: "image", src: img.src, w: img.w, h: img.h }] },
   { id: "note", t: tr("Note", "Nota"), full: true, once: true, make: () => [{ type: "note", h: 100, placeholder: tr("Click to write", "Haz clic para escribir") }] },
   { id: "divider", t: tr("Line", "Línea"), full: true, make: () => [{ type: "divider" }] },
 ];
@@ -336,9 +338,9 @@ function describe(n) {
 
 // Una imagen del equipo: se reduce aquí a lo que admite el formato y se pasa
 // a PNG, sea cual sea el original.
-function pickImage() {
+function pickImage(accept = "image/png,image/jpeg,image/webp,image/gif,image/bmp") {
   return new Promise((done) => {
-    const input = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif,image/bmp" });
+    const input = el("input", { type: "file", accept });
     input.addEventListener("cancel", () => done(null));
     input.addEventListener("change", async () => {
       try {
@@ -354,8 +356,9 @@ function pickImage() {
 
 async function importImage(file) {
   const bmp = await createImageBitmap(file);
-  let k = Math.min(1, 512 / Math.max(bmp.width, bmp.height)), blob;
-  do {
+  const moving = await importMoving(file).catch(() => null);
+  let k = Math.min(1, 512 / Math.max(bmp.width, bmp.height)), blob = moving?.blob;
+  while (!blob || (!moving && blob.size > 700000)) {
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(bmp.width * k));
     c.height = Math.max(1, Math.round(bmp.height * k));
@@ -364,13 +367,190 @@ async function importImage(file) {
     g.drawImage(bmp, 0, 0, c.width, c.height);
     blob = await new Promise((r) => c.toBlob(r, "image/png"));
     k *= 0.75;
-  } while (blob.size > 700000);
+  }
   const name = "img-" + randomId(10) + ".png";
   const r = await call("imagen/" + name, blob);
   if (!r.ok) throw new Error(r.error);
   const side = (n) => Math.max(8, Math.round(96 * n / Math.max(bmp.width, bmp.height)));
   natural.set("assets/" + name, bmp.width / bmp.height);
+  if (moving) movingImages.set("assets/" + name, moving.lost);
   return { src: "assets/" + name, w: side(bmp.width), h: side(bmp.height) };
+}
+
+// --- GIF ---
+//
+// Un GIF (o un WebP o PNG animado) se pasa a PNG animado, que es lo que lee el
+// motor (docs/hwidget-v1.md, `image`). Para que quepa en 1 MB sin perder
+// fotogramas: una paleta de 255 colores para todos, y de cada uno solo lo que
+// cambia. Si aun así no cabe, primero pierde tamaño, y solo después fluidez.
+
+// Por ruta: lo que se perdió, para decirlo (`cut`, `small`, `slow`).
+const movingImages = new Map();
+const GIF = { side: 256, least: 112, frames: 120, ms: 40, seconds: 12, slowest: 200, bytes: 980000 };
+
+// `null`: no se mueve.
+async function importMoving(file) {
+  if (!window.ImageDecoder || !(await ImageDecoder.isTypeSupported(file.type))) return null;
+  const dec = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type });
+  try {
+    await dec.tracks.ready;
+    await dec.completed;
+    const count = dec.tracks.selectedTrack.frameCount;
+    if (!dec.tracks.selectedTrack.animated || count < 2) return null;
+    const at = async (i) => (await dec.decode({ frameIndex: i })).image;
+    // Cuánto dura cada uno; sin duración o casi, 100 ms, como el navegador.
+    const times = [];
+    let total = 0, side = 0;
+    for (let i = 0; i < Math.min(count, 1000) && total < GIF.seconds * 1000; i++) {
+      const f = await at(i);
+      const ms = f.duration > 10000 ? f.duration / 1000 : 100;
+      side = Math.max(f.displayWidth, f.displayHeight);
+      f.close();
+      times.push(ms);
+      total += ms;
+    }
+    const lost = { cut: times.length < count };
+    let k = Math.min(1, GIF.side / side), step = Math.max(GIF.ms, total / GIF.frames);
+    for (let tries = 0; tries < 16; tries++) {
+      const blob = await movingPng(at, times, step, k);
+      if (blob.size <= GIF.bytes) return { blob, lost };
+      // Lo que falta, de una vez: el peso va con el cuadrado del lado.
+      const less = Math.min(0.92, Math.sqrt(GIF.bytes / blob.size) * 0.98);
+      if (side * k > GIF.least) {
+        k = Math.max(GIF.least / side, k * less);
+        lost.small = true;
+      } else if (step < GIF.slowest) {
+        step = Math.min(GIF.slowest, step * 1.3);
+        lost.slow = true;
+      } else k *= less;
+    }
+    return null;
+  } finally {
+    dec.close();
+  }
+}
+
+async function movingPng(at, times, step, k) {
+  const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
+  const frames = [];
+  let now = 0, next = 0;
+  for (const [i, ms] of times.entries()) {
+    const start = now;
+    now += ms;
+    // Más seguidos de lo que se mueve: el anterior dura más.
+    if (frames.length && (start < next - 1 || frames.length === GIF.frames)) { frames.at(-1).ms += ms; continue; }
+    next = Math.max(next + step, start);
+    const f = await at(i);
+    if (!frames.length) {
+      c.width = Math.max(1, Math.round(f.displayWidth * k));
+      c.height = Math.max(1, Math.round(f.displayHeight * k));
+      g.imageSmoothingQuality = "high";
+    }
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(f, 0, 0, c.width, c.height);
+    f.close();
+    frames.push({ ms, px: new Uint8Array(g.getImageData(0, 0, c.width, c.height).data.buffer) });
+  }
+  const { palette, index } = paletteOf(frames);
+  let before = null;
+  for (const f of frames) {
+    const now = index(f.px);
+    // Solo lo que cambia, con lo demás transparente. No vale si algo pasa a
+    // ser transparente: eso no se puede poner encima.
+    let over = !!before;
+    for (let i = 0; over && i < now.length; i++) over = now[i] === before[i] || palette[now[i]][3] === 255;
+    f.over = over;
+    f.data = await deflateRows(over ? now.map((v, i) => (v === before[i] ? 0 : v)) : now, c.width);
+    before = now;
+  }
+  return joinPng(frames, palette, c.width, c.height);
+}
+
+// Una paleta para todos los fotogramas: se parte una y otra vez el grupo de
+// colores que más varía. El 0 es el transparente.
+function paletteOf(frames) {
+  const key = (p, i) => (p[i] >> 3) << 13 | (p[i + 1] >> 3) << 8 | (p[i + 2] >> 3) << 3 | p[i + 3] >> 5;
+  const n = new Uint32Array(1 << 18), sum = [0, 1, 2, 3].map(() => new Float64Array(1 << 18));
+  for (const { px } of frames) for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 8) continue;
+    const q = key(px, i);
+    n[q]++;
+    for (let c = 0; c < 4; c++) sum[c][q] += px[i + c];
+  }
+  const all = [];
+  for (let q = 0; q < n.length; q++) if (n[q]) all.push({ q, n: n[q], c: sum.map((s) => s[q] / n[q]) });
+  const box = (list) => {
+    const total = list.reduce((a, x) => a + x.n, 0);
+    const mean = [0, 1, 2, 3].map((c) => list.reduce((a, x) => a + x.c[c] * x.n, 0) / total);
+    const vary = [0, 1, 2, 3].map((c) => list.reduce((a, x) => a + (x.c[c] - mean[c]) ** 2 * x.n, 0));
+    return { list, mean, most: vary.indexOf(Math.max(...vary)), error: list.length > 1 ? Math.max(...vary) : 0 };
+  };
+  const boxes = all.length ? [box(all)] : [];
+  while (boxes.length && boxes.length < 255) {
+    const worst = boxes.reduce((a, b) => (b.error > a.error ? b : a));
+    if (!worst.error) break;
+    const { list, mean, most } = worst;
+    const low = list.filter((x) => x.c[most] <= mean[most]), high = list.filter((x) => x.c[most] > mean[most]);
+    if (!low.length || !high.length) { worst.error = 0; continue; }
+    boxes.splice(boxes.indexOf(worst), 1, box(low), box(high));
+  }
+  const palette = [[0, 0, 0, 0], ...boxes.map((b) => b.mean.map((v, c) => (c === 3 && v > 247 ? 255 : Math.round(v))))];
+  const to = new Uint8Array(1 << 18);
+  boxes.forEach((b, i) => { for (const x of b.list) to[x.q] = i + 1; });
+  const index = (px) => {
+    const out = new Uint8Array(px.length / 4);
+    for (let i = 0; i < out.length; i++) out[i] = px[i * 4 + 3] < 8 ? 0 : to[key(px, i * 4)];
+    return out;
+  };
+  return { palette, index };
+}
+
+// Las filas de un PNG, cada una con su byte de filtro (ninguno), comprimidas.
+async function deflateRows(px, w) {
+  const h = px.length / w, rows = new Uint8Array((w + 1) * h);
+  for (let y = 0; y < h; y++) rows.set(px.subarray(y * w, (y + 1) * w), y * (w + 1) + 1);
+  const zip = new Blob([rows]).stream().pipeThrough(new CompressionStream("deflate"));
+  return new Uint8Array(await new Response(zip).arrayBuffer());
+}
+
+function movingNote({ cut, small, slow }) {
+  return (cut ? tr(" It was long: only the first seconds were kept.", " Era largo: se quedaron los primeros segundos.") : "") +
+    (slow ? tr(" It was too heavy: it lost sharpness and some frames.", " Pesaba demasiado: perdió nitidez y algunos fotogramas.")
+      : small ? tr(" It was heavy: it lost a little sharpness.", " Pesaba mucho: perdió algo de nitidez.") : "");
+}
+
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+
+function joinPng(frames, palette, w, h) {
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])];
+  const chunk = (type, ...data) => {
+    const n = data.reduce((a, d) => a + d.length, 0), b = new Uint8Array(n + 12), v = new DataView(b.buffer);
+    v.setUint32(0, n);
+    for (let i = 0; i < 4; i++) b[4 + i] = type.charCodeAt(i);
+    let at = 8, crc = -1;
+    for (const d of data) { b.set(d, at); at += d.length; }
+    for (let i = 4; i < at; i++) crc = CRC[(crc ^ b[i]) & 255] ^ (crc >>> 8);
+    v.setUint32(at, ~crc >>> 0);
+    parts.push(b);
+  };
+  const nums = (...pairs) => {
+    const b = new Uint8Array(pairs.reduce((a, [size]) => a + size, 0)), v = new DataView(b.buffer);
+    let at = 0;
+    for (const [size, n] of pairs) { v["setUint" + size * 8](at, n); at += size; }
+    return b;
+  };
+  let seq = 0;
+  // 8 bits por píxel, con paleta.
+  chunk("IHDR", nums([4, w], [4, h], [1, 8], [1, 3], [1, 0], [1, 0], [1, 0]));
+  chunk("acTL", nums([4, frames.length], [4, 0]));
+  chunk("PLTE", Uint8Array.from(palette.flatMap((c) => c.slice(0, 3))));
+  chunk("tRNS", Uint8Array.from(palette.map((c) => c[3])));
+  for (const [i, f] of frames.entries()) {
+    chunk("fcTL", nums([4, seq++], [4, w], [4, h], [4, 0], [4, 0], [2, Math.min(65535, Math.round(f.ms))], [2, 1000], [1, 0], [1, f.over ? 1 : 0]));
+    if (i) chunk("fdAT", nums([4, seq++]), f.data); else chunk("IDAT", f.data);
+  }
+  chunk("IEND");
+  return new Blob(parts, { type: "image/png" });
 }
 
 const randomId = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => (b % 36).toString(36)).join("");
@@ -707,7 +887,7 @@ async function addPiece(p, target) {
   if (p.once && noNote()) return;
   const w = ed.w;
   const got = p.before ? await p.before() : null;
-  if (!ed.w || ed.w !== w || (p.id === "image" && !got)) return;
+  if (!ed.w || ed.w !== w || ((p.id === "image" || p.id === "gif") && !got)) return;
   if (isFree()) return addFree(p, got, target);
   change(() => {
     const nodes = p.make(got);
@@ -1214,6 +1394,7 @@ const OPTIONS = {
         const img = await pickImage();
         if (img && pathOf(n) != null) change(() => { const k = Math.max(n.w, n.h) / Math.max(img.w, img.h); if (n.crop) { n.src = img.src; delete n.crop.x; delete n.crop.y; delete n.crop.zoom; } else Object.assign(n, { src: img.src, w: clampSide(img.w * k), h: clampSide(img.h * k) }); });
       } }),
+      movingImages.has(n.src) ? el("div", { class: "note", text: tr("It moves on your desktop, while nothing covers it. Here you see it still.", "Se mueve en tu escritorio, mientras nada lo tape. Aquí lo ves quieto.") + movingNote(movingImages.get(n.src)) }) : null,
       sizeSlider(n),
       ...cropFields(n),
       colorField(n, { title: tr("Its own colors", "Sus colores"), normal: "conic-gradient(#f26d6d, #f2c66d, #6ddb8f, #6dc8f2, #a98cf2, #f26d6d)" }),

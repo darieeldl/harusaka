@@ -813,6 +813,35 @@ impl Backdrop {
     }
 }
 
+/// ¿Se ve la parte `part` (en píxeles de la ventana) del widget? No, si algo
+/// ajeno a `ours` la tapa, aunque sea un poco.
+pub fn shows(widget: HWND, ours: &[HWND], part: RECT) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !IsWindowVisible(widget).as_bool()
+            || GetWindowRect(widget, &mut r).is_err()
+            || !GetMonitorInfoW(
+                MonitorFromWindow(widget, MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            )
+            .as_bool()
+        {
+            return false;
+        }
+        let area = RECT {
+            left: r.left + part.left,
+            top: r.top + part.top,
+            right: r.left + part.right,
+            bottom: r.top + part.bottom,
+        };
+        !under_other(widget, ours, &area, info.rcMonitor, GetForegroundWindow())
+    }
+}
+
 /// ¿Alguna ventana ajena, por encima de `widget`, tapa su rectángulo
 /// ampliado en `margin` (recortado al área de trabajo)?
 fn covered(widget: HWND, ours: &[HWND], margin: i32, work: RECT, monitor: RECT, fg: HWND) -> bool {
@@ -827,13 +856,20 @@ fn covered(widget: HWND, ours: &[HWND], margin: i32, work: RECT, monitor: RECT, 
             right: (r.right + margin).min(work.right),
             bottom: (r.bottom + margin).min(work.bottom),
         };
+        under_other(widget, ours, &area, monitor, fg)
+    }
+}
+
+/// ¿Alguna ventana ajena, por encima de `widget`, tapa `area` (en pantalla)?
+fn under_other(widget: HWND, ours: &[HWND], area: &RECT, monitor: RECT, fg: HWND) -> bool {
+    unsafe {
         let mut next = GetWindow(widget, GW_HWNDPREV);
         // Límite por si el orden cambia mientras se recorre.
         for _ in 0..10_000 {
             let Ok(h) = next else {
                 return false;
             };
-            if !ours.contains(&h) && hides(h, &area, monitor, fg) {
+            if !ours.contains(&h) && hides(h, area, monitor, fg) {
                 return true;
             }
             next = GetWindow(h, GW_HWNDPREV);

@@ -1,15 +1,30 @@
 # Próximos pasos
 
-## Dónde lo dejamos (23-12-2026)
+## Dónde lo dejamos (24-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión publicada:** 0.17.0 («Crear widgets», 23-12-2026; PR #69, y #18 en el catálogo).
-- **La anterior:** 0.16.0 («Inglés y español», 23-12-2026): los dos idiomas, Studio con una sola página de widgets y el Reloj mundial de cuatro ciudades.
-- **En curso, la 0.18.0** (rama `version-0.18`, pedida por el usuario el 23-12-2026), una cosa cada vez:
+- **Última versión:** 0.19.0 (GIF y degradado en los widgets, y arreglos del mejiro, 24-12-2026). El catálogo no cambió.
+- **Estado al cerrar:** nada a medias. El usuario probó los GIF y el degradado antes de publicar.
+- **Preguntas que el usuario no ha contestado** (hechas dos veces; recordárselas una vez, sin insistir):
+  1. ¿Envió la solicitud de la firma a SignPath? `docs/FIRMA.md` dice que está pedida; más abajo consta solo como propuesta.
+  2. ¿Quiere un mensaje corto y una lista de qué mirar para 5–10 probadores (alguno con portátil o dos pantallas)? Es lo recomendado antes de darlo a conocer a lo grande.
+- **Lo siguiente, a elegir con el usuario:** más widgets en el catálogo (15–20), un vídeo corto, y el formato en inglés.
+- **Sin medir todavía:** el consumo mientras se gira la rueda, y la prueba larga del montón con música, red, notas y el buscador (para cuando el usuario deje el equipo).
+- **Herramientas de prueba:** en la carpeta `harusaka-pruebas`, junto a la del repositorio (solo en el equipo del usuario), con su `LEEME.md`: Studio con el motor de verdad, Harusaka aislado y medición de dos versiones.
+- **La 0.19.0: GIF en los widgets** (pedido por el usuario). Decisiones técnicas:
+  - El motor lee PNG animado con el crate que ya usaba; Studio convierte el GIF (`importMoving` en `crear.js`). Sin dependencias, y un Harusaka anterior enseña la primera imagen.
+  - 25 fotogramas por segundo (a 10 se veía como stop motion), con tope de memoria, y solo mientras se ve. Interruptor «Animaciones» en Ajustes. En el editor se ve quieto.
+  - Para caber en 1 MB, Studio usa una paleta común y guarda de cada fotograma solo lo que cambia; si no basta, pierde nitidez antes que fluidez, y lo dice.
+  - Las miniaturas de Studio > Escritorio con panel claro o de color las dibuja el motor (`maker::look`): antes se invertía la vista previa, con las fotos.
+- **La 0.19.0: degradado en el fondo de los widgets** (pedido por el usuario, que delegó el diseño). Fijo, no animado: moverse obligaría a repintar el widget entero sin parar. Diez direcciones, doce ya combinados y uno a medida con dos colores, en Studio > Escritorio > Fondo. Va en `Face` (`fade`), junto al color liso: «Aplicar a todos», «Sincronizar» y las copias nuevas lo llevan. Si en una parte no se leería el texto, un color se acerca al otro (`view::fade_ends`) y Studio lo dice.
+- **La 0.19.0: arreglos del mejiro.** Dormido en el menú se quedaba sin rama, en el aire (`mejiro-rama-duerme.svg`); con la pantalla al 125 o 150 % sus cuadros salían desiguales (`crisp` en `mejiro.js`); el mensaje tapaba «En líneas / Libre» en ventanas pequeñas, y un consejo que nadie pidió ya no tapa el widget. Las pruebas `posado.mjs` y `pegado.mjs` lo comprueban en muchos tamaños.
+- **Al probar, por turnos:** el 24-12-2026 el equipo del usuario se quedó sin responder tras lanzar a la vez `clippy`, las pruebas, la compilación y varios Edge. No está demostrado que fuera por eso, pero como mucho una compilación y dos Edge a la vez.
+- **Visto el 24-12-2026, sin hacer:** un widget creado en Studio no lleva `license` ni se pide al compartir, y el catálogo la exige. Hay que añadirla a «Compartir».
+- **Idea del usuario, como ejemplo de hasta dónde llega el formato (24-12-2026):** un panel con buscador y accesos propios (apps, enlaces) que se recorre con teclas y ratón. Hoy faltan los accesos fijos, los enlaces con nombre y desplazar la lista del buscador. Los comandos libres, no: son la clase 3.
+- **La 0.18.0** (pedida por el usuario el 23-12-2026). **Publicada:**
   1. **Recortar imágenes, hecho:** `crop` en `image` (recta, redondeada, círculo, flor de cuatro pétalos y hexágono), con proporción, acercar y mover. El recorte se hace una vez, al leer el PNG: no cuesta nada al repintar.
   2. **El mejiro, compañero en Studio, hecho** (`studio/ui/mejiro.js`): el usuario eligió las maquetas A y B. En el menú lateral saluda; en el editor se posa sobre el widget, celebra al guardar (como mucho una vez por minuto: se guarda a cada cambio), busca si hay un error y se duerme a los 2 minutos sin tocar nada. Un clic, un consejo; en el editor sale uno solo a los 25 s y luego cada 5 min como mucho. Se quita en Ajustes. Nunca hay dos a la vez. Solo en Studio, nunca en el residente.
   3. **Recorrer con la rueda, hecho:** `scroll` en `column` (no un componente nuevo: el editor sigue entendiendo el mismo árbol) y las notas largas, que se mueven por líneas enteras. Solo se repinta al girarla. Una nota no puede ir dentro de una columna con `scroll`: no se sabría cuál de las dos se mueve.
   4. **Pulir, hecho:** los números de los anillos y del calendario caían 1 px por debajo del centro; etiquetas, enlaces y esquinas de Studio, medidos en los dos idiomas. Una palabra larguísima en una nota (una dirección) ya no se corta. No se encontró código ni estilos sin uso.
-  - **Falta:** que el usuario la pruebe, y publicarla cuando lo diga.
 - **La 0.17.0: crear widgets, que sea fácil** (23-12-2026). **Publicada.** El catálogo rechaza desde entonces archivos de fuentes en `assets/`. Hasta ahora había que escribir JSON a mano en `%APPDATA%`, y compartir pedía capturar, recortar y comprimir. En Studio, «Widgets» > «Crear widget»: se empieza en blanco o desde uno de siete, y se edita. Elegido por el usuario con maquetas: el widget en el centro, que se toca directamente (B), con las piezas a la izquierda y las opciones de la elegida a la derecha (A). Lo demás lo dejó a criterio de Claude. Decisiones técnicas:
   - **Se edita el propio `widget.json`**, sin formato intermedio (`studio/ui/crear.js`): lo que el editor no conoce se conserva. Los datos, ajustes y permisos se crean al usarlos y se quitan cuando nada los usa.
   - **Dibuja el motor**, no la página: lo que se ve es lo que saldrá en el escritorio. Un proceso hijo (`src/maker.rs`) devuelve la imagen y dónde quedó cada pieza. El residente no cambia.
@@ -69,7 +84,6 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
     - Quien venga de la 0.15.0 sin pasar por el instalador empieza en inglés. El README, la guía «Tu primer widget» y el catálogo están en inglés, con la versión en español al lado; siguen solo en español el formato (`hwidget-v1.md`) y los documentos internos.
   - **Orden al publicar la 0.16.0:** primero Harusaka y después, en el catálogo, los ocho widgets oficiales (en inglés con su traducción; el Reloj mundial no carga en una versión anterior y pide actualizar Harusaka), con dos ramas ya preparadas en local en `harusaka-widgets`: `ingles` (portada y herramientas, que copian `translations` de `--check` al índice) y, encima, `widgets-0.16` (los ocho widgets). La integración del catálogo compila Harusaka desde `main`: antes tiene que estar ahí la 0.16.0. El Reloj mundial pasa de 260 × 140 a 380 × 200: al actualizarlo puede pisar a un vecino.
 - **Pendientes, sin versión asignada:**
-  - **Cambiar la fuente del texto**, solo si cabe: 4 o 5 fuentes elegidas, no todas las de Windows (cada una ocupa distinto y puede cortar textos). Hay que medirla.
   - **Residuos de color en el cristal con fondos animados** (visto por el usuario el 23-12-2026). No es un fallo: el cristal es una captura que se renueva cada minuto (`LIVE_RETRY_MS`), y si el fondo cambia de paleta quedan los colores de antes. El fondo de color es la salida para quien le moleste. Ideas sin probar: mezclar cada captura con la anterior, capturar más a menudo si los colores cambian mucho, o que desenfoque Windows.
 - **Después:** el formato (`docs/hwidget-v1.md`) en inglés. Antes del lanzamiento grande, además: la firma y una beta con 5 a 10 personas, alguna con dos monitores. El «tema» del escritorio (guardar y compartir) queda para más adelante.
 - **Recomendado no hacer:** pasar Studio «a Rust». Ya lo está; solo la interfaz es web. Obligaría a rehacer todas las pantallas para ahorrar memoria solo mientras está abierto.

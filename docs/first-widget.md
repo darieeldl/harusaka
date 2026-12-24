@@ -89,7 +89,8 @@ Every time you save, Harusaka reloads the widget. Try this:
   [§3 of the format](hwidget-v1.md#color-colores-con-nombre-y-condiciones).
 
 - Add an image: save a PNG in the widget’s `assets/` folder and add
-  `{ "type": "image", "src": "assets/sun.png", "w": 48, "h": 48 }`. Draw it at
+  `{ "type": "image", "src": "assets/sun.png", "w": 48, "h": 48 }`. For a
+  GIF, add it in Harusaka Studio, which turns it into an animated PNG. Draw it at
   twice the size or more, so it stays sharp on a scaled display. With
   `"color": "accent"`, a white icon takes Harusaka’s color. More in
   [§3 of the format](hwidget-v1.md#image).

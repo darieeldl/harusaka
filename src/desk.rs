@@ -33,6 +33,7 @@
 //! sin él, el de por defecto.
 //! `buscador` (opcional): el estilo del buscador, `"cuadricula"` o `"mixto"`
 //! (ver `search::Look`); sin él, la lista.
+//! `animaciones` (opcional): `false` deja quietas las imágenes animadas.
 
 use std::path::Path;
 
@@ -60,6 +61,8 @@ pub struct Saved {
     pub color: Option<u32>,
     /// El estilo del buscador (`"buscador"`).
     pub search_look: Look,
+    /// Las imágenes animadas, quietas (`"animaciones": false`).
+    pub still: bool,
 }
 
 /// Lo que se guarda aparte de las copias, los atajos y la escala.
@@ -72,6 +75,7 @@ pub struct Prefs {
     pub color: u32,
     /// El estilo del buscador; no se escribe si es la lista.
     pub search_look: Look,
+    pub still: bool,
 }
 
 /// Un color `"#RRGGBB"` (de un archivo o de Studio) como 0xRRGGBB.
@@ -144,6 +148,56 @@ pub struct Face {
     /// Color liso del panel, 0xRRGGBB (`"panel": "#RRGGBB"`), en vez del
     /// cristal.
     pub solid: Option<u32>,
+    /// Con un color liso, el degradado que empieza en él (`"degradado"`).
+    pub fade: Option<Fade>,
+}
+
+/// Un degradado: en qué color acaba, 0xRRGGBB, y hacia dónde.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    pub to: u32,
+    pub toward: Toward,
+}
+
+/// Hacia dónde va un degradado: en recto, `x` e `y` de -1 a 1 (a la derecha y
+/// hacia abajo), o en círculo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Toward {
+    Side(i8, i8),
+    /// Del centro al borde.
+    Out,
+    /// Del borde al centro.
+    In,
+}
+
+/// Sus nombres en `escritorio.json` y en las órdenes de Studio.
+const TOWARD: [(&str, Toward); 10] = [
+    ("abajo", Toward::Side(0, 1)),
+    ("arriba", Toward::Side(0, -1)),
+    ("derecha", Toward::Side(1, 0)),
+    ("izquierda", Toward::Side(-1, 0)),
+    ("abajo-derecha", Toward::Side(1, 1)),
+    ("abajo-izquierda", Toward::Side(-1, 1)),
+    ("arriba-derecha", Toward::Side(1, -1)),
+    ("arriba-izquierda", Toward::Side(-1, -1)),
+    ("afuera", Toward::Out),
+    ("adentro", Toward::In),
+];
+
+impl Fade {
+    /// `{"hasta": "#RRGGBB", "hacia": "abajo"}`.
+    pub fn parse(v: &Value) -> Option<Self> {
+        let name = v.get("hacia")?.as_str()?;
+        Some(Self {
+            to: parse_color(v.get("hasta")?.as_str()?)?,
+            toward: TOWARD.iter().find(|(n, _)| *n == name)?.1,
+        })
+    }
+
+    pub fn to_json(self) -> Value {
+        let name = TOWARD.iter().find(|(_, t)| *t == self.toward);
+        json!({ "hasta": color_text(self.to), "hacia": name.map(|(n, _)| n) })
+    }
 }
 
 impl Face {
@@ -151,12 +205,16 @@ impl Face {
     pub fn set_glass(&mut self, light: bool) {
         self.light = light;
         self.solid = None;
+        self.fade = None;
     }
 
-    /// Un color liso, con el texto que mejor se lea sobre él.
-    pub fn set_solid(&mut self, rgb: u32) {
-        self.light = crate::view::dark_text_on(rgb);
+    /// Un color liso, o el degradado que empieza en él, con el texto que
+    /// mejor se lea encima.
+    pub fn set_solid(&mut self, rgb: u32, fade: Option<Fade>) {
+        let shown = crate::view::fade_ends(rgb, fade.map_or(rgb, |f| f.to));
+        self.light = crate::view::dark_text_on(shown[0]);
         self.solid = Some(rgb);
+        self.fade = fade;
     }
 }
 
@@ -166,6 +224,7 @@ impl Default for Face {
             opacity: OPAQUE,
             light: false,
             solid: None,
+            fade: None,
         }
     }
 }
@@ -254,9 +313,10 @@ fn parse(src: &str) -> Result<Saved, String> {
                 opacity: c.get("fondo").and_then(opacity).unwrap_or(OPAQUE),
                 light: name("tono").and_then(parse_tone).unwrap_or(false),
                 solid: None,
+                fade: None,
             };
             if let Some(rgb) = name("panel").and_then(parse_color) {
-                face.set_solid(rgb);
+                face.set_solid(rgb, c.get("degradado").and_then(Fade::parse));
             }
             Some(Placement {
                 widget: widget.to_owned(),
@@ -284,6 +344,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         })
         .unwrap_or_default();
     let no_updates = v.get("versiones").and_then(Value::as_bool) == Some(false);
+    let still = v.get("animaciones").and_then(Value::as_bool) == Some(false);
     let same_opacity = v.get("fondo_igual").and_then(Value::as_bool) == Some(true);
     let color = v.get("color").and_then(Value::as_str).and_then(parse_color);
     let search_look = v
@@ -305,6 +366,7 @@ fn parse(src: &str) -> Result<Saved, String> {
         same_opacity,
         color,
         search_look,
+        still,
     })
 }
 
@@ -333,6 +395,9 @@ pub fn write(
             }
             if let Some(rgb) = c.face.solid {
                 o["panel"] = json!(color_text(rgb));
+                if let Some(fade) = c.face.fade {
+                    o["degradado"] = fade.to_json();
+                }
             } else if c.face.light {
                 o["tono"] = json!(tone_name(true));
             }
@@ -342,8 +407,9 @@ pub fn write(
             o
         })
         .collect();
-    // `bloqueado`, `atajos`, `versiones`, `fondo`, `tono`, `panel`, `fondo_igual`,
-    // `color` y `buscador` solo se escriben si hacen falta: sin ellos, el archivo es igual que antes.
+    // `bloqueado`, `atajos`, `versiones`, `fondo`, `tono`, `panel`, `degradado`, `fondo_igual`,
+    // `color`, `buscador` y `animaciones` solo se escriben si hacen falta: sin ellos, el
+    // archivo es igual que antes.
     let mut doc = json!({ "copias": list, "escala": (scale * 100.0).round() / 100.0 });
     if prefs.locked {
         doc["bloqueado"] = json!(true);
@@ -362,6 +428,9 @@ pub fn write(
     }
     if prefs.search_look != Look::List {
         doc["buscador"] = json!(prefs.search_look.name());
+    }
+    if prefs.still {
+        doc["animaciones"] = json!(false);
     }
     let text = serde_json::to_string_pretty(&doc)?;
     let tmp = path.with_extension("json.tmp");
@@ -588,6 +657,7 @@ mod tests {
             opacity: 40,
             light: true,
             solid: None,
+            fade: None,
         };
         let mut desk = plan(Some(&[clock]), &["clock", "nuevo"]);
         assert_eq!(desk[1].face, Face::default());
@@ -660,6 +730,33 @@ mod tests {
         );
     }
 
+    /// Un degradado mal escrito deja el color liso.
+    #[test]
+    fn reads_fades() {
+        let saved = parse(
+            r##"{"copias": [
+                {"widget": "a", "panel": "#1F2A44", "degradado": {"hasta": "#4a2b57", "hacia": "afuera"}},
+                {"widget": "b", "panel": "#1F2A44", "degradado": {"hasta": "#4A2B57", "hacia": "lejos"}},
+                {"widget": "c", "panel": "#1F2A44", "degradado": {"hacia": "abajo"}},
+                {"widget": "d", "panel": "#1F2A44", "degradado": 3},
+                {"widget": "e", "degradado": {"hasta": "#4A2B57", "hacia": "abajo"}}
+            ]}"##,
+        )
+        .unwrap();
+        let got: Vec<_> = saved
+            .copies
+            .iter()
+            .map(|c| (c.face.solid, c.face.fade))
+            .collect();
+        let fade = Fade {
+            to: 0x4A2B57,
+            toward: Toward::Out,
+        };
+        assert_eq!(got[0], (Some(0x1F2A44), Some(fade)));
+        assert!(got[1..4].iter().all(|g| *g == (Some(0x1F2A44), None)));
+        assert_eq!(got[4], (None, None));
+    }
+
     #[test]
     fn reads_opacity() {
         let saved = parse(
@@ -693,9 +790,24 @@ mod tests {
         clock.face.light = true;
         let mut system = p("system", None);
         system.face.opacity = 45;
-        system.face.set_solid(0xF3EBDD);
+        system.face.set_solid(0xF3EBDD, None);
         system.note = Some(7);
-        let copies = vec![clock, system, weather];
+        let mut fades: Vec<_> = TOWARD
+            .iter()
+            .map(|&(_, toward)| {
+                let mut c = p("clock", None);
+                c.face.set_solid(
+                    0x1F2A44,
+                    Some(Fade {
+                        to: 0x4A2B57,
+                        toward,
+                    }),
+                );
+                c
+            })
+            .collect();
+        let mut copies = vec![clock, system, weather];
+        copies.append(&mut fades);
         let hotkeys: Map<String, Value> =
             serde_json::from_str(r#"{"search": "Ctrl+Alt+K"}"#).unwrap();
         for (on, hotkeys) in [(false, Map::new()), (true, hotkeys)] {
@@ -709,6 +821,7 @@ mod tests {
                     crate::view::DEFAULT_ACCENT
                 },
                 search_look: if on { Look::Mixed } else { Look::List },
+                still: on,
             };
             write(&path, &copies, &hotkeys, 1.25, prefs).unwrap();
             let saved = read(&path).unwrap().unwrap();
@@ -720,6 +833,7 @@ mod tests {
             assert_eq!(saved.same_opacity, on);
             assert_eq!(saved.color, on.then_some(0x4DB2EC));
             assert_eq!(saved.search_look, prefs.search_look);
+            assert_eq!(saved.still, on);
         }
         // Lo que está como siempre no se escribe.
         let prefs = Prefs {

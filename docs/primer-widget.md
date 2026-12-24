@@ -90,6 +90,7 @@ Cada vez que guardas, Harusaka recarga el widget. Prueba:
 
 - Poner una imagen: guarda un PNG en la carpeta `assets/` del widget y
   añade `{ "type": "image", "src": "assets/sol.png", "w": 48, "h": 48 }`.
+  Para un GIF, añádelo en Harusaka Studio, que lo convierte a PNG animado.
   Dibújala al doble de tamaño o más, para que se vea nítida con la pantalla
   escalada. Con `"color": "accent"`, un icono blanco toma el color de
   Harusaka. Detalles en el [§3 del formato](hwidget-v1.md#image).

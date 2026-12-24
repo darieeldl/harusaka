@@ -8,13 +8,39 @@
 //!   premultiplicado) y solo se guarda ese resultado: unos 9 KB para 48 × 48.
 //! - Se componen a mano en la DIB de la ventana, como los iconos del buscador:
 //!   pintar bitmaps con Direct2D por software cuesta ~1,7 MB (ver `CLAUDE.md`).
+//! - Un PNG animado (APNG; Studio convierte los GIF) se guarda como fotogramas
+//!   ya reducidos ([`Anim`]), con un tope de memoria por imagen y otro para
+//!   todas: si no caben, se quitan fotogramas, y si no queda sitio, la imagen
+//!   se queda quieta en el primero.
 
+use std::cell::Cell;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Peso máximo del archivo.
 pub const MAX_FILE: u64 = 1024 * 1024;
 /// Lado máximo de la imagen, en píxeles.
 pub const MAX_SIDE: u32 = 512;
+/// Lado y fotogramas máximos de un PNG animado: se leen todos al cargar.
+pub const MAX_ANIM_SIDE: u32 = 256;
+pub const MAX_FRAMES: u32 = 120;
+/// Lo que dura un fotograma, como poco: 25 por segundo.
+const MIN_FRAME_MS: u32 = 40;
+/// Lo que dura uno que no lo dice, como en los navegadores.
+const NO_DELAY_MS: u32 = 100;
+/// Lo que ocupan los fotogramas de una imagen y los de todas, como mucho.
+const ANIM_BYTES: usize = 8 * 1024 * 1024;
+const ALL_ANIM_BYTES: usize = 12 * 1024 * 1024;
+
+/// Leer los fotogramas de las imágenes animadas. Solo lo enciende el
+/// residente, si el usuario no las quiere quietas; los procesos hijo dibujan
+/// el primero.
+pub static ANIMATE: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Lo que ocupan ahora los fotogramas de todas las imágenes.
+    static ANIM_USED: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Píxeles BGRA premultiplicados (`0xAARRGGBB`), de arriba abajo.
 #[derive(Debug, PartialEq)]
@@ -22,6 +48,76 @@ pub struct Image {
     pub w: usize,
     pub h: usize,
     pub px: Vec<u32>,
+}
+
+impl Image {
+    fn empty() -> Self {
+        Self {
+            w: 0,
+            h: 0,
+            px: Vec::new(),
+        }
+    }
+}
+
+/// Los fotogramas de una imagen animada. El que se ve está fuera, en su
+/// [`Image`]: su hueco aquí está vacío.
+#[derive(Debug)]
+pub struct Anim {
+    frames: Vec<Image>,
+    ms: Vec<u32>,
+    at: usize,
+    /// Cuándo toca el siguiente (`GetTickCount64`); 0, aún sin empezar.
+    due: u64,
+    bytes: usize,
+}
+
+impl Anim {
+    /// Separa el primer fotograma. `None` si solo hay uno: no se mueve.
+    fn new(mut frames: Vec<Image>, ms: Vec<u32>) -> (Image, Option<Self>) {
+        let first = std::mem::replace(&mut frames[0], Image::empty());
+        if frames.len() < 2 {
+            return (first, None);
+        }
+        let bytes = frames.len() * first.px.len() * 4;
+        ANIM_USED.set(ANIM_USED.get() + bytes);
+        let anim = Self {
+            frames,
+            ms,
+            at: 0,
+            due: 0,
+            bytes,
+        };
+        (first, Some(anim))
+    }
+
+    /// Pone en `shown` el fotograma que toca en `now`. Devuelve si cambió y
+    /// cuándo toca el siguiente.
+    pub fn step(&mut self, now: u64, shown: &mut Image) -> (bool, u64) {
+        if self.due == 0 {
+            self.due = now + u64::from(self.ms[self.at]);
+            return (false, self.due);
+        }
+        if now + crate::sched::SLACK_MS < self.due {
+            return (false, self.due);
+        }
+        std::mem::swap(shown, &mut self.frames[self.at]);
+        self.at = (self.at + 1) % self.frames.len();
+        std::mem::swap(shown, &mut self.frames[self.at]);
+        let ms = u64::from(self.ms[self.at]);
+        self.due += ms;
+        // Tras una pausa se sigue por donde iba, sin correr para alcanzarse.
+        if self.due <= now {
+            self.due = now + ms;
+        }
+        (true, self.due)
+    }
+}
+
+impl Drop for Anim {
+    fn drop(&mut self) {
+        ANIM_USED.set(ANIM_USED.get().saturating_sub(self.bytes));
+    }
 }
 
 /// La forma en que se recorta una imagen.
@@ -92,10 +188,22 @@ impl Crop {
 }
 
 /// Lee `path` y la reduce para que quepa en `max_w × max_h` píxeles sin
-/// deformarla o, con `crop`, para que los llene y se recorte.
-pub fn load(path: &Path, max_w: u32, max_h: u32, crop: Option<&Crop>) -> Result<Image, String> {
+/// deformarla o, con `crop`, para que los llene y se recorte. Con [`ANIMATE`],
+/// también los fotogramas de una animada.
+pub fn load(
+    path: &Path,
+    max_w: u32,
+    max_h: u32,
+    crop: Option<&Crop>,
+) -> Result<(Image, Option<Anim>), String> {
     let bytes = read(path)?;
-    decode(&bytes, max_w, max_h, crop)
+    let room = if ANIMATE.load(Ordering::Relaxed) {
+        ANIM_BYTES.min(ALL_ANIM_BYTES.saturating_sub(ANIM_USED.get()))
+    } else {
+        0
+    };
+    let (frames, ms) = decode(&bytes, max_w, max_h, crop, room)?;
+    Ok(Anim::new(frames, ms))
 }
 
 /// Comprueba que `path` es un PNG que Harusaka puede usar, sin decodificarlo
@@ -142,39 +250,140 @@ fn header(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
             "mide {w} × {h} píxeles; como mucho {MAX_SIDE} × {MAX_SIDE}"
         ));
     }
+    if let Some(a) = r.info().animation_control {
+        if w > MAX_ANIM_SIDE || h > MAX_ANIM_SIDE {
+            return Err(crate::tr!(
+                "it’s animated and {w} × {h} pixels; the maximum is {MAX_ANIM_SIDE} × {MAX_ANIM_SIDE}",
+                "es animada y mide {w} × {h} píxeles; como mucho {MAX_ANIM_SIDE} × {MAX_ANIM_SIDE}"
+            ));
+        }
+        if a.num_frames > MAX_FRAMES {
+            return Err(crate::tr!(
+                "it has {} frames; the maximum is {MAX_FRAMES}",
+                "tiene {} fotogramas; como mucho {MAX_FRAMES}",
+                a.num_frames
+            ));
+        }
+    }
     Ok(r)
 }
 
+/// Un color BGRA premultiplicado, en 0–1: así el borde de una figura no se
+/// oscurece al reducirla.
+type Color = [f32; 4];
+
 /// Decodifica un PNG y lo reduce (o amplía) para que quepa en
-/// `max_w × max_h` sin deformarlo, o para que los llene (`crop`).
-pub fn decode(bytes: &[u8], max_w: u32, max_h: u32, crop: Option<&Crop>) -> Result<Image, String> {
+/// `max_w × max_h` sin deformarlo, o para que los llene (`crop`). Si es
+/// animado, devuelve los fotogramas que caben en `room` bytes y lo que dura
+/// cada uno; siempre hay al menos uno.
+fn decode(
+    bytes: &[u8],
+    max_w: u32,
+    max_h: u32,
+    crop: Option<&Crop>,
+    room: usize,
+) -> Result<(Vec<Image>, Vec<u32>), String> {
     let mut r = header(bytes)?;
+    let (sw, sh) = (r.info().width as usize, r.info().height as usize);
     let size = r
         .output_buffer_size()
         .ok_or(crate::lang::t("image too large", "imagen demasiado grande"))?;
     let mut buf = vec![0u8; size];
-    let info = r
-        .next_frame(&mut buf)
-        .map_err(|e| crate::tr!("it isn’t a valid PNG ({e})", "no es un PNG válido ({e})"))?;
-    let (sw, sh) = (info.width as usize, info.height as usize);
-    let channels = match info.color_type {
-        png::ColorType::Grayscale => 1,
-        png::ColorType::GrayscaleAlpha => 2,
-        png::ColorType::Rgb => 3,
-        png::ColorType::Rgba => 4,
-        png::ColorType::Indexed => {
-            return Err(crate::lang::t("palette not expanded", "paleta sin expandir").into());
-        }
-    };
-    if sw == 0 || sh == 0 || info.line_size < sw * channels {
+    let info = next(&mut r, &mut buf)?;
+    if sw == 0 || sh == 0 {
         return Err(crate::lang::t("empty image", "imagen vacía").into());
     }
-    let stride = info.line_size;
-    // Premultiplicado, en 0–1: así el borde de una figura no se oscurece al
-    // reducirla.
-    let pixel = |x: usize, y: usize| -> [f32; 4] {
-        let p = &buf[y * stride + x * channels..][..channels];
-        let (r, g, b, a) = match channels {
+    let fit = Fit::new((sw, sh), (max_w, max_h), crop);
+    let keep = room / (fit.w * fit.h * 4);
+    // Sin `fcTL` antes, la primera imagen no es parte de la animación: es la
+    // que se enseña a quien no las admite.
+    if r.info().animation_control.is_none() || keep < 2 {
+        return Ok((vec![fit.reduce(|x, y| info.at(&buf, x, y))], vec![0]));
+    }
+    let mut kept = Kept {
+        images: Vec::new(),
+        ms: Vec::new(),
+        step: MIN_FRAME_MS,
+        max: keep,
+        now: 0,
+        next: 0,
+    };
+    let mut canvas = vec![[0f32; 4]; sw * sh];
+    let mut before = Vec::new();
+    let mut info = info;
+    if r.info().frame_control.is_none() {
+        info = next(&mut r, &mut buf)?;
+    }
+    while let Some(fc) = r.info().frame_control {
+        let (x0, y0) = (fc.x_offset as usize, fc.y_offset as usize);
+        // El crate ya lo comprueba; aquí, para no salirse nunca del lienzo.
+        if x0 + info.w > sw || y0 + info.h > sh {
+            break;
+        }
+        // Los píxeles del lienzo que ocupa este fotograma.
+        let each = |canvas: &mut [Color], f: &mut dyn FnMut(&mut Color, usize, usize)| {
+            for y in 0..info.h {
+                for x in 0..info.w {
+                    f(&mut canvas[(y0 + y) * sw + x0 + x], x, y);
+                }
+            }
+        };
+        if fc.dispose_op == png::DisposeOp::Previous {
+            before.clear();
+            each(&mut canvas, &mut |c, _, _| before.push(*c));
+        }
+        let over = fc.blend_op == png::BlendOp::Over;
+        each(&mut canvas, &mut |c, x, y| {
+            let p = info.at(&buf, x, y);
+            let k = if over { 1.0 - p[3] } else { 0.0 };
+            for (c, p) in c.iter_mut().zip(p) {
+                *c = p + *c * k;
+            }
+        });
+        let den = match fc.delay_den {
+            0 => 100,
+            d => u32::from(d),
+        };
+        // Como los navegadores: sin duración o casi, 100 ms.
+        let ms = match u32::from(fc.delay_num) * 1000 / den {
+            0..=10 => NO_DELAY_MS,
+            ms => ms,
+        };
+        if kept.wants(ms) {
+            kept.push(fit.reduce(|x, y| canvas[y * sw + x]), ms);
+        }
+        match fc.dispose_op {
+            png::DisposeOp::None => {}
+            png::DisposeOp::Background => each(&mut canvas, &mut |c, _, _| *c = [0.0; 4]),
+            png::DisposeOp::Previous => {
+                each(&mut canvas, &mut |c, x, y| *c = before[y * info.w + x])
+            }
+        }
+        // El final, o un archivo cortado: vale lo leído hasta aquí.
+        match next(&mut r, &mut buf) {
+            Ok(i) => info = i,
+            Err(_) => break,
+        }
+    }
+    if kept.images.is_empty() {
+        return Err(crate::lang::t("empty image", "imagen vacía").into());
+    }
+    Ok((kept.images, kept.ms))
+}
+
+/// Cómo quedó en el búfer una imagen decodificada.
+#[derive(Clone, Copy)]
+struct Raw {
+    w: usize,
+    h: usize,
+    stride: usize,
+    channels: usize,
+}
+
+impl Raw {
+    fn at(&self, buf: &[u8], x: usize, y: usize) -> Color {
+        let p = &buf[y * self.stride + x * self.channels..][..self.channels];
+        let (r, g, b, a) = match self.channels {
             1 => (p[0], p[0], p[0], 255),
             2 => (p[0], p[0], p[0], p[1]),
             3 => (p[0], p[1], p[2], 255),
@@ -187,50 +396,153 @@ pub fn decode(bytes: &[u8], max_w: u32, max_h: u32, crop: Option<&Crop>) -> Resu
             f32::from(r) / 255.0 * a,
             a,
         ]
+    }
+}
+
+fn next(r: &mut png::Reader<std::io::Cursor<&[u8]>>, buf: &mut [u8]) -> Result<Raw, String> {
+    let info = r
+        .next_frame(buf)
+        .map_err(|e| crate::tr!("it isn’t a valid PNG ({e})", "no es un PNG válido ({e})"))?;
+    let raw = Raw {
+        w: info.width as usize,
+        h: info.height as usize,
+        stride: info.line_size,
+        channels: match info.color_type {
+            png::ColorType::Grayscale => 1,
+            png::ColorType::GrayscaleAlpha => 2,
+            png::ColorType::Rgb => 3,
+            png::ColorType::Rgba => 4,
+            png::ColorType::Indexed => {
+                return Err(crate::lang::t("palette not expanded", "paleta sin expandir").into());
+            }
+        },
     };
-    let (bw, bh) = (max_w.max(1) as usize, max_h.max(1) as usize);
-    let (dw, dh, xs, ys) = match crop {
-        None => {
+    if raw.stride < raw.w * raw.channels {
+        return Err(crate::lang::t("empty image", "imagen vacía").into());
+    }
+    Ok(raw)
+}
+
+/// Los fotogramas que se guardan: ni más seguidos que `step` ni más de `max`.
+struct Kept {
+    images: Vec<Image>,
+    ms: Vec<u32>,
+    step: u32,
+    max: usize,
+    /// Lo que va de animación, y desde cuándo se guarda otro: así de 33 por
+    /// segundo se pasa a 25, y no a 16.
+    now: u32,
+    next: u32,
+}
+
+impl Kept {
+    /// Si el fotograma que dura `ms` se guarda. Si no, el anterior dura más.
+    fn wants(&mut self, ms: u32) -> bool {
+        let at = self.now;
+        self.now = at.saturating_add(ms);
+        if at < self.next
+            && let Some(last) = self.ms.last_mut()
+        {
+            *last = last.saturating_add(ms);
+            return false;
+        }
+        self.next = (self.next + self.step).max(at);
+        true
+    }
+
+    /// Lo guarda. Sin sitio, antes quita uno de cada dos: así nunca se
+    /// reserva más de lo que se va a usar, y dura lo mismo.
+    fn push(&mut self, img: Image, ms: u32) {
+        if self.images.len() >= self.max {
+            let mut k = 0;
+            self.images.retain(|_| {
+                k += 1;
+                k % 2 == 1
+            });
+            self.ms = self.ms.chunks(2).map(|c| c.iter().sum()).collect();
+            self.step *= 2;
+            self.next = (self.now - ms).saturating_add(self.step);
+        }
+        self.images.push(img);
+        self.ms.push(ms);
+    }
+}
+
+/// Cómo se reduce una imagen a su sitio: lo mismo para todos los fotogramas.
+struct Fit {
+    sw: usize,
+    w: usize,
+    h: usize,
+    xs: Vec<Vec<(usize, f32)>>,
+    ys: Vec<Vec<(usize, f32)>>,
+    /// Con recorte, cuánto de cada píxel cae dentro de la forma.
+    cover: Option<Vec<f32>>,
+}
+
+impl Fit {
+    fn new((sw, sh): (usize, usize), (max_w, max_h): (u32, u32), crop: Option<&Crop>) -> Self {
+        let (bw, bh) = (max_w.max(1) as usize, max_h.max(1) as usize);
+        let Some(c) = crop else {
             let scale = (bw as f32 / sw as f32).min(bh as f32 / sh as f32);
-            let dw = ((sw as f32 * scale).round() as usize).clamp(1, bw);
-            let dh = ((sh as f32 * scale).round() as usize).clamp(1, bh);
-            (dw, dh, spans(sw, dw), spans(sh, dh))
-        }
-        Some(c) => {
-            // Píxeles de origen por cada uno de destino.
-            let step = (sw as f32 / bw as f32).min(sh as f32 / bh as f32) / c.zoom.max(1.0);
-            (bw, bh, window(sw, bw, step, c.x), window(sh, bh, step, c.y))
-        }
-    };
-    // Fila a fila: primero se suman las filas de origen de cada fila de
-    // destino y después las columnas. Memoria: una fila, no la imagen.
-    let mut row = vec![[0f32; 4]; sw];
-    let mut px = Vec::with_capacity(dw * dh);
-    for (dy, yspan) in ys.iter().enumerate() {
-        row.iter_mut().for_each(|c| *c = [0.0; 4]);
-        for &(sy, wy) in yspan {
-            for (x, c) in row.iter_mut().enumerate() {
-                let p = pixel(x, sy);
-                for k in 0..4 {
-                    c[k] += p[k] * wy;
-                }
-            }
-        }
-        for (dx, xspan) in xs.iter().enumerate() {
-            let mut c = [0f32; 4];
-            for &(sx, wx) in xspan {
-                for k in 0..4 {
-                    c[k] += row[sx][k] * wx;
-                }
-            }
-            if let Some(crop) = crop {
-                let k = crop.cover(dx, dy, dw, dh);
-                c.iter_mut().for_each(|v| *v *= k);
-            }
-            px.push(pack(c));
+            let w = ((sw as f32 * scale).round() as usize).clamp(1, bw);
+            let h = ((sh as f32 * scale).round() as usize).clamp(1, bh);
+            return Self {
+                sw,
+                w,
+                h,
+                xs: spans(sw, w),
+                ys: spans(sh, h),
+                cover: None,
+            };
+        };
+        // Píxeles de origen por cada uno de destino.
+        let step = (sw as f32 / bw as f32).min(sh as f32 / bh as f32) / c.zoom.max(1.0);
+        let cover = (0..bw * bh).map(|i| c.cover(i % bw, i / bw, bw, bh));
+        Self {
+            sw,
+            w: bw,
+            h: bh,
+            xs: window(sw, bw, step, c.x),
+            ys: window(sh, bh, step, c.y),
+            cover: Some(cover.collect()),
         }
     }
-    Ok(Image { w: dw, h: dh, px })
+
+    /// Fila a fila: primero se suman las filas de origen de cada fila de
+    /// destino y después las columnas. Memoria: una fila, no la imagen.
+    fn reduce(&self, pixel: impl Fn(usize, usize) -> Color) -> Image {
+        let mut row = vec![[0f32; 4]; self.sw];
+        let mut px = Vec::with_capacity(self.w * self.h);
+        for yspan in &self.ys {
+            row.iter_mut().for_each(|c| *c = [0.0; 4]);
+            for &(sy, wy) in yspan {
+                for (x, c) in row.iter_mut().enumerate() {
+                    let p = pixel(x, sy);
+                    for k in 0..4 {
+                        c[k] += p[k] * wy;
+                    }
+                }
+            }
+            for xspan in &self.xs {
+                let mut c = [0f32; 4];
+                for &(sx, wx) in xspan {
+                    for k in 0..4 {
+                        c[k] += row[sx][k] * wx;
+                    }
+                }
+                if let Some(cover) = &self.cover {
+                    let k = cover[px.len()];
+                    c.iter_mut().for_each(|v| *v *= k);
+                }
+                px.push(pack(c));
+            }
+        }
+        Image {
+            w: self.w,
+            h: self.h,
+            px,
+        }
+    }
 }
 
 /// Para cada píxel de destino, los de origen que cubre y su peso (suman 1).
@@ -372,6 +684,106 @@ pub fn fade(px: &[u32], alpha: f32) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La imagen, o el primer fotograma.
+    fn decode(b: &[u8], w: u32, h: u32, crop: Option<&Crop>) -> Result<Image, String> {
+        super::decode(b, w, h, crop, 0).map(|mut r| r.0.remove(0))
+    }
+
+    /// Un PNG animado de 8 × 8 con un color y una duración por fotograma.
+    fn apng(frames: &[([u8; 4], u16)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, 8, 8);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_animated(frames.len() as u32, 0).unwrap();
+        let mut wr = enc.write_header().unwrap();
+        for (color, ms) in frames {
+            wr.set_frame_delay(*ms, 1000).unwrap();
+            wr.write_image_data(&color.repeat(64)).unwrap();
+        }
+        wr.finish().unwrap();
+        out
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    #[test]
+    fn plays_an_animation() {
+        let bytes = apng(&[(RED, 200), (BLUE, 300)]);
+        let (frames, ms) = super::decode(&bytes, 8, 8, None, ANIM_BYTES).unwrap();
+        assert_eq!(ms, [200, 300]);
+        let used = ANIM_USED.get();
+        let (mut shown, anim) = Anim::new(frames, ms);
+        let mut anim = anim.unwrap();
+        assert_eq!(ANIM_USED.get() - used, 2 * 64 * 4);
+        assert_eq!(anim.step(1000, &mut shown), (false, 1200));
+        assert_eq!(shown.px[0], 0xFFFF_0000);
+        assert_eq!(anim.step(1100, &mut shown), (false, 1200));
+        assert_eq!(anim.step(1200, &mut shown), (true, 1500));
+        assert_eq!(shown.px[0], 0xFF00_00FF);
+        // Tras una pausa larga avanza uno, no todos los que pasaron.
+        assert_eq!(anim.step(9000, &mut shown), (true, 9200));
+        assert_eq!(shown.px[0], 0xFFFF_0000);
+        drop(anim);
+        assert_eq!(ANIM_USED.get(), used);
+        // Sin sitio, o en un proceso hijo: el primero, quieto.
+        let (frames, ms) = super::decode(&bytes, 8, 8, None, 0).unwrap();
+        assert!(Anim::new(frames, ms).1.is_none());
+    }
+
+    #[test]
+    fn limits_frames() {
+        // 30 fotogramas de 30 ms: 25 por segundo, y dura lo mismo.
+        let fast = apng(&[(RED, 30); 30]);
+        let (frames, ms) = super::decode(&fast, 8, 8, None, ANIM_BYTES).unwrap();
+        assert_eq!((frames.len(), ms.iter().sum::<u32>()), (22, 900));
+        // Sin sitio para todos: menos, y dura lo mismo.
+        let long = apng(&[(RED, 100); 50]);
+        let (frames, ms) = super::decode(&long, 8, 8, None, 8 * 64 * 4).unwrap();
+        assert!((4..=8).contains(&frames.len()), "{}", frames.len());
+        assert_eq!(ms.iter().sum::<u32>(), 5000);
+        // Sin duración: 100 ms, como en los navegadores.
+        let zero = apng(&[(RED, 0), (BLUE, 0)]);
+        let ms = super::decode(&zero, 8, 8, None, ANIM_BYTES).unwrap().1;
+        assert_eq!(ms, [100, 100]);
+        // Demasiados, o cortado a la mitad.
+        let many = apng(&[(RED, 100); MAX_FRAMES as usize + 1]);
+        assert!(header(&many).is_err());
+        let cut = &fast[..fast.len() * 2 / 3];
+        assert!(
+            !super::decode(cut, 8, 8, None, ANIM_BYTES)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn composes_partial_frames() {
+        // Fondo rojo; un cuadro azul de 4 × 4 que luego se quita; y otro a la
+        // derecha, transparente a medias, encima de lo que había.
+        let mut out = Vec::new();
+        let mut enc = png::Encoder::new(&mut out, 8, 8);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_animated(3, 0).unwrap();
+        let mut wr = enc.write_header().unwrap();
+        wr.set_frame_delay(1, 10).unwrap();
+        wr.write_image_data(&RED.repeat(64)).unwrap();
+        wr.set_frame_dimension(4, 4).unwrap();
+        wr.set_dispose_op(png::DisposeOp::Previous).unwrap();
+        wr.write_image_data(&BLUE.repeat(16)).unwrap();
+        wr.set_frame_position(4, 0).unwrap();
+        wr.set_blend_op(png::BlendOp::Over).unwrap();
+        wr.write_image_data(&[0, 0, 255, 0].repeat(16)).unwrap();
+        wr.finish().unwrap();
+        let (f, _) = super::decode(&out, 8, 8, None, ANIM_BYTES).unwrap();
+        assert_eq!(f.len(), 3);
+        assert_eq!((f[1].px[0], f[1].px[4]), (0xFF00_00FF, 0xFFFF_0000));
+        assert!(f[2].px.iter().all(|&p| p == 0xFFFF_0000));
+    }
 
     /// Un PNG RGBA de `w × h` con `f(x, y)` como color.
     fn png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
