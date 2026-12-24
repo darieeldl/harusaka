@@ -875,6 +875,7 @@ impl App {
                 Node::Column(_)
                 | Node::Row(_)
                 | Node::Grid { .. }
+                | Node::Free { .. }
                 | Node::Divider
                 | Node::Input { .. }
                 | Node::List { .. } => {}

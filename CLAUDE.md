@@ -263,4 +263,9 @@ Crear widgets en Studio (`--render`, `--save`, `--export`, en procesos hijo; edi
 Fuentes (`font` en `text`), build release, 96 ppp, Windows 11, 23-12-2026. Trece copias a la vez, cada una con un reloj de 250 × 120 (hora y fecha) en una fuente, una sola tanda, conjunto de trabajo privado a los 60 s:
 - La de siempre: 3.736 KB. Las doce probadas (siete se quedaron): de 3.480 a 3.876 KB. Los mismos 40 módulos. **Ninguna cuesta más.** Sin medir: varias fuentes en un mismo proceso.
 
+Tamaño de letra, fuentes y colocación libre (`size` y `font` en `text`, componente `free`; las imágenes, en una pasada aparte debajo del texto), build release, 96 ppp, Windows 11, 23-12-2026. Dos copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario más uno con una imagen de 96 px y segundos, conjunto de trabajo privado a los 60 s:
+- Antes (el código de los idiomas): 8.628 y 8.960 KB; ahora: 8.996 y 8.836 KB (+0,1 MB de media, por debajo del umbral). CPU (segundos 5 a 60): antes 2,78 y 3,21 M ciclos/s; ahora 3,30 y 2,70 M. **Sin coste.**
+- Binario: 1.253.376 B. Studio: 812.032 B. Sin dependencias nuevas.
+- Lección: un Harusaka de prueba con el buscador choca con el atajo del instalado, y mientras su aviso está abierto aplaza las recargas: parece que no carga lo que se guarda. Las pruebas van sin el buscador.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

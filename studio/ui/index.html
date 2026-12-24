@@ -175,11 +175,17 @@
       <div class="pieces" id="ed-pieces"></div>
     </aside>
     <div class="ed-stage" id="ed-stage">
+      <div class="segmented ed-mode" id="ed-mode" role="group" aria-label="How pieces are placed" data-es-aria-label="Cómo se colocan las piezas">
+        <button data-mode="lines" title="Pieces line up by themselves" data-es-title="Las piezas se ordenan solas" data-es="En líneas">In lines</button>
+        <button data-mode="free" title="Each piece goes where you want" data-es-title="Cada pieza va donde quieras" data-es="Libre">Free</button>
+      </div>
       <div class="ed-canvas" id="ed-canvas">
         <img id="ed-img" alt="" draggable="false">
         <div class="ed-empty" data-es="Empieza con una pieza de la izquierda">Start with a piece from the left</div>
         <div id="ed-hits"></div>
         <div class="ed-mark" id="ed-mark" hidden></div>
+        <div class="ed-guide gx" id="ed-gx" hidden></div>
+        <div class="ed-guide gy" id="ed-gy" hidden></div>
       </div>
       <div class="ed-hint" id="ed-hint" role="status"></div>
     </div>

@@ -23,6 +23,7 @@ const ed = {
   undo: [], redo: [], lastKey: null, lastAt: 0,
   boxes: new Map(),   // nodo → [x, y, w, h] del último dibujo
   over: false,
+  moving: null,       // en colocación libre, la pieza que se arrastra y su caja
   zoom: 1,
   drawing: false, again: false,
   rev: 0, savedRev: 0, saving: false, saveTimer: 0,
@@ -409,7 +410,8 @@ async function openEditor(from, { name, own } = {}) {
   if (!r.ok) return confirmDialog(tr("It can’t be opened", "No se puede abrir"), r.error, "OK", () => {});
   let w = r.widget ?? { format: 1, id: "", name: tr("My widget", "Mi widget"), version: "1.0.0", size: { w: 260, h: 120 }, surface: "glass", ui: { type: "column", children: [] } };
   w = localize(w);
-  if (w.ui.type !== "column") w.ui = { type: "column", children: [w.ui] };
+  const free = w.ui.type === "free";
+  if (!free && w.ui.type !== "column") w.ui = { type: "column", children: [w.ui] };
   if (!own) {
     const based = from.startsWith("widget:") && w.author ? tr(`Based on “${w.name}”, by ${w.author}.`, `Basado en «${w.name}», de ${w.author}.`) : "";
     w.name = (name ?? tr(`${w.name} (my version)`, `${w.name} (mi versión)`)).slice(0, 64);
@@ -422,13 +424,13 @@ async function openEditor(from, { name, own } = {}) {
     if (author()) w.author = author();
   }
   clearTimeout(ed.saveTimer);
-  Object.assign(ed, { w, sel: null, auto: !own, undo: [], redo: [], lastKey: null, boxes: new Map(), over: false, rev: 0, savedRev: 0, folder: own ? from.slice(7) : null, error: null, sharing: false, own });
+  Object.assign(ed, { w, sel: null, auto: !own && !free, undo: [], redo: [], lastKey: null, boxes: new Map(), over: false, rev: 0, savedRev: 0, folder: own ? from.slice(7) : null, error: null, sharing: false, own });
   $("ed-img").removeAttribute("src");
   $("ed-name").value = w.name;
   go("editor");
   renderEditor();
   setStatus(own ? tr("On your desktop", "En tu escritorio") : tr("Nothing saved yet", "Todavía sin guardar"));
-  await draw(own);
+  await draw(own && !free);
 }
 
 // --- Cambios, deshacer y guardar -----------------------------------------------------
@@ -502,6 +504,8 @@ async function draw(measure) {
     if (ed.auto) w.size.h = r.h;
     $("ed-img").src = img.src;
     ed.boxes = new Map(r.nodes.filter((n) => refs.has(n.path)).map((n) => [refs.get(n.path), n.box]));
+    // La que se está moviendo va por delante del dibujo.
+    if (ed.moving) ed.boxes.set(ed.moving.node, ed.moving.box);
     ed.over = r.over;
     placeStage();
     renderHits();
@@ -561,6 +565,7 @@ function renderEditor() {
   renderBar();
   renderPieces();
   if (ed.sharing) return;
+  for (const b of $("ed-mode").children) b.setAttribute("aria-pressed", (b.dataset.mode === "free") === isFree() ? "true" : "false");
   placeStage();
   renderHits();
   renderOptions();
@@ -602,19 +607,23 @@ function placeStage() {
 
 function renderHits() {
   const at = document.activeElement?.closest?.(".hit") ? pathOf(ed.sel) : null;
-  $("ed-hits").replaceChildren(...[...ed.boxes].filter(([n]) => isLeaf(n) && pathOf(n) != null).map(([n, box]) => {
+  // Si se pisan, la más pequeña queda encima para poder pulsarla.
+  const area = ([, [, , w, h]]) => w * h;
+  $("ed-hits").replaceChildren(...[...ed.boxes].filter(([n]) => isLeaf(n) && pathOf(n) != null).sort((a, b) => area(b) - area(a)).map(([n, box]) => {
     const [x, y, w, h] = pad(box);
     const b = el("button", { class: "hit" + (n === ed.sel ? " on" : ""), "aria-label": describe(n).t, "aria-pressed": n === ed.sel ? "true" : "false", "data-path": pathOf(n) });
     Object.assign(b.style, { left: x * ed.zoom + "px", top: y * ed.zoom + "px", width: w * ed.zoom + "px", height: h * ed.zoom + "px" });
     b.addEventListener("pointerdown", (e) => (e.target.matches(".corner") ? startResize(e, n, box) : startDrag(e, { node: n })));
     b.addEventListener("click", (e) => { if (e.detail === 0) select1(n); });
-    if (n === ed.sel && SIZES[n.type]) b.append(el("span", { class: "corner", title: tr("Drag to resize", "Arrastra para cambiar el tamaño") }));
+    if (n === ed.sel && (SIZES[n.type] || (isFree() && FULL.has(n.type)))) b.append(el("span", { class: "corner", title: tr("Drag to resize", "Arrastra para cambiar el tamaño") }));
     b.addEventListener("dblclick", () => $("ed-options").querySelector("input[type=text], input:not([type])")?.select());
     return b;
   }));
   if (at != null) $("ed-hits").querySelector(`[data-path="${at}"]`)?.focus();
   $("ed-hint").hidden = empty();
-  $("ed-hint").textContent = ed.over ? tr("It doesn’t fit: use a wider widget or smaller pieces", "No cabe: ensancha el widget o haz algo más pequeño") : tr("Click a piece to change it. Drag it to move it.", "Haz clic en una pieza para cambiarla. Arrástrala para moverla.");
+  $("ed-hint").textContent = ed.over ? tr("It doesn’t fit: use a wider widget or smaller pieces", "No cabe: ensancha el widget o haz algo más pequeño") : isFree()
+    ? tr("Drag each piece anywhere. It sticks to the edges, the center and the other pieces.", "Arrastra cada pieza a donde quieras. Se pega a los bordes, al centro y a las demás.")
+    : tr("Click a piece to change it. Drag it to move it.", "Haz clic en una pieza para cambiarla. Arrástrala para moverla.");
   $("ed-hint").classList.toggle("bad", ed.over);
 }
 
@@ -644,6 +653,7 @@ async function addPiece(p, target) {
   const w = ed.w;
   const got = p.before ? await p.before() : null;
   if (!ed.w || ed.w !== w || (p.id === "image" && !got)) return;
+  if (isFree()) return addFree(p, got, target);
   change(() => {
     const nodes = p.make(got);
     const at = target ?? (ed.sel ? { parent: ed.w.ui, index: ed.w.ui.children.indexOf(lineOf(ed.sel)) + 1 } : { parent: ed.w.ui, index: ed.w.ui.children.length });
@@ -651,6 +661,175 @@ async function addPiece(p, target) {
     ed.sel = firstLeaf(nodes[0]);
   });
 }
+// --- Colocación libre -------------------------------------------------------------------------
+//
+// `free` (docs/hwidget-v1.md): cada pieza lleva su sitio, `x` e `y`. Pegada a
+// un margen o al centro se guarda así, no con un número: sigue centrada
+// aunque cambien su texto o el ancho del widget.
+
+const isFree = () => ed.w.ui.type === "free";
+const MARGIN = 16;
+const leavesOf = (n) => (isLeaf(n) ? [n] : n.children.flatMap(leavesOf));
+const px = (v) => Math.max(0, Math.round(v));
+
+// De líneas a libre: cada pieza se queda justo donde está.
+function toFree() {
+  change(() => {
+    const { w } = ed.w.size;
+    const kids = leavesOf(ed.w.ui).filter((n) => ed.boxes.has(n));
+    for (const n of kids) {
+      const [x, y, bw] = ed.boxes.get(n);
+      const near = (a, b) => Math.abs(a - b) < 1;
+      if (FULL.has(n.type)) n.w = px(bw);
+      n.x = near(x, MARGIN) ? "start" : near(x + bw / 2, w / 2) ? "center" : near(x + bw, w - MARGIN) ? "end" : px(x);
+      n.y = px(y);
+    }
+    ed.w.ui = { type: "free", children: kids };
+    ed.auto = false;
+  });
+}
+
+// Y al revés: por alturas, y las que están a la par, en la misma línea.
+function toLines() {
+  change(() => {
+    const at = (n) => ed.boxes.get(n) ?? [0, 0, 0, 0];
+    const mid = (n) => at(n)[1] + at(n)[3] / 2;
+    const lines = [];
+    for (const n of [...ed.w.ui.children].sort((a, b) => mid(a) - mid(b))) {
+      const last = lines.at(-1);
+      if (last && !isFull(n) && !isFull(last[0]) && mid(n) - mid(last[0]) < Math.min(at(n)[3], at(last[0])[3]) / 2) last.push(n);
+      else lines.push([n]);
+    }
+    const children = lines.map((line) => {
+      line.sort((a, b) => at(a)[0] - at(b)[0]);
+      const one = line.length === 1 ? line[0] : { type: "row", children: line };
+      return line.length === 1 && one.x === "center" && !isFull(one) ? { type: "grid", columns: 1, children: [one] } : one;
+    });
+    for (const n of ed.w.ui.children) {
+      delete n.x;
+      delete n.y;
+      if (n.type !== "image") delete n.w;
+    }
+    ed.w.ui = { type: "column", children };
+    ed.auto = true;
+  });
+}
+
+// Una pieza nueva puede ser varias (la hora y su ciudad): se le pregunta al
+// motor cómo quedan juntas, y se sueltan así donde toca.
+async function addFree(p, got, point) {
+  const real = ed.w;
+  ed.w = structuredClone(real);
+  // Antes que nada las piezas: crean los datos y ajustes que usan.
+  const children = p.make(got);
+  const probe = { ...ed.w, ui: { type: "column", children }, action: undefined };
+  ed.w = real;
+  const r = await call("ver", { widget: probe, opts: { scale: 1, fit: true } });
+  if (ed.w !== real) return;
+  if (!r.ok) return setStatus(r.error, true);
+  const boxes = new Map(r.nodes.map((n) => [n.path, n.box]));
+  change(() => {
+    const block = { type: "column", children: p.make(got) };
+    const parts = [...walk(block)].filter(([, n]) => isLeaf(n)).map(([path, n]) => [n, boxes.get(path)]);
+    const left = Math.min(...parts.map(([, b]) => b[0])), top = Math.min(...parts.map(([, b]) => b[1]));
+    const w = Math.max(...parts.map(([, b]) => b[0] + b[2])) - left, h = Math.max(...parts.map(([, b]) => b[1] + b[3])) - top;
+    const { size } = ed.w;
+    let x = MARGIN, y = MARGIN;
+    if (point) {
+      x = Math.max(0, Math.min(size.w - w, point.x - w / 2));
+      y = Math.max(0, Math.min(size.h - h, point.y - h / 2));
+    } else {
+      // Debajo de todo; si no cabe, el widget crece.
+      for (const n of ed.w.ui.children) { const b = ed.boxes.get(n); if (b) y = Math.max(y, b[1] + b[3] + 4); }
+      if (y + h > size.h) size.h = Math.min(1600, Math.ceil(y + h + MARGIN));
+    }
+    for (const [n, b] of parts) {
+      n.x = px(x + b[0] - left);
+      n.y = px(y + b[1] - top);
+      if (!point && n.x === MARGIN) n.x = "start";
+      if (FULL.has(n.type)) n.w = px(b[2]);
+      ed.w.ui.children.push(n);
+    }
+    ed.sel = parts[0][0];
+  });
+}
+
+// El imán. En cada eje, lo más cercano entre los márgenes, el centro y las
+// demás piezas. Se pega a pocos píxeles y cuesta algo más soltarse.
+const STICK = 6, LET_GO = 11;
+function magnet(v, own, all, others, held) {
+  const spots = [
+    { at: MARGIN, line: MARGIN, name: "start" },
+    { at: (all - own) / 2, line: all / 2, name: "center" },
+    { at: all - MARGIN - own, line: all - MARGIN, name: "end" },
+    ...others.flatMap(([o, size]) => [{ at: o, line: o }, { at: o + (size - own) / 2, line: o + size / 2 }, { at: o + size - own, line: o + size }]),
+  ];
+  let best = null;
+  for (const s of spots) {
+    s.key = s.name ?? s.line + "/" + s.at;
+    const far = Math.abs(s.at - v) * ed.zoom;
+    if (far > (s.key === held ? LET_GO : STICK)) continue;
+    // Gana la que ya la tiene; y los márgenes y el centro, a otra pieza que
+    // esté casi igual de cerca.
+    const score = far - (s.key === held ? LET_GO : 0) - (s.name ? 3 : 0);
+    if (!best || score < best.score) best = { ...s, score };
+  }
+  return best;
+}
+
+function startMove(e, node) {
+  const x0 = e.clientX, y0 = e.clientY, from = ed.boxes.get(node);
+  if (!from) return;
+  let moving = false, heldX = null, heldY = null;
+  const guide = (id, prop, s) => { $(id).hidden = !s; if (s) $(id).style[prop] = s.line * ed.zoom + "px"; };
+  const move = (e) => {
+    if (!moving) {
+      if (Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
+      moving = true;
+      select1(node);
+      document.body.classList.add("dragging-piece");
+    }
+    const { w: W, h: H } = ed.w.size, [, , w, h] = from;
+    const keep = (v, own, all) => Math.max(0, Math.min(Math.max(0, all - own), v));
+    const x = keep(from[0] + (e.clientX - x0) / ed.zoom, w, W), y = keep(from[1] + (e.clientY - y0) / ed.zoom, h, H);
+    const rest = [...ed.boxes].filter(([n]) => n !== node && isLeaf(n) && pathOf(n) != null).map(([, b]) => b);
+    const sx = magnet(x, w, W, rest.map((b) => [b[0], b[2]]), heldX), sy = magnet(y, h, H, rest.map((b) => [b[1], b[3]]), heldY);
+    heldX = sx?.key;
+    heldY = sy?.key;
+    guide("ed-gx", "left", sx);
+    guide("ed-gy", "top", sy);
+    ed.moving = { node, box: [sx?.at ?? x, sy?.at ?? y, w, h] };
+    ed.boxes.set(node, ed.moving.box);
+    ed.lastAt = Date.now();
+    change(() => { node.x = sx?.name ?? px(sx?.at ?? x); node.y = sy?.name ?? px(sy?.at ?? y); }, "move");
+    renderHits();
+  };
+  const end = () => {
+    window.removeEventListener("pointermove", move, true);
+    for (const k of ["pointerup", "pointercancel"]) window.removeEventListener(k, end, true);
+    document.body.classList.remove("dragging-piece");
+    $("ed-gx").hidden = $("ed-gy").hidden = true;
+    ed.moving = null;
+    ed.lastKey = null;
+    if (!moving) return select1(node);
+    draw();
+    renderOptions();
+  };
+  window.addEventListener("pointermove", move, true);
+  for (const k of ["pointerup", "pointercancel"]) window.addEventListener(k, end, true);
+}
+
+// Con las flechas, de píxel en píxel (con Mayús, de diez en diez).
+function nudge(node, dx, dy) {
+  const b = ed.boxes.get(node);
+  if (!b) return;
+  const now = (v, i) => (typeof v === "number" ? v : b[i]);
+  change(() => {
+    if (dx) node.x = Math.min(px(now(node.x, 0) + dx), px(ed.w.size.w - 8));
+    if (dy) node.y = Math.min(px(now(node.y, 1) + dy), px(ed.w.size.h - 8));
+  }, "nudge");
+}
+
 const firstLeaf = (n) => (isLeaf(n) ? n : firstLeaf(n.children[0]));
 
 // Un sitio: { parent, index } o, para hacer una fila, { beside, after }.
@@ -716,6 +895,7 @@ function startDrag(e, { piece, node }) {
   if (e.button !== 0 || (piece && e.currentTarget.disabled)) return;
   e.preventDefault();
   e.currentTarget.focus({ preventScroll: true });
+  if (node && isFree()) return startMove(e, node);
   const x0 = e.clientX, y0 = e.clientY;
   let moving = false, at = null;
   const ghost = $("ed-ghost"), mark = $("ed-mark");
@@ -734,9 +914,10 @@ function startDrag(e, { piece, node }) {
     ghost.style.top = e.clientY + 10 + "px";
     const s = $("ed-stage").getBoundingClientRect(), c = $("ed-canvas").getBoundingClientRect();
     const inside = e.clientX > s.left && e.clientX < s.right && e.clientY > s.top && e.clientY < s.bottom;
-    at = inside ? dropAt((e.clientX - c.left) / ed.zoom, (e.clientY - c.top) / ed.zoom, node, alone) : null;
-    mark.hidden = !at;
-    if (at) {
+    const x = (e.clientX - c.left) / ed.zoom, y = (e.clientY - c.top) / ed.zoom;
+    at = !inside ? null : isFree() ? { x, y } : dropAt(x, y, node, alone);
+    mark.hidden = !at?.mark;
+    if (at?.mark) {
       const [x, y, w, h] = at.mark.map((v) => v * ed.zoom);
       Object.assign(mark.style, { left: x - 1 + "px", top: y - 1 + "px", width: Math.max(w, 3) + "px", height: Math.max(h, 3) + "px" });
     }
@@ -768,6 +949,14 @@ function startResize(e, node, [, , w, h]) {
     const k = 1 + ((e.clientX - x0) * w + (e.clientY - y0) * h) / ed.zoom / (w * w + h * h);
     // Todo el gesto es un solo cambio para deshacer, aunque sea lento.
     ed.lastAt = Date.now();
+    if (FULL.has(node.type)) {
+      const [min, max] = { sparkline: [16, 128], note: [40, 1200] }[node.type] ?? [];
+      change(() => {
+        node.w = Math.min(Math.max(16, px(w + (e.clientX - x0) / ed.zoom)), 1600);
+        if (min) node.h = Math.min(max, Math.max(min, px(h + (e.clientY - y0) / ed.zoom)));
+      }, "corner");
+      return;
+    }
     change(() => { if (first.w) Object.assign(node, first); setSize(node, size * k); }, "corner");
     const input = $("ed-size")?.querySelector("input");
     if (input && Number(input.value) !== sizeOf(node)) $("ed-size").replaceWith(sizeSlider(node));
@@ -801,6 +990,10 @@ function removeNode(node) {
 function duplicate(node) {
   change(() => {
     const p = parentOf(node), copy = structuredClone(node);
+    if (isFree()) {
+      const [x, y] = ed.boxes.get(node) ?? [0, 0];
+      Object.assign(copy, { x: px(x + 12), y: px(y + 12) });
+    }
     if (p.type === "grid" && p.children.length <= p.columns && p.columns < MAX_CHILD_COLUMNS) p.columns += 1;
     p.children.splice(p.children.indexOf(node) + 1, 0, copy);
     ed.sel = copy;
@@ -1040,6 +1233,13 @@ function meter(n, f) {
 
 // Izquierda o centro (toda su línea) y subir o bajar la línea.
 function placeOptions(n) {
+  if (isFree()) {
+    const axis = (key, label, names) => el("div", { class: "segmented", role: "group", "aria-label": label },
+      ...["start", "center", "end"].map((v, i) => el("button", { text: names[i], "aria-pressed": n[key] === v ? "true" : "false", onclick: () => change(() => { n[key] = v; }) })));
+    return field(tr("Position", "Posición"), el("div", { class: "axes" },
+      axis("x", tr("Horizontal position", "Posición horizontal"), [tr("Left", "Izquierda"), tr("Center", "Centro"), tr("Right", "Derecha")]),
+      axis("y", tr("Vertical position", "Posición vertical"), [tr("Top", "Arriba"), tr("Middle", "Medio"), tr("Bottom", "Abajo")])));
+  }
   const line = lineOf(n), kids = ed.w.ui.children, i = kids.indexOf(line);
   const centered = line.type === "grid" && line.columns === 1 && (line.align ?? "center") === "center";
   const can = centered || !isFull(line);
@@ -1058,7 +1258,7 @@ function widgetOptions() {
   out.push(el("h2", { class: "ed-title", text: "Widget" }));
   if (!empty()) out.push(el("div", { class: "note", text: tr("Click a piece to see its options.", "Haz clic en una pieza para ver sus opciones.") }));
   out.push(slider(tr("Width", "Ancho"), Math.round(w.size.w), 80, 800, 10, (v) => change(() => { w.size.w = v; }, "w")));
-  out.push(toggle(tr("Automatic height", "Alto automático"), ed.auto, (on) => change(() => { ed.auto = on; })));
+  if (!isFree()) out.push(toggle(tr("Automatic height", "Alto automático"), ed.auto, (on) => change(() => { ed.auto = on; })));
   if (!ed.auto) out.push(slider(tr("Height", "Alto"), Math.round(w.size.h), 40, 800, 10, (v) => change(() => { w.size.h = v; }, "wh")));
   for (const k of Object.keys(w.settings ?? {})) out.push(settingField(k));
   if (w.settings) out.push(el("div", { class: "note", text: tr("Each copy can change this later, in Desktop.", "Cada copia lo puede cambiar después, en Escritorio.") }));
@@ -1118,6 +1318,13 @@ window.addEventListener("DOMContentLoaded", () => {
   $("ed-undo").addEventListener("click", undo);
   $("ed-redo").addEventListener("click", redo);
   $("ed-to-share").addEventListener("click", openShare);
+  // Con el dibujo al día: de él salen los sitios.
+  for (const b of $("ed-mode").children) b.addEventListener("click", async () => {
+    const free = b.dataset.mode === "free", { w } = ed;
+    while (ed.drawing) await new Promise((r) => setTimeout(r, 20));
+    if (ed.w !== w || free === isFree() || ed.error) return;
+    if (free) toFree(); else toLines();
+  });
   $("ed-name").addEventListener("input", (e) => {
     const name = e.target.value.trim();
     if (name) change(() => { ed.w.name = name; }, "name");
@@ -1125,7 +1332,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("ed-name").addEventListener("blur", (e) => { if (ed.w) e.target.value = ed.w.name; });
   $("ed-name").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
   // Un clic fuera de las piezas: las opciones del widget entero.
-  $("ed-stage").addEventListener("pointerdown", (e) => { if (!e.target.closest(".hit")) select1(null); });
+  $("ed-stage").addEventListener("pointerdown", (e) => { if (!e.target.closest(".hit, #ed-mode")) select1(null); });
   window.addEventListener("resize", () => { if (ed.w && page() === "editor" && !ed.sharing) draw(); });
   document.addEventListener("keydown", (e) => {
     if (!ed.w || page() !== "editor" || !$("modal").hidden) return;
@@ -1136,7 +1343,11 @@ window.addEventListener("DOMContentLoaded", () => {
       if (k === "y" || e.shiftKey) redo(); else undo();
     } else if (typing || ed.sharing || !ed.sel || e.target.matches("input")) return;
     else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeNode(ed.sel); }
-    else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); moveLine(ed.sel, e.key === "ArrowUp" ? -1 : 1); }
+    else if (isFree() && e.key.startsWith("Arrow")) {
+      e.preventDefault();
+      const step = e.shiftKey ? 10 : 1;
+      nudge(ed.sel, { ArrowLeft: -step, ArrowRight: step }[e.key] ?? 0, { ArrowUp: -step, ArrowDown: step }[e.key] ?? 0);
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); moveLine(ed.sel, e.key === "ArrowUp" ? -1 : 1); }
     else if (e.key === "Escape") select1(null);
   });
 });

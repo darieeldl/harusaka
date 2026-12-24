@@ -37,7 +37,7 @@ use windows_numerics::Vector2;
 use crate::backdrop::{self, Backdrop};
 use crate::desk::Face;
 use crate::image::Image;
-use crate::widget::{Ink, Node, Style, Surface, Widget};
+use crate::widget::{Ink, Node, Pos, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
 
@@ -675,25 +675,40 @@ pub(crate) fn panel_geometry(
     Ok((g, r))
 }
 
-/// Ancho máximo del texto de cada nodo (ver `View::text_w`). En una celda
-/// solo se acota lo que va directo o en una columna: en una fila, cada texto
-/// comparte el ancho con sus vecinos.
-fn text_widths(widget: &Widget, full: f32, gap: f32) -> Vec<f32> {
+/// Ancho máximo de cada nodo (ver `View::text_w`). En una celda solo se acota
+/// lo que va directo o en una columna: en una fila, cada texto comparte el
+/// ancho con sus vecinos.
+fn text_widths(widget: &Widget, full: f32, gap: f32, scale: f32) -> Vec<f32> {
     fn cap(widget: &Widget, i: usize, w: f32, out: &mut [f32]) {
         match &widget.nodes[i] {
-            Node::Text { .. } => out[i] = w,
             Node::Column(kids) => kids.iter().for_each(|&k| cap(widget, k, w, out)),
-            _ => {}
+            Node::Row(_) => {}
+            _ => out[i] = w,
         }
     }
     let mut out = vec![full; widget.nodes.len()];
-    for node in &widget.nodes {
-        if let Node::Grid { columns, kids, .. } = node {
-            let cell = (full.floor() / *columns as f32).floor();
-            let w = if *columns > 1 { cell - gap } else { cell };
-            for &k in kids {
-                cap(widget, k, w.max(1.0), &mut out);
+    // Un hijo va siempre detrás de su padre en el vector.
+    for (i, node) in widget.nodes.iter().enumerate() {
+        match node {
+            Node::Grid { columns, kids, .. } => {
+                let cell = (out[i].floor() / *columns as f32).floor();
+                let w = if *columns > 1 { cell - gap } else { cell };
+                for &k in kids {
+                    cap(widget, k, w.max(1.0), &mut out);
+                }
             }
+            Node::Free { kids, spots } => {
+                for (&k, s) in kids.iter().zip(spots) {
+                    // Hasta el borde derecho, si no dice cuánto.
+                    let rest = match s.x {
+                        Pos::At(x) => (widget.w - x) * scale,
+                        _ => full,
+                    };
+                    let w = s.w.map_or(rest.min(full), |w| w * scale);
+                    cap(widget, k, w.max(1.0), &mut out);
+                }
+            }
+            _ => {}
         }
     }
     out
@@ -711,9 +726,9 @@ pub struct View {
     radius: f32,
     /// Aspecto del panel.
     face: Face,
-    max_text_w: f32,
-    /// Ancho máximo del texto de cada nodo: el del panel o, en una cuadrícula,
-    /// el de su celda. Lo que no cabe acaba en «…».
+    /// Ancho máximo de cada nodo: el del panel, el de su celda en una
+    /// cuadrícula o el de su sitio en `free`. Es el ancho de lo que lo ocupa
+    /// todo; un texto que no cabe acaba en «…».
     text_w: Vec<f32>,
     frames: Vec<Frame>,
     /// Cajas del layout anterior, para saber qué se movió (se reutiliza).
@@ -811,8 +826,7 @@ impl View {
             panel,
             radius,
             face,
-            max_text_w,
-            text_w: text_widths(widget, max_text_w, gfx.px(CELL_GAP)),
+            text_w: text_widths(widget, max_text_w, gfx.px(CELL_GAP), gfx.scale),
             frames: vec![Frame::default(); n],
             old_frames: vec![Frame::default(); n],
             wide: Vec::new(),
@@ -884,15 +898,24 @@ impl View {
         self.frames.iter().map(|f| [f.x, f.y, f.w, f.h])
     }
 
-    /// El alto que pide el contenido, con sus márgenes, en píxeles.
-    pub fn content_height(&self, gfx: &Gfx) -> f32 {
+    /// El alto que pide el contenido, con sus márgenes, en píxeles. Con las
+    /// piezas colocadas a mano, el que tiene.
+    pub fn content_height(&self, gfx: &Gfx, widget: &Widget) -> f32 {
+        if matches!(widget.nodes[0], Node::Free { .. }) {
+            return self.c.size.cy as f32;
+        }
         self.frames[0].h + 2.0 * gfx.px(PADDING)
     }
 
     /// Algún nodo se sale del margen derecho, o un texto no cabe entero.
-    pub fn overflows(&self, gfx: &Gfx) -> bool {
-        let right = self.c.size.cx as f32 - gfx.px(PADDING);
-        self.frames.iter().any(|f| f.x + f.w > right + 1.0)
+    pub fn overflows(&self, gfx: &Gfx, widget: &Widget) -> bool {
+        // Colocadas a mano, las piezas pueden llegar al borde.
+        let free = matches!(widget.nodes[0], Node::Free { .. });
+        let (w, h) = (self.c.size.cx as f32, self.c.size.cy as f32);
+        let right = if free { w } else { w - gfx.px(PADDING) };
+        self.frames
+            .iter()
+            .any(|f| f.x + f.w > right + 1.0 || (free && f.y + f.h > h + 1.0))
             || self.texts.iter().flatten().any(|t| t.cut)
     }
 
@@ -975,7 +998,7 @@ impl View {
         {
             return Ok(false);
         }
-        let (w, h) = (self.max_text_w.floor(), gfx.px(h).round());
+        let (w, h) = (self.text_w[node].floor(), gfx.px(h).round());
         let mut wide: Vec<u16> = s.encode_utf16().collect();
         let layout = |wide: &[u16]| -> Result<IDWriteTextLayout> {
             unsafe {
@@ -1232,7 +1255,10 @@ impl View {
         let pad = gfx.px(PADDING);
         // Arriba a la izquierda en horizontal; centrado en vertical.
         let y = ((self.c.size.cy as f32 - root.h) / 2.0).round().max(pad);
-        self.place(gfx, widget, 0, pad, y);
+        match &widget.nodes[0] {
+            Node::Free { .. } => self.place(gfx, widget, 0, 0.0, 0.0),
+            _ => self.place(gfx, widget, 0, pad, y),
+        }
 
         let dirty = if full {
             None
@@ -1271,17 +1297,17 @@ impl View {
             },
             Node::Input { .. } | Node::List { .. } => Frame::default(),
             Node::Note { h, .. } => Frame {
-                w: self.max_text_w.floor(),
+                w: self.text_w[i].floor(),
                 h: gfx.px(*h).round(),
                 ..Default::default()
             },
             Node::Sparkline { h, .. } => Frame {
-                w: self.max_text_w.floor(),
+                w: self.text_w[i].floor(),
                 h: gfx.px(*h).round(),
                 ..Default::default()
             },
             Node::Calendar { .. } => Frame {
-                w: self.max_text_w.floor(),
+                w: self.text_w[i].floor(),
                 h: self.cals[i]
                     .as_ref()
                     .map_or(0.0, |m| gfx.px(CAL_ROW) * f32::from(1 + m.weeks())),
@@ -1303,7 +1329,7 @@ impl View {
                     h += rh;
                 }
                 Frame {
-                    w: self.max_text_w.floor(),
+                    w: self.text_w[i].floor(),
                     h,
                     ..Default::default()
                 }
@@ -1319,12 +1345,12 @@ impl View {
                 ..Default::default()
             },
             Node::Divider => Frame {
-                w: self.max_text_w.floor(),
+                w: self.text_w[i].floor(),
                 h: gfx.px(1.0).round().max(1.0) + 2.0 * gfx.px(DIVIDER_PAD).round(),
                 ..Default::default()
             },
             Node::Bar(_) => Frame {
-                w: self.max_text_w.floor(),
+                w: self.text_w[i].floor(),
                 h: gfx.px(BAR_H) + 2.0 * gfx.px(BAR_PAD),
                 ..Default::default()
             },
@@ -1359,6 +1385,17 @@ impl View {
                     f.h += c.h;
                 }
                 f
+            }
+            // Todo el widget: cada hijo va adonde dice su sitio.
+            Node::Free { kids, .. } => {
+                for &k in kids {
+                    self.measure(gfx, widget, k);
+                }
+                Frame {
+                    w: self.c.size.cx as f32,
+                    h: self.c.size.cy as f32,
+                    ..Default::default()
+                }
             }
             // Fila: los hijos con texto comparten línea base; las barras y
             // los anillos se centran en vertical.
@@ -1428,6 +1465,20 @@ impl View {
                     cy += rh + gfx.px(GRID_GAP);
                 }
             }
+            Node::Free { kids, spots } => {
+                let at = |pos: Pos, all: f32, own: f32| match pos {
+                    Pos::Start => gfx.px(PADDING),
+                    Pos::Center => ((all - own) / 2.0).round(),
+                    Pos::End => all - gfx.px(PADDING) - own,
+                    Pos::At(v) => gfx.px(v),
+                };
+                let all = self.frames[i];
+                for (&k, s) in kids.iter().zip(spots) {
+                    let f = self.frames[k];
+                    let (kx, ky) = (at(s.x, all.w, f.w), at(s.y, all.h, f.h));
+                    self.place(gfx, widget, k, kx, ky);
+                }
+            }
             Node::Column(kids) => {
                 let gap = gfx.px(COLUMN_GAP);
                 let mut cy = y;
@@ -1484,6 +1535,7 @@ impl View {
             Node::Column(_)
             | Node::Row(_)
             | Node::Grid { .. }
+            | Node::Free { .. }
             | Node::Input { .. }
             | Node::List { .. } => return None,
         };
@@ -1517,6 +1569,15 @@ impl View {
             tg.edge.SetOpacity(o);
             rt.FillGeometry(&self.panel, &tg.bg, None);
             rt.DrawGeometry(&self.panel, &tg.edge, 1.0, None);
+            // Las imágenes van entre el panel y lo demás: un texto encima de
+            // una foto se lee. Solo quien las tiene paga la pasada de más.
+            if self.images_in(widget, &clip, false) {
+                rt.PopAxisAlignedClip();
+                rt.EndDraw(None, None)?;
+                self.draw_images(widget, &clip, false);
+                rt.BeginDraw();
+                rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+            }
             let mut res = Ok(());
             for (i, node) in widget.nodes.iter().enumerate() {
                 let f = &self.frames[i];
@@ -1601,55 +1662,14 @@ impl View {
             right: clip.right as i32,
             bottom: clip.bottom as i32,
         };
-        // Direct2D dibuja directamente en la DIB. Encima, las imágenes, a mano;
-        // debajo, el fondo. Las dos cosas, solo en lo repintado (fuera, la DIB
-        // conserva la composición anterior).
+        // Direct2D dibuja directamente en la DIB. Encima, los iconos de los
+        // botones, a mano; debajo, el fondo. Las dos cosas, solo en lo
+        // repintado (fuera, la DIB conserva la composición anterior).
+        self.draw_images(widget, &clip, true);
         let n = self.c.size.cx as usize * self.c.size.cy as usize;
-        let clip_px = [rect.left, rect.top, rect.right, rect.bottom];
-        let mut flushed = false;
-        for (i, img) in self.images.iter().enumerate() {
-            let Some(img) = img else { continue };
-            let f = &self.frames[i];
-            let r = [f.x, f.y, f.x + f.w, f.y + f.h];
-            if r[2] <= clip.left || r[0] >= clip.right || r[3] <= clip.top || r[1] >= clip.bottom {
-                continue;
-            }
-            // Centrada en su caja.
-            let x = (f.x + (f.w - img.w as f32) / 2.0).round() as i32;
-            let y = (f.y + (f.h - img.h as f32) / 2.0).round() as i32;
-            let mut own = self
-                .image_tint(self.inks[i], img)
-                .map(|(rgb, a)| crate::image::tint(img, rgb, a));
-            if matches!(widget.nodes[i], Node::Button { .. }) && !self.enabled[i] {
-                own = Some(crate::image::fade(
-                    own.as_deref().unwrap_or(&img.px),
-                    BUTTON_OFF,
-                ));
-            }
-            unsafe {
-                if !flushed {
-                    let _ = GdiFlush();
-                    flushed = true;
-                }
-                // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
-                // como la vista; nadie más la toca mientras tanto.
-                let dst = std::slice::from_raw_parts_mut(self.c.bits, n);
-                crate::image::blend(
-                    dst,
-                    self.c.size.cx as usize,
-                    x,
-                    y,
-                    own.as_deref().unwrap_or(&img.px),
-                    img.w,
-                    clip_px,
-                );
-            }
-        }
         if let Some(glass) = &self.glass {
             unsafe {
-                if !flushed {
-                    let _ = GdiFlush();
-                }
+                let _ = GdiFlush();
                 // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
                 // como la vista; nadie más la toca mientras tanto.
                 let dst = std::slice::from_raw_parts_mut(self.c.bits, n);
@@ -1657,6 +1677,66 @@ impl View {
             }
         }
         self.c.present(dirty.map(|_| rect))
+    }
+
+    /// Hay imágenes (`icons`: iconos de botones; si no, las de `image`) que
+    /// tocan `clip`.
+    fn images_in(&self, widget: &Widget, clip: &D2D_RECT_F, icons: bool) -> bool {
+        (0..self.images.len()).any(|i| self.image_shows(widget, i, clip, icons))
+    }
+
+    fn image_shows(&self, widget: &Widget, i: usize, clip: &D2D_RECT_F, icons: bool) -> bool {
+        let f = &self.frames[i];
+        self.images[i].is_some()
+            && matches!(widget.nodes[i], Node::Button { .. }) == icons
+            && f.x + f.w > clip.left
+            && f.x < clip.right
+            && f.y + f.h > clip.top
+            && f.y < clip.bottom
+    }
+
+    /// Compone a mano en la DIB, dentro de `clip` (en píxeles enteros), las
+    /// imágenes o los iconos de los botones. Fuera de `BeginDraw`/`EndDraw`.
+    fn draw_images(&self, widget: &Widget, clip: &D2D_RECT_F, icons: bool) {
+        if !self.images_in(widget, clip, icons) {
+            return;
+        }
+        let n = self.c.size.cx as usize * self.c.size.cy as usize;
+        let clip_px = [clip.left, clip.top, clip.right, clip.bottom].map(|v| v as i32);
+        let dst = unsafe {
+            let _ = GdiFlush();
+            // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
+            // como la vista; nadie más la toca mientras tanto.
+            std::slice::from_raw_parts_mut(self.c.bits, n)
+        };
+        for (i, img) in self.images.iter().enumerate() {
+            let Some(img) = img else { continue };
+            if !self.image_shows(widget, i, clip, icons) {
+                continue;
+            }
+            // Centrada en su caja.
+            let f = &self.frames[i];
+            let x = (f.x + (f.w - img.w as f32) / 2.0).round() as i32;
+            let y = (f.y + (f.h - img.h as f32) / 2.0).round() as i32;
+            let mut own = self
+                .image_tint(self.inks[i], img)
+                .map(|(rgb, a)| crate::image::tint(img, rgb, a));
+            if icons && !self.enabled[i] {
+                own = Some(crate::image::fade(
+                    own.as_deref().unwrap_or(&img.px),
+                    BUTTON_OFF,
+                ));
+            }
+            crate::image::blend(
+                dst,
+                self.c.size.cx as usize,
+                x,
+                y,
+                own.as_deref().unwrap_or(&img.px),
+                img.w,
+                clip_px,
+            );
+        }
     }
 
     /// La línea de los últimos valores, con el área de debajo rellena del
@@ -2443,10 +2523,19 @@ mod tests {
         let got: Vec<f32> = w
             .nodes
             .iter()
-            .zip(text_widths(&w, 270.0, 8.0))
+            .zip(text_widths(&w, 270.0, 8.0, 1.0))
             .filter(|(n, _)| matches!(n, Node::Text { .. }))
             .map(|(_, w)| w)
             .collect();
         assert_eq!(got, [270.0, 82.0, 82.0, 270.0]);
+
+        // Colocadas a mano: hasta el borde, o lo que diga `w`.
+        let src = r#"{"format":1,"id":"a.b.c","name":"X","version":"1.0.0",
+            "size":{"w":300,"h":100},"ui":{"type":"free","children":[
+              {"type":"text","value":"a","x":"center"},
+              {"type":"text","value":"b","x":200},
+              {"type":"bar","value":1,"x":5,"w":80}]}}"#;
+        let w = crate::widget::load(src).unwrap();
+        assert_eq!(text_widths(&w, 540.0, 8.0, 2.0)[1..], [540.0, 200.0, 160.0]);
     }
 }

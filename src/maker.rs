@@ -202,6 +202,7 @@ fn fill(view: &mut View, gfx: &Gfx, widget: &Widget, s: &Sample, dir: &Path) -> 
             Node::Column(_)
             | Node::Row(_)
             | Node::Grid { .. }
+            | Node::Free { .. }
             | Node::Divider
             | Node::Input { .. }
             | Node::List { .. } => {}
@@ -264,7 +265,11 @@ fn paths(widget: &Widget) -> Vec<String> {
     let mut out = vec![String::new(); widget.nodes.len()];
     // Un hijo va siempre detrás de su padre en el vector.
     for (i, node) in widget.nodes.iter().enumerate() {
-        if let Node::Column(kids) | Node::Row(kids) | Node::Grid { kids, .. } = node {
+        if let Node::Column(kids)
+        | Node::Row(kids)
+        | Node::Grid { kids, .. }
+        | Node::Free { kids, .. } = node
+        {
             for (n, &k) in kids.iter().enumerate() {
                 out[k] = if out[i].is_empty() {
                     n.to_string()
@@ -327,7 +332,7 @@ fn draw(dir: &Path, opts: &Options) -> Result<Drawn, String> {
     let drawn = (|| {
         let mut h = widget.h;
         let mut view = view_of(h)?;
-        let content = (view.content_height(&gfx) / scale)
+        let content = (view.content_height(&gfx, &widget) / scale)
             .ceil()
             .clamp(widget::MIN_SIZE as f32, widget::MAX_SIZE as f32);
         if opts.fit && content != h {
@@ -339,7 +344,7 @@ fn draw(dir: &Path, opts: &Options) -> Result<Drawn, String> {
             w: widget.w,
             h,
             content,
-            over: view.overflows(&gfx),
+            over: view.overflows(&gfx, &widget),
             nodes: paths(&widget)
                 .into_iter()
                 .zip(view.boxes().map(|b| b.map(|v| v / scale)))
@@ -680,6 +685,68 @@ mod tests {
             }
             let img = png::Decoder::new(Cursor::new(&d.png)).read_info().unwrap();
             assert_eq!(img.info().width, (d.w * 1.5).round() as u32);
+        }
+    }
+
+    /// `free`: cada pieza en su sitio, y el texto encima de las imágenes.
+    #[test]
+    fn places_pieces_freely() {
+        let t = Tmp::new("free");
+        let opts = Options {
+            scale: 1.0,
+            panel: Some(0),
+            ..Options::default()
+        };
+        let dir = |kids: &str| {
+            let d = t.draft("", &format!(r#"{{"type":"free","children":[{kids}]}}"#));
+            std::fs::create_dir_all(d.join("assets")).unwrap();
+            let red = [0xFFFF_0000u32; 64 * 64];
+            std::fs::write(d.join("assets/img-1.png"), encode(&red, 64, 64).unwrap()).unwrap();
+            d
+        };
+        let ring = r#""type":"ring","value":50"#;
+        let d = draw(
+            &dir(&format!(
+                r#"{{{ring}}},{{{ring},"x":"center","y":"center"}},{{{ring},"x":"end","y":"end"}},{{{ring},"x":7,"y":3}},{{"type":"bar","value":5,"x":20,"y":"end","w":50}}"#
+            )),
+            &opts,
+        )
+        .unwrap();
+        let at = |i: usize| d.nodes[i].1;
+        assert_eq!(at(1)[..2], [16.0, 16.0]);
+        assert_eq!(
+            at(2)[..2],
+            [((d.w - 64.0) / 2.0).round(), ((d.h - 64.0) / 2.0).round()]
+        );
+        assert_eq!(at(3)[..2], [d.w - 80.0, d.h - 80.0]);
+        assert_eq!(at(4)[..2], [7.0, 3.0]);
+        assert_eq!((at(5)[0], at(5)[2]), (20.0, 50.0));
+        assert!(!d.over);
+        let out = draw(&dir(&format!(r#"{{{ring},"x":{}}}"#, d.w - 20.0)), &opts).unwrap();
+        assert!(out.over);
+
+        // Con el texto encima de la imagen se ven los dos.
+        let img = r#"{"type":"image","src":"assets/img-1.png","w":64,"h":64,"x":0,"y":0}"#;
+        let txt = r#"{"type":"text","value":"MM","style":"display","x":2,"y":0}"#;
+        for kids in [format!("{img},{txt}"), format!("{txt},{img}")] {
+            let d = draw(&dir(&kids), &opts).unwrap();
+            let mut r = png::Decoder::new(Cursor::new(&d.png)).read_info().unwrap();
+            let mut px = vec![0; r.output_buffer_size().unwrap()];
+            r.next_frame(&mut px).unwrap();
+            let has = |c: [u8; 3]| {
+                px.chunks(4)
+                    .any(|p| (0..3).all(|k| p[k].abs_diff(c[k]) < 16))
+            };
+            assert!(has([0xF3, 0xF3, 0xF3]) && has([0xFF, 0, 0]));
+        }
+        // Solo en la raíz, y con sitios que existan.
+        for bad in [
+            r#"{"type":"column","children":[{"type":"free","children":[]}]}"#,
+            r#"{"type":"free","children":[{"type":"divider","x":"left"}]}"#,
+            r#"{"type":"free","children":[{"type":"divider","y":-1}]}"#,
+            r#"{"type":"free","children":[{"type":"divider","w":2}]}"#,
+        ] {
+            assert!(draw(&t.draft("", bad), &opts).is_err(), "{bad}");
         }
     }
 

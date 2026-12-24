@@ -231,6 +231,7 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 |-------------|-------------|-------------|
 | `column`    | contenedor  | Apila los hijos (`children`) en vertical. |
 | `row`       | contenedor  | Coloca los hijos (`children`) en horizontal, alineados por la línea base del texto. |
+| `free`      | contenedor  | Cada hijo en su sitio (`x`, `y`). Solo como primer componente. Desde Harusaka 0.17.0. |
 | `grid`      | contenedor  | Coloca los hijos (`children`) en `columns` columnas iguales, de ancho completo. Desde Harusaka 0.11.0. |
 | `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`, opcional: `body` si falta; ver §5). |
 | `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
@@ -393,6 +394,33 @@ de que el componente es desconocido y pide actualizar Harusaka).
   para 6 (7 filas, 168 px). Cambia solo al cambiar el día, así que un
   `every` de `1m` basta. El mes y el año, como título, van en un `text` con
   `{{hoy.month_name}}` y `{{hoy.year}}`.
+
+### `free`: cada pieza en su sitio
+
+Desde Harusaka 0.17.0 (un añadido al formato 1, §8: un motor anterior avisa
+de que el componente es desconocido y pide actualizar Harusaka).
+
+```json
+"ui": {
+  "type": "free",
+  "children": [
+    { "type": "image", "src": "assets/fondo.png", "w": 240, "h": 120, "x": 0, "y": 0 },
+    { "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display", "x": "center", "y": 20 },
+    { "type": "bar", "value": "{{sys.cpu}}", "x": 16, "y": "end", "w": 100 }
+  ]
+}
+```
+
+- Solo puede ser el primer componente de `ui`. Sus hijos no se ordenan: cada
+  uno va donde dice, y se pueden pisar.
+- `x` e `y` (opcionales, en cada hijo): `"start"` (por defecto), `"center"` o
+  `"end"`, dentro del margen del widget; o un número de 0 a 1600, los px
+  lógicos desde el borde izquierdo o el de arriba. Con `"center"` y `"end"`, un
+  texto sigue en su sitio aunque cambie de largo.
+- `w` (opcional, de 16 a 1600): el ancho del hijo; en `image`, el suyo de
+  siempre. Lo que ocupa todo el ancho (`bar`, `divider`, `sparkline`,
+  `calendar`, `note`, `grid`) llega, sin él, hasta el borde derecho.
+- Las imágenes se dibujan siempre debajo de los textos y las formas.
 
 ### `divider`
 

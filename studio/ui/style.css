@@ -280,6 +280,11 @@ select.input { appearance: auto; }
 .corner { position: absolute; right: -8px; bottom: -8px; width: 14px; height: 14px; border: 2px solid var(--accent); border-radius: var(--r-pill); background: #fff; cursor: nwse-resize; }
 .resizing-piece, .resizing-piece * { cursor: nwse-resize !important; }
 .ed-mark { position: absolute; border-radius: var(--r-pill); background: var(--accent); pointer-events: none; }
+.ed-mode { position: absolute; z-index: 2; top: 16px; left: 50%; transform: translateX(-50%); width: 220px; background: rgba(20, 20, 26, 0.82); }
+.ed-guide { position: absolute; z-index: 2; background: var(--accent); pointer-events: none; }
+.gx { top: -12px; bottom: -12px; width: 1px; }
+.gy { left: -12px; right: -12px; height: 1px; }
+.axes { display: flex; flex-direction: column; gap: 8px; }
 .ed-ghost { position: fixed; z-index: 6; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-control); background: var(--card); border: 1px solid var(--accent); font-size: var(--small); pointer-events: none; }
 .dragging-piece, .dragging-piece * { cursor: grabbing !important; }
 .ed-hint { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); padding: 8px 16px; border-radius: var(--r-pill); background: rgba(20, 20, 26, 0.82); font-size: var(--small); text-align: center; }
