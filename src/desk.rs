@@ -34,6 +34,9 @@
 //! `buscador` (opcional): el estilo del buscador, `"cuadricula"` o `"mixto"`
 //! (ver `search::Look`); sin él, la lista.
 //! `animaciones` (opcional): `false` deja quietas las imágenes animadas.
+//! `escritorio` (opcional): cuál de los guardados es este (ver `desks`).
+//! `fuera` (opcional): carpetas de widgets instalados que se quitaron de este
+//! escritorio, para no tomarlos por recién instalados.
 
 use std::path::Path;
 
@@ -63,6 +66,12 @@ pub struct Saved {
     pub search_look: Look,
     /// Las imágenes animadas, quietas (`"animaciones": false`).
     pub still: bool,
+    /// Cuál de los guardados es (`"escritorio"`, ver `desks`).
+    pub active: Option<String>,
+    /// Widgets apartados de este escritorio (`"fuera"`).
+    pub parked: Vec<String>,
+    /// Su nombre (`"nombre"`): solo en los guardados.
+    pub name: Option<String>,
 }
 
 /// Lo que se guarda aparte de las copias, los atajos y la escala.
@@ -283,7 +292,7 @@ pub fn read(path: &Path) -> Result<Option<Saved>, String> {
     parse(&src).map(Some).map_err(ctx)
 }
 
-fn parse(src: &str) -> Result<Saved, String> {
+pub fn parse(src: &str) -> Result<Saved, String> {
     let v: Value = serde_json::from_str(src)
         .map_err(|e| crate::tr!("Invalid JSON: {e}", "JSON no válido: {e}"))?;
     let list = v
@@ -357,6 +366,24 @@ fn parse(src: &str) -> Result<Saved, String> {
         .and_then(Value::as_f64)
         .filter(|s| (0.5..=5.0).contains(s))
         .map(|s| s as f32);
+    let active = v
+        .get("escritorio")
+        .and_then(Value::as_str)
+        .filter(|id| crate::desks::valid_id(id))
+        .map(str::to_owned);
+    let parked = v
+        .get("fuera")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .take(MAX_WIDGETS)
+        .map(str::to_owned)
+        .collect();
+    let name = v
+        .get("nombre")
+        .and_then(Value::as_str)
+        .and_then(crate::desks::clean_name);
     Ok(Saved {
         locked,
         copies,
@@ -367,18 +394,14 @@ fn parse(src: &str) -> Result<Saved, String> {
         color,
         search_look,
         still,
+        active,
+        parked,
+        name,
     })
 }
 
-/// Escribe el archivo entero. Primero a un temporal y luego se renombra:
-/// un corte a mitad no deja un archivo a medias.
-pub fn write(
-    path: &Path,
-    copies: &[Placement],
-    hotkeys: &Map<String, Value>,
-    scale: f32,
-    prefs: Prefs,
-) -> std::io::Result<()> {
+/// El contenido del archivo.
+pub fn doc(copies: &[Placement], hotkeys: &Map<String, Value>, scale: f32, prefs: Prefs) -> Value {
     let list: Vec<Value> = copies
         .iter()
         .map(|c| {
@@ -432,7 +455,13 @@ pub fn write(
     if prefs.still {
         doc["animaciones"] = json!(false);
     }
-    let text = serde_json::to_string_pretty(&doc)?;
+    doc
+}
+
+/// Escribe el archivo entero. Primero a un temporal y luego se renombra:
+/// un corte a mitad no deja un archivo a medias.
+pub fn write_doc(path: &Path, doc: &Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(doc)?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
@@ -823,7 +852,7 @@ mod tests {
                 search_look: if on { Look::Mixed } else { Look::List },
                 still: on,
             };
-            write(&path, &copies, &hotkeys, 1.25, prefs).unwrap();
+            write_doc(&path, &doc(&copies, &hotkeys, 1.25, prefs)).unwrap();
             let saved = read(&path).unwrap().unwrap();
             assert_eq!(saved.scale, Some(1.25));
             assert_eq!(saved.copies, copies);
@@ -840,7 +869,7 @@ mod tests {
             color: crate::view::DEFAULT_ACCENT,
             ..Prefs::default()
         };
-        write(&path, &[p("clock", None)], &Map::new(), 1.0, prefs).unwrap();
+        write_doc(&path, &doc(&[p("clock", None)], &Map::new(), 1.0, prefs)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         for key in ["fondo", "tono", "panel", "nota", "color", "buscador"] {
             assert!(!text.contains(key), "{text}");

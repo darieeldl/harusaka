@@ -140,7 +140,7 @@ impl Staged {
 /// Carpeta de `widgets` que ya tiene un widget con este `id`, con su nombre
 /// y versión. Los widgets que no se pueden leer no cuentan, salvo que su
 /// carpeta se llame exactamente como el `id`.
-fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<Previous>)> {
+pub fn find_installed(widgets: &Path, id: &str) -> Option<(PathBuf, Option<Previous>)> {
     let entries = std::fs::read_dir(widgets).ok()?;
     let mut same_name = None;
     for e in entries.filter_map(|e| e.ok()) {
@@ -265,7 +265,7 @@ pub fn unpack(pkg: &Path, dest: &Path) -> Result<Widget, String> {
 
 /// Copia como mucho `limit` bytes; si hay más, es un error (no se confía en
 /// el tamaño que declara el zip). Guarda los primeros bytes en `first`.
-fn copy_limited(
+pub fn copy_limited(
     src: impl Read,
     dst: &mut impl Write,
     limit: u64,

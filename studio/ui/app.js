@@ -413,7 +413,7 @@ function whereText(have) {
   if (!have) return tr("Not installed", "Sin instalar");
   if (isQuick(have)) return tr("Shortcut: ", "Atajo: ") + have.hotkey;
   const n = copiesOf(have.folder).length;
-  return n === 0 ? tr("Installed", "Instalado") : n === 1 ? tr("On the desktop", "En el escritorio") : tr(`${n} on the desktop`, `${n} en el escritorio`);
+  return n === 0 ? tr("Not on this desktop", "No está en este escritorio") : n === 1 ? tr("On the desktop", "En el escritorio") : tr(`${n} on the desktop`, `${n} en el escritorio`);
 }
 
 function widgetCard({ cat, have, newer, art }) {
@@ -551,6 +551,12 @@ function editLink(w) {
 function addCopy(folder, anchor) {
   const w = widgetOf(folder);
   const copies = copiesOf(folder);
+  if (!copies.length) {
+    // Instalado, pero no en este escritorio: su primera copia va al final.
+    pending = { widget: folder, copy: state.copies.length, ask: w.settings.some((s) => s.type === "place") };
+    send({ cmd: "add", widget: folder });
+    return go("escritorio");
+  }
   // La copia nueva queda justo detrás de la de referencia (o de la última).
   const after = anchor ?? (copies.length ? copies[copies.length - 1].copy : null);
   if (after == null) return;
@@ -590,6 +596,7 @@ function renderDesktop() {
   $("hello").hidden = none || greeted();
   $("mis-body").hidden = none;
   $("mis-empty").hidden = !none;
+  renderDesks(none);
   if (none) {
     $("mis-empty").replaceChildren(noWidgets());
     return;
@@ -626,6 +633,7 @@ function renderDesk() {
   const bar = $("taskbar");
   bar.style.height = Math.max(0, (screen.h - work.h) / screen.h * 100) + "%";
   desk.replaceChildren(bar);
+  showWallpaper(desk);
   for (const c of state.copies) {
     const w = widgetOf(c.widget);
     if (!w) continue;
@@ -795,9 +803,8 @@ function renderPanel() {
     el("button", { class: "btn", text: tr("Add another copy", "Añadir otra copia"), onclick: () => addCopy(w.folder, c.copy) }),
     el("button", {
       class: "btn danger",
-      text: tr("Remove this copy", "Quitar esta copia"),
-      disabled: copies.length < 2,
-      title: copies.length < 2 ? tr("This is the only copy: to remove it, use “Remove widget”", "Es la única copia: para quitarlo, usa «Quitar widget»") : null,
+      text: copies.length < 2 ? tr("Take off this desktop", "Quitar de aquí") : tr("Remove this copy", "Quitar esta copia"),
+      title: copies.length < 2 ? tr("It stays installed: add it again from Widgets", "Sigue instalado: puedes volver a añadirlo desde Widgets") : null,
       onclick: () => send({ cmd: "remove", copy: c.copy, widget: c.widget }),
     })));
   panel.append(el("div", { class: "links" }, editLink(w),

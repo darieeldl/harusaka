@@ -31,6 +31,7 @@ use windows::core::*;
 use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
 use crate::desk::{self, Face, Fade, Placement};
+use crate::desks;
 use crate::library::{self, Entry};
 use crate::media::MediaProvider;
 use crate::net::{self, HttpProvider};
@@ -287,6 +288,14 @@ pub struct App {
     foreground_hook: Option<HWINEVENTHOOK>,
     /// Las imágenes animadas se quedan quietas (`animaciones`).
     still: bool,
+    /// Cuál de los escritorios guardados está puesto (ver `desks`).
+    active: Option<String>,
+    /// Widgets instalados que no están en este escritorio, y sus carpetas
+    /// apartadas a propósito (`fuera`).
+    off: Vec<(PathBuf, Rc<Widget>)>,
+    parked: Vec<String>,
+    /// Los números de las notas de los demás escritorios.
+    kept_notes: Vec<u32>,
     /// Lo que hace falta mientras algún widget tenga una (ver `arm_anims`).
     anims: Option<AnimHooks>,
     /// Cuándo volver a mirar si algo las tapa, y cuántas veces más si nada
@@ -366,6 +375,10 @@ impl App {
             live_checks: 0,
             foreground_hook: None,
             still: false,
+            active: None,
+            off: Vec::new(),
+            parked: Vec::new(),
+            kept_notes: Vec::new(),
             anims: None,
             anim_look: 0,
             anim_looks: 0,
@@ -411,6 +424,7 @@ impl App {
             }
             old.push((a.path, a.widget));
         }
+        old.append(&mut self.off);
         let mut errors = Vec::new();
         // Widgets que sí se cargaron, pero con algo que avisar (atajo ocupado).
         let mut notices = Vec::new();
@@ -461,6 +475,9 @@ impl App {
                 color: Some(crate::view::accent_rgb()),
                 search_look: self.search_look,
                 still: self.still,
+                active: None,
+                parked: std::mem::take(&mut self.parked),
+                name: None,
             }),
         };
         // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
@@ -509,10 +526,19 @@ impl App {
             .map(|s| s.hotkeys.clone())
             .unwrap_or_default();
 
+        let others = desk_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|d| desks::list(&desks::dir(d)))
+            .unwrap_or_default();
+        let away = saved
+            .as_ref()
+            .map(|s| desks::away(s, &others))
+            .unwrap_or_default();
         // Uno con nota y atajo está en las dos listas.
         let actions: Vec<_> = widgets
             .iter()
-            .filter(|(_, w)| w.action.is_some())
+            .filter(|(p, w)| w.action.is_some() && !away.contains(&folder(p)))
             .cloned()
             .collect();
         widgets.retain(|(_, w)| w.on_desktop());
@@ -548,8 +574,22 @@ impl App {
             }
         }
 
-        let names: Vec<&str> = folders.iter().map(String::as_str).collect();
+        self.active = saved.as_ref().and_then(|s| s.active.clone());
+        self.parked = saved.as_ref().map_or(Vec::new(), |s| s.parked.clone());
+        self.parked
+            .retain(|p| folders.contains(p) && away.contains(p));
+        self.kept_notes = desks::notes(self.active.as_deref(), &others);
+        let names: Vec<&str> = folders
+            .iter()
+            .filter(|f| !away.contains(f))
+            .map(String::as_str)
+            .collect();
         self.desk = desk::plan(saved.as_ref().map(|s| &s.copies[..]), &names);
+        self.off = widgets
+            .iter()
+            .filter(|(p, _)| away.contains(&folder(p)))
+            .cloned()
+            .collect();
         LOCKED.store(saved.as_ref().is_some_and(|s| s.locked), Ordering::Relaxed);
         crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
         self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
@@ -560,7 +600,7 @@ impl App {
             desk::even_faces(&mut self.desk);
         }
         let notes_dir = desk_path.as_deref().and_then(Path::parent);
-        number_notes(&mut self.desk, notes_dir, |name| {
+        number_notes(&mut self.desk, notes_dir, &self.kept_notes, |name| {
             widgets
                 .iter()
                 .any(|(p, w)| folder(p) == name && w.has_note())
@@ -1489,6 +1529,22 @@ impl App {
     /// Orden de Studio (ver `studio`): añadir una copia del widget de la
     /// carpeta `widget` (junto a `copy`, o a la última).
     pub fn studio_add(&mut self, widget: &str, copy: Option<usize>) -> CopyAction {
+        // Uno que no estaba en este escritorio: con su primera copia.
+        if self.off.iter().any(|(p, _)| folder(p) == widget) {
+            if self.desk.len() >= library::MAX_WIDGETS {
+                return CopyAction::None;
+            }
+            self.parked.retain(|p| p != widget);
+            self.desk.push(Placement {
+                widget: widget.to_owned(),
+                pos: None,
+                settings: Map::new(),
+                face: Face::default(),
+                note: None,
+            });
+            self.save_desk();
+            return CopyAction::Reload;
+        }
         let next_to = copy
             .filter(|&c| self.desk.get(c).is_some_and(|p| p.widget == widget))
             .or_else(|| self.desk.iter().rposition(|p| p.widget == widget));
@@ -1498,11 +1554,20 @@ impl App {
         }
     }
 
-    /// Orden de Studio: quitar la copia `copy` (no la última: eso es quitar
-    /// el widget).
+    /// Orden de Studio: quitar la copia `copy`. Si es la última, el widget
+    /// queda instalado, apartado de este escritorio (y su nota, guardada).
     pub fn studio_remove(&mut self, copy: usize, widget: &str) -> CopyAction {
         if self.item_of(copy, widget).is_none() {
             return CopyAction::None;
+        }
+        if self.desk.iter().filter(|c| c.widget == widget).count() == 1 {
+            if self.desk_path.is_none() {
+                return CopyAction::None;
+            }
+            self.desk.remove(copy);
+            self.parked.push(widget.to_owned());
+            self.save_desk();
+            return CopyAction::Reload;
         }
         self.copy_command(CMD_REMOVE_COPY, copy)
     }
@@ -1540,6 +1605,156 @@ impl App {
         self.moved(hwnd)
     }
 
+    /// La carpeta de los escritorios guardados (no con un solo widget).
+    fn desks_dir(&self) -> Option<PathBuf> {
+        Some(desks::dir(self.desk_path.as_deref()?.parent()?))
+    }
+
+    /// Escribe el escritorio tal como está en el archivo `id`.
+    fn desk_store(&self, dir: &Path, id: &str, name: &str) -> std::io::Result<()> {
+        desks::write(
+            dir,
+            id,
+            name,
+            &self.desk,
+            self.desk_scale,
+            crate::view::accent_rgb(),
+            self.same_opacity,
+        )
+    }
+
+    /// Pone al día el archivo del escritorio puesto, antes de dejarlo. Si no
+    /// tenía (el primero), lo crea. `None` si no se pudo: entonces no se deja,
+    /// para no perderlo.
+    fn desk_keep(&mut self, dir: &Path) -> Option<String> {
+        let known = self
+            .active
+            .as_deref()
+            .and_then(|id| Some((id.to_owned(), desks::read(dir, id)?.name)));
+        let (id, name) = match known {
+            Some(k) => k,
+            None if desks::list(dir).len() < desks::MAX_DESKS => (
+                desks::new_id(dir),
+                crate::lang::t("My desktop", "Mi escritorio").to_owned(),
+            ),
+            None => return None,
+        };
+        self.desk_store(dir, &id, &name).ok()?;
+        self.active = Some(id.clone());
+        Some(id)
+    }
+
+    /// Orden de Studio: guardar cómo está el escritorio como uno nuevo. El que
+    /// estaba puesto se queda igual que hasta ahora.
+    pub fn desk_save(&mut self, name: &str) -> CopyAction {
+        let Some(dir) = self.desks_dir() else {
+            return CopyAction::None;
+        };
+        if desks::list(&dir).len() >= desks::MAX_DESKS {
+            return CopyAction::None;
+        }
+        if self.desk_keep(&dir).is_none() || desks::list(&dir).len() >= desks::MAX_DESKS {
+            return CopyAction::None;
+        }
+        let id = desks::new_id(&dir);
+        if self.desk_store(&dir, &id, name).is_ok() {
+            let old = self.active.replace(id.clone());
+            self.save_desk();
+            if let Some(old) = old {
+                crate::share::spawn_wallpaper(&old, None);
+            }
+        }
+        CopyAction::Reload
+    }
+
+    /// Orden de Studio: poner el escritorio guardado `id`. El de ahora se
+    /// guarda antes.
+    pub fn desk_use(&mut self, id: &str) -> CopyAction {
+        let Some(dir) = self.desks_dir() else {
+            return CopyAction::None;
+        };
+        if self.active.as_deref() == Some(id) {
+            return CopyAction::None;
+        }
+        let Some(next) = desks::read(&dir, id) else {
+            return CopyAction::None;
+        };
+        let Some(old) = self.desk_keep(&dir) else {
+            return CopyAction::None;
+        };
+        // Lo instalado que no usa se queda fuera, no se añade solo.
+        let mut installed: Vec<String> = self.desk.iter().map(|c| c.widget.clone()).collect();
+        installed.extend(self.off.iter().map(|(p, _)| folder(p)));
+        installed.retain(|w| !next.saved.copies.iter().any(|c| c.widget == *w));
+        installed.sort();
+        installed.dedup();
+        self.parked = installed;
+        self.desk = next.saved.copies;
+        self.desk_scale = next.saved.scale.unwrap_or(self.desk_scale);
+        self.same_opacity = next.saved.same_opacity;
+        if let Some(rgb) = next.saved.color {
+            crate::view::set_accent_rgb(rgb);
+        }
+        self.active = Some(next.id);
+        self.save_desk();
+        crate::share::spawn_wallpaper(&old, Some(id));
+        CopyAction::Reload
+    }
+
+    pub fn desk_rename(&mut self, id: &str, name: &str) {
+        if let Some(dir) = self.desks_dir() {
+            desks::rename(&dir, id, name);
+        }
+    }
+
+    /// Orden de Studio: borrar un escritorio guardado que no está puesto. Los
+    /// widgets que solo usaba él siguen instalados.
+    pub fn desk_remove(&mut self, id: &str) {
+        let Some(dir) = self.desks_dir() else {
+            return;
+        };
+        if self.active.as_deref() == Some(id) {
+            return;
+        }
+        for (p, _) in &self.off {
+            let name = folder(p);
+            if !self.parked.contains(&name) {
+                self.parked.push(name);
+            }
+        }
+        // Antes de borrarlo: sin él, esos widgets parecerían recién instalados.
+        self.save_desk();
+        desks::remove(&dir, id);
+        self.kept_notes = desks::notes(self.active.as_deref(), &desks::list(&dir));
+    }
+
+    /// Los escritorios guardados, para Studio.
+    fn desks_json(&self) -> Vec<Value> {
+        let list = self.desks_dir().map(|d| desks::list(&d));
+        list.unwrap_or_default()
+            .into_iter()
+            .map(|d| {
+                let s = d.saved;
+                let scale = s.scale.unwrap_or(1.0);
+                let doc = desk::doc(&s.copies, &Map::new(), scale, Default::default());
+                json!({
+                    "id": d.id,
+                    "name": d.name,
+                    "active": self.active.as_ref() == Some(&d.id),
+                    "color": s.color.map(desk::color_text),
+                    "scale": scale,
+                    "copies": doc["copias"],
+                })
+            })
+            .collect()
+    }
+
+    /// Los widgets de escritorio instalados, estén o no en este escritorio.
+    fn installed(&self) -> impl Iterator<Item = (&PathBuf, &Rc<Widget>)> {
+        let here = self.items.iter().map(|i| (&i.path, &i.widget));
+        here.chain(self.off.iter().map(|(p, w)| (p, w)))
+    }
+
     /// Cuántos widgets instalados tienen una versión más nueva en el catálogo
     /// (para el menú de la bandeja).
     pub fn widget_updates(&self) -> usize {
@@ -1548,7 +1763,7 @@ impl App {
             return 0;
         }
         let mut seen: Vec<&Path> = Vec::new();
-        let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
+        let desktop = self.installed();
         let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
         desktop
             .chain(actions)
@@ -1579,7 +1794,7 @@ impl App {
         let catalog = crate::update::widget_versions();
         let mut widgets: Vec<Value> = Vec::new();
         let mut seen: Vec<&Path> = Vec::new();
-        let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
+        let desktop = self.installed();
         let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
         for (path, w) in desktop.chain(actions) {
             if seen.contains(&path.as_path()) {
@@ -1672,6 +1887,8 @@ impl App {
             "update": crate::update::state(),
             "screen": rect(mi.rcMonitor),
             "work": rect(mi.rcWork),
+            "scale": self.gfx.scale(),
+            "desks": self.desks_json(),
             "widgets": widgets,
             "copies": copies,
         })
@@ -1690,7 +1907,14 @@ impl App {
                 search_look: self.search_look,
                 still: self.still,
             };
-            let _ = desk::write(p, &self.desk, &self.hotkeys, self.desk_scale, prefs);
+            let mut doc = desk::doc(&self.desk, &self.hotkeys, self.desk_scale, prefs);
+            if let Some(id) = &self.active {
+                doc["escritorio"] = json!(id);
+            }
+            if !self.parked.is_empty() {
+                doc["fuera"] = json!(self.parked);
+            }
+            let _ = desk::write_doc(p, &doc);
         }
         crate::studio::notify();
     }
@@ -1743,7 +1967,7 @@ impl App {
     /// vez cada uno, tengan las copias que tengan) y los de acción, que no
     /// tienen ventana en la que hacer clic derecho.
     pub fn removable(&self) -> Vec<Removable> {
-        let desktop = self.items.iter().map(|i| (&i.path, &i.widget));
+        let desktop = self.installed();
         let actions = self.actions.iter().map(|a| (&a.path, &a.widget));
         let mut out: Vec<Removable> = Vec::new();
         for (path, widget) in desktop.chain(actions) {
@@ -1803,7 +2027,11 @@ impl App {
                 let d = (COPY_OFFSET * self.gfx.scale()).round() as i32;
                 // Otra copia de una nota es una nota nueva, en blanco.
                 let note = match (c.note, self.notes_dir()) {
-                    (Some(_), Some(dir)) => Some(note::fresh(dir, &self.note_ids())),
+                    (Some(_), Some(dir)) => {
+                        let mut used = self.note_ids();
+                        used.extend(&self.kept_notes);
+                        Some(note::fresh(dir, &used))
+                    }
                     _ => None,
                 };
                 self.desk.insert(
@@ -1859,6 +2087,8 @@ impl App {
             CMD_REMOVE_COPY if others => {
                 // Con texto, quitarla lo borra: se pregunta antes.
                 if let Some(id) = c.note
+                    // La de otro escritorio también se conserva.
+                    && !self.kept_notes.contains(&id)
                     && let Some(i) = self.items.iter().find(|i| i.copy == copy)
                     && !i.note.trim().is_empty()
                 {
@@ -1888,7 +2118,10 @@ impl App {
         if self.desk.get(copy).is_none_or(|c| c.note != Some(id)) {
             return Ok(false);
         }
-        note::remove(&file)?;
+        // Si otro escritorio la usa, el texto es también suyo.
+        if !self.kept_notes.contains(&id) {
+            note::remove(&file)?;
+        }
         self.desk.remove(copy);
         self.save_desk();
         Ok(true)
@@ -2716,8 +2949,15 @@ pub fn menu_text(s: &str) -> String {
 
 /// Da un número de nota a cada copia de un widget de notas que no tenga (o que
 /// repita el de otra), y se lo quita a las que no son de notas.
-fn number_notes(desk: &mut [Placement], dir: Option<&Path>, is_note: impl Fn(&str) -> bool) {
+/// `kept` son los de otros escritorios, que no se tocan.
+fn number_notes(
+    desk: &mut [Placement],
+    dir: Option<&Path>,
+    kept: &[u32],
+    is_note: impl Fn(&str) -> bool,
+) {
     let mut used: Vec<u32> = desk.iter().filter_map(|c| c.note).collect();
+    used.extend(kept);
     let mut seen: Vec<u32> = Vec::new();
     for c in desk {
         // El de un widget que ahora no se puede leer se conserva.
@@ -2844,16 +3084,16 @@ mod tests {
             copy("notes", None),
             copy("roto", Some(9)),
         ];
-        number_notes(&mut desk, Some(&dir), |w| w == "notes");
+        number_notes(&mut desk, Some(&dir), &[], |w| w == "notes");
         let got: Vec<_> = desk.iter().map(|c| c.note).collect();
         // La repetida recupera la 2, que no era de nadie; la otra, una nueva.
         assert_eq!(got, [Some(1), Some(2), None, Some(3), Some(9)]);
         let before = desk.clone();
-        number_notes(&mut desk, Some(&dir), |w| w == "notes");
+        number_notes(&mut desk, Some(&dir), &[], |w| w == "notes");
         assert_eq!(desk, before);
         // Sin carpeta (un solo widget, para desarrollo), sin número.
         let mut one = vec![copy("notes", None)];
-        number_notes(&mut one, None, |_| true);
+        number_notes(&mut one, None, &[], |_| true);
         assert_eq!(one[0].note, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }

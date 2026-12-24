@@ -69,7 +69,9 @@ en.Autostart=Start Harusaka with Windows
 es.Open=Abrir Harusaka
 en.Open=Open Harusaka
 es.WidgetFile=Widget de Harusaka
+es.DesktopFile=Escritorio de Harusaka
 en.WidgetFile=Harusaka widget
+en.DesktopFile=Harusaka desktop
 es.KeepWidgets=¿Borrar también tus widgets y sus ajustes?%n%nSi vuelves a instalar Harusaka más adelante, con «No» los encontrarás como los dejaste.
 en.KeepWidgets=Also delete your widgets and their settings?%n%nIf you install Harusaka again later, choose «No» to find them as you left them.
 
@@ -96,6 +98,12 @@ Root: HKCU; Subkey: "Software\Classes\.hwidget\OpenWithProgids"; ValueType: stri
 Root: HKCU; Subkey: "Software\Classes\Harusaka.Widget"; ValueType: string; ValueName: ""; ValueData: "{cm:WidgetFile}"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Harusaka.Widget\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\harusaka.exe,0"
 Root: HKCU; Subkey: "Software\Classes\Harusaka.Widget\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\harusaka.exe"" ""%1"""
+; Un escritorio compartido (.hdesk) se abre en Studio, que lo enseña antes.
+Root: HKCU; Subkey: "Software\Classes\.hdesk"; ValueType: string; ValueName: ""; ValueData: "Harusaka.Desktop"
+Root: HKCU; Subkey: "Software\Classes\.hdesk\OpenWithProgids"; ValueType: string; ValueName: "Harusaka.Desktop"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Harusaka.Desktop"; ValueType: string; ValueName: ""; ValueData: "{cm:DesktopFile}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Harusaka.Desktop\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\harusaka.exe,0"
+Root: HKCU; Subkey: "Software\Classes\Harusaka.Desktop\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\harusaka.exe"" ""%1"""
 ; Iniciar con Windows: la misma entrada que escribe Studio > Ajustes (ver
 ; src/autostart.rs), para que Studio la vea encendida.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Harusaka"; ValueData: """{app}\harusaka.exe"""; Tasks: autostart
@@ -157,6 +165,9 @@ begin
     if RegQueryStringValue(HKCU, 'Software\Classes\.hwidget', '', Assoc) and
        (Assoc = 'Harusaka.Widget') then
       RegDeleteValue(HKCU, 'Software\Classes\.hwidget', '');
+    if RegQueryStringValue(HKCU, 'Software\Classes\.hdesk', '', Assoc) and
+       (Assoc = 'Harusaka.Desktop') then
+      RegDeleteValue(HKCU, 'Software\Classes\.hdesk', '');
     { La entrada de inicio, también si se activó después desde Studio. }
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Harusaka');
     if not UninstallSilent and
