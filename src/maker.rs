@@ -55,6 +55,8 @@ struct Options {
     scale: f32,
     /// Alto a la medida del contenido, en vez del de `size`.
     fit: bool,
+    /// Lo recorrido con la rueda, en DIP.
+    scroll: f32,
     panel: Option<u32>,
 }
 
@@ -75,6 +77,10 @@ impl Options {
                 .filter(|s| s.is_finite())
                 .map_or(1.0, |s| s.clamp(1.0, MAX_SCALE) as f32),
             fit: v.get("fit").and_then(Value::as_bool).unwrap_or(false),
+            scroll: v
+                .get("scroll")
+                .and_then(Value::as_f64)
+                .map_or(0.0, |s| s.clamp(0.0, 100_000.0) as f32),
             panel: color("panel"),
         }
     }
@@ -86,6 +92,8 @@ struct Drawn {
     h: f32,
     /// El alto que pide el contenido.
     content: f32,
+    /// Lo que se ha recorrido con la rueda, si la primera columna se recorre.
+    scroll: f32,
     /// Algo se sale por la derecha.
     over: bool,
     /// Ruta de cada nodo en `ui` («», «0», «0.2»…) y su caja, en DIP.
@@ -200,6 +208,7 @@ fn fill(view: &mut View, gfx: &Gfx, widget: &Widget, s: &Sample, dir: &Path) -> 
     for (i, node) in widget.nodes.iter().enumerate() {
         match node {
             Node::Column(_)
+            | Node::Scroll { .. }
             | Node::Row(_)
             | Node::Grid { .. }
             | Node::Free { .. }
@@ -229,8 +238,8 @@ fn fill(view: &mut View, gfx: &Gfx, widget: &Widget, s: &Sample, dir: &Path) -> 
                 );
                 view.set_calendar(i, Some((y, m, d)));
             }
-            Node::Image { src, w, h } => {
-                view.set_image(gfx, i, asset(src).as_deref(), *w, *h);
+            Node::Image { src, w, h, crop } => {
+                view.set_image(gfx, i, asset(src).as_deref(), (*w, *h), *crop);
             }
             Node::Button { icon, size, .. } => {
                 view.set_icon(gfx, i, asset(icon).as_deref(), *size);
@@ -266,6 +275,7 @@ fn paths(widget: &Widget) -> Vec<String> {
     // Un hijo va siempre detrás de su padre en el vector.
     for (i, node) in widget.nodes.iter().enumerate() {
         if let Node::Column(kids)
+        | Node::Scroll { kids, .. }
         | Node::Row(kids)
         | Node::Grid { kids, .. }
         | Node::Free { kids, .. } = node
@@ -339,8 +349,13 @@ fn draw(dir: &Path, opts: &Options) -> Result<Drawn, String> {
             h = content;
             view = view_of(h)?;
         }
+        // El editor también se recorre con la rueda.
+        let scroll = view
+            .scroll_first(&gfx, &widget, opts.scroll * scale)
+            .map_err(err)?;
         let size = view.size();
         Ok(Drawn {
+            scroll: scroll / scale,
             w: widget.w,
             h,
             content,
@@ -382,6 +397,7 @@ fn encode(px: &[u32], w: u32, h: u32) -> Result<Vec<u8>, String> {
 /// `preview.png` para Studio y el catálogo.
 fn preview(dir: &Path) -> Result<Vec<u8>, String> {
     let opts = Options {
+        scroll: 0.0,
         scale: PREVIEW_SCALE,
         fit: false,
         panel: Some(PREVIEW_PANEL),
@@ -587,7 +603,7 @@ pub fn run_here(flag: &str, dir: Option<PathBuf>, opts: Option<String>, file: Op
                     .iter()
                     .map(|(path, b)| json!({ "path": path, "box": b }))
                     .collect();
-                json!({ "ok": true, "w": d.w, "h": d.h, "content": d.content, "over": d.over, "nodes": nodes })
+                json!({ "ok": true, "w": d.w, "h": d.h, "content": d.content, "scroll": d.scroll, "over": d.over, "nodes": nodes })
             }),
             SAVE_FLAG => save_here(&dir, opts["ask"] == true),
             _ => export_here(&dir, file),
@@ -798,6 +814,72 @@ mod tests {
             r#"{"type":"free","children":[{"type":"divider","w":2}]}"#,
         ] {
             assert!(draw(&t.draft("", bad), &opts).is_err(), "{bad}");
+        }
+    }
+
+    /// Lo que no cabe se recorre: el alto no crece, y lo que queda fuera no
+    /// se dibuja en los márgenes.
+    #[test]
+    fn scrolls_what_does_not_fit() {
+        let t = Tmp::new("scroll");
+        let kids = [r#"{"type":"bar","value":100}"#; 40].join(",");
+        let ui = |scroll: &str| format!(r#"{{"type":"column",{scroll}"children":[{kids}]}}"#);
+        let at = |scroll: f32, dir: &Path| {
+            let opts = Options {
+                scale: 1.0,
+                scroll,
+                panel: Some(0),
+                ..Options::default()
+            };
+            draw(dir, &opts).unwrap()
+        };
+        let dir = t.draft("", &ui(r#""scroll":true,"#));
+        let (top, mid, end) = (at(0.0, &dir), at(25.0, &dir), at(1e6, &dir));
+        assert_eq!((top.scroll, mid.scroll), (0.0, 25.0));
+        assert_eq!(mid.nodes[1].1[1], top.nodes[1].1[1] - 25.0);
+        // Hasta el final justo: la última pieza acaba en el margen.
+        let last = end.nodes[40].1;
+        assert!((last[1] + last[3] - (end.h - 16.0)).abs() <= 1.0);
+        for d in [&mid, &end] {
+            let mut r = png::Decoder::new(Cursor::new(&d.png)).read_info().unwrap();
+            let mut px = vec![0; r.output_buffer_size().unwrap()];
+            r.next_frame(&mut px).unwrap();
+            let bright = |y: usize| {
+                let row = &px[y * d.w as usize * 4..][..d.w as usize * 4];
+                row[16 * 4..(d.w as usize - 16) * 4]
+                    .chunks(4)
+                    .any(|p| p[..3].iter().any(|&c| c > 0x60))
+            };
+            // Las dos primeras y las dos últimas filas son el borde.
+            assert!((2..15).all(|y| !bright(y)));
+            assert!((d.h as usize - 14..d.h as usize - 2).all(|y| !bright(y)));
+            assert!((16..d.h as usize - 16).any(bright));
+        }
+        // Sin `scroll` no se mueve; con un número, dentro de otras piezas.
+        assert_eq!(at(25.0, &t.draft("", &ui(""))).scroll, 0.0);
+        let inner = ui(r#""scroll":60,"#);
+        let d = at(
+            0.0,
+            &t.draft("", &format!(r#"{{"type":"column","children":[{inner}]}}"#)),
+        );
+        assert_eq!(d.nodes[1].1[3], 60.0);
+        for bad in [
+            ui(r#""scroll":3,"#),
+            ui(r#""scroll":"a","#),
+            format!(r#"{{"type":"row","children":[{inner}]}}"#),
+            format!(
+                r#"{{"type":"column","children":[{}]}}"#,
+                ui(r#""scroll":true,"#)
+            ),
+            format!(r#"{{"type":"column","scroll":90,"children":[{inner}]}}"#),
+            r#"{"type":"column","scroll":90,"children":[{"type":"note","h":80}]}"#.to_owned(),
+        ] {
+            assert!(
+                widget::load(
+                    &std::fs::read_to_string(t.draft("", &bad).join("widget.json")).unwrap()
+                )
+                .is_err()
+            );
         }
     }
 

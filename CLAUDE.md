@@ -273,4 +273,9 @@ Código e IA en el editor (`studio/ui/codigo.js`; el permiso para dominios nuevo
 - Binario: 1.255.936 B. Studio: 852.992 B. Sin dependencias nuevas.
 - Lección: si un proceso hijo arranca el residente, este hereda su salida estándar y quien la lee (Studio) espera para siempre. `notify_resident` quita antes la herencia (`SetHandleInformation`).
 
+Recortar imágenes (`crop`), recorrer con la rueda (`scroll` en `column`, y las notas) y el mejiro en Studio, build release, 96 ppp, Windows 11, 23-12-2026. Dos copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario más uno con una imagen (ninguno con `scroll`), Studio cerrado, conjunto de trabajo privado a los 60 s:
+- 0.17.0: 8.860 y 8.632 KB; ahora: 9.160 y 8.692 KB (+0,2 MB de media, por debajo del umbral). Los mismos 46 módulos. CPU (segundos 5 a 60): 0.17.0 4,23 y 3,87 M ciclos/s; ahora 4,82 y 3,87 M. **Sin coste.** Sin medir: el consumo mientras se gira la rueda.
+- Binario: 1.268.736 B (+13 KB). Studio: 870.912 B (+18 KB). Sin dependencias nuevas.
+- Lección: con `SetTrimming`, DirectWrite descarta las líneas que no caben en el alto del layout y `GetLineMetrics` no las cuenta. Para saber cuánto ocupa un texto, el alto tiene que sobrar.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

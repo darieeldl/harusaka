@@ -36,7 +36,7 @@ use windows_numerics::Vector2;
 
 use crate::backdrop::{self, Backdrop};
 use crate::desk::Face;
-use crate::image::Image;
+use crate::image::{Crop, Image};
 use crate::widget::{Ink, Node, Pos, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
@@ -76,6 +76,11 @@ const RING_D: f32 = 64.0;
 const RING_STROKE: f32 = 6.0;
 /// Nota: cuánto sobresale el resalte al pasar el ratón, y su radio.
 const NOTE_PAD: f32 = 8.0;
+/// Barra de lo que se recorre con la rueda: ancho, alto mínimo y sitio que se
+/// le deja a la derecha.
+const SCROLL_W: f32 = 3.0;
+const SCROLL_MIN: f32 = 16.0;
+const SCROLL_ROOM: f32 = 10.0;
 const NOTE_RADIUS: f32 = 8.0;
 /// Los colores de un tono del panel.
 struct Theme {
@@ -263,6 +268,12 @@ struct StyleDef {
     weight: DWRITE_FONT_WEIGHT,
     size: f32,
 }
+
+/// Alto de una cifra o una mayúscula, y cuánto queda su centro por debajo del
+/// de la línea; las dos, en partes del tamaño de la letra. Para centrar de
+/// verdad un número en su círculo.
+const CAP_H: f32 = 0.7;
+const CAP_LOW: f32 = 0.064;
 
 /// Indexado por `Style as usize`.
 const STYLES: [StyleDef; 4] = [
@@ -536,6 +547,8 @@ struct Frame {
     ty: f32,
     /// Tinta real del texto (izq., arriba, der., abajo) relativa a `x`, `y`.
     ink: [f32; 4],
+    /// Lo que no cabe y se recorre con la rueda.
+    over: f32,
 }
 
 struct TextCache {
@@ -543,6 +556,8 @@ struct TextCache {
     style: Style,
     /// No cabe entero: acaba en «…».
     cut: bool,
+    /// En una nota, dónde acaba cada línea.
+    lines: Vec<f32>,
     ink: [f32; 4],
     layout: IDWriteTextLayout,
     w: f32,
@@ -682,6 +697,7 @@ fn text_widths(widget: &Widget, full: f32, gap: f32, scale: f32) -> Vec<f32> {
     fn cap(widget: &Widget, i: usize, w: f32, out: &mut [f32]) {
         match &widget.nodes[i] {
             Node::Column(kids) => kids.iter().for_each(|&k| cap(widget, k, w, out)),
+            Node::Scroll { .. } => out[i] = w,
             Node::Row(_) => {}
             _ => out[i] = w,
         }
@@ -693,6 +709,16 @@ fn text_widths(widget: &Widget, full: f32, gap: f32, scale: f32) -> Vec<f32> {
             Node::Grid { columns, kids, .. } => {
                 let cell = (out[i].floor() / *columns as f32).floor();
                 let w = if *columns > 1 { cell - gap } else { cell };
+                for &k in kids {
+                    cap(widget, k, w.max(1.0), &mut out);
+                }
+            }
+            // La primera deja la barra en el margen; las demás, a su derecha.
+            Node::Scroll { h, kids } => {
+                let w = match h {
+                    Some(_) => out[i] - SCROLL_ROOM * scale,
+                    None => out[i],
+                };
                 for &k in kids {
                     cap(widget, k, w.max(1.0), &mut out);
                 }
@@ -712,6 +738,56 @@ fn text_widths(widget: &Widget, full: f32, gap: f32, scale: f32) -> Vec<f32> {
         }
     }
     out
+}
+
+/// La columna con `scroll` en la que está cada nodo (no hay una dentro de
+/// otra).
+fn scroll_parents(widget: &Widget) -> Vec<Option<usize>> {
+    let mut out = vec![None; widget.nodes.len()];
+    // Un hijo va siempre detrás de su padre en el vector.
+    for (i, node) in widget.nodes.iter().enumerate() {
+        let (up, kids) = match node {
+            Node::Scroll { kids, .. } => (Some(i), kids),
+            Node::Column(kids)
+            | Node::Row(kids)
+            | Node::Grid { kids, .. }
+            | Node::Free { kids, .. } => (out[i], kids),
+            _ => continue,
+        };
+        kids.iter().for_each(|&k| out[k] = up);
+    }
+    out
+}
+
+/// Qué líneas de una nota se ven en `h` píxeles tras recorrer `at`, sin
+/// partir ninguna: de dónde a dónde. `ends`: dónde acaba cada una.
+fn note_window(ends: &[f32], h: f32, at: f32) -> (f32, f32) {
+    let start = |i: usize| if i == 0 { 0.0 } else { ends[i - 1] };
+    let first = (0..ends.len())
+        .rev()
+        .find(|&i| start(i) <= at + 0.5)
+        .unwrap_or(0);
+    let from = start(first);
+    let to = ends[first.min(ends.len())..]
+        .iter()
+        .rev()
+        .find(|&&e| e - from <= h + 0.5);
+    (from, to.copied().unwrap_or(from + h))
+}
+
+/// Lo que se puede recorrer una nota: hasta que se ve su última línea.
+fn note_over(ends: &[f32], h: f32) -> f32 {
+    let all = ends.last().copied().unwrap_or(0.0);
+    if all <= h + 0.5 {
+        return 0.0;
+    }
+    let fits = |&&s: &&f32| all - s <= h + 0.5;
+    ends.iter()
+        .find(fits)
+        .copied()
+        // Una sola línea más alta que la nota.
+        .filter(|&s| s < all)
+        .unwrap_or_else(|| ends.iter().rev().nth(1).copied().unwrap_or(0.0))
 }
 
 pub struct View {
@@ -747,11 +823,15 @@ pub struct View {
     /// Imagen de cada nodo `image`, ya al tamaño final, y de qué archivo y a
     /// qué tamaño se leyó (para no leerla otra vez si no cambia).
     images: Vec<Option<Image>>,
-    image_keys: Vec<Option<(PathBuf, u32, u32)>>,
+    image_keys: Vec<Option<ImageKey>>,
     /// Mes de cada nodo `calendar`, o `None` si aún no hay fecha.
     cals: Vec<Option<Month>>,
     /// Últimos valores de cada `sparkline`, del más antiguo al más nuevo.
     series: Vec<VecDeque<f32>>,
+    /// Lo recorrido con la rueda, por nodo (notas y columnas con `scroll`).
+    scrolled: Vec<f32>,
+    /// La columna con `scroll` en la que está cada nodo.
+    inside: Vec<Option<usize>>,
     /// Qué botones se pueden pulsar ahora (por nodo).
     enabled: Vec<bool>,
     /// Botón bajo el ratón.
@@ -759,6 +839,9 @@ pub struct View {
     /// Botón que se está pulsando y dónde empezó el clic.
     pressed: Option<(usize, i32, i32)>,
 }
+
+/// De dónde sale una imagen ya leída: archivo, caja en píxeles y recorte.
+type ImageKey = (PathBuf, u32, u32, Option<Crop>);
 
 /// Lo que dibuja un `calendar`: el mes, el día de hoy y la semana del
 /// formato regional.
@@ -837,6 +920,8 @@ impl View {
             image_keys: vec![None; n],
             cals: (0..n).map(|_| None).collect(),
             series: (0..n).map(|_| VecDeque::new()).collect(),
+            scrolled: vec![0.0; n],
+            inside: scroll_parents(widget),
             enabled: vec![false; n],
             hover: None,
             pressed: None,
@@ -965,6 +1050,7 @@ impl View {
             self.texts[node] = Some(TextCache {
                 ink,
                 cut: line[0].isTrimmed.as_bool(),
+                lines: Vec::new(),
                 s: s.to_owned(),
                 style,
                 layout,
@@ -978,7 +1064,8 @@ impl View {
 
     /// Cambia el texto de una nota (o el de ayuda, si está vacía) en una caja
     /// del ancho del widget y `h` DIP de alto. Con más de una línea, la
-    /// primera va en negrita, como un título. Lo que no cabe se corta con «…».
+    /// primera va en negrita, como un título. Lo que no cabe se recorre con
+    /// la rueda.
     /// Devuelve `true` si era distinto.
     pub fn set_note(
         &mut self,
@@ -999,72 +1086,46 @@ impl View {
             return Ok(false);
         }
         let (w, h) = (self.text_w[node].floor(), gfx.px(h).round());
-        let mut wide: Vec<u16> = s.encode_utf16().collect();
-        let layout = |wide: &[u16]| -> Result<IDWriteTextLayout> {
-            unsafe {
-                let l = gfx
-                    .dw
-                    .CreateTextLayout(wide, &gfx.formats[style as usize], w, h)?;
-                l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
-                if let Some(end) = wide.iter().position(|&c| c == u16::from(b'\n')) {
-                    let range = DWRITE_TEXT_RANGE {
-                        startPosition: 0,
-                        length: end as u32,
-                    };
-                    l.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, range)?;
-                }
-                Ok(l)
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        let mut lines = Vec::new();
+        let layout = unsafe {
+            // Con alto de sobra: DirectWrite descarta las líneas que no caben.
+            let l = gfx.dw.CreateTextLayout(
+                &wide,
+                &gfx.formats[style as usize],
+                w,
+                f32::from(u16::MAX) * 16.0,
+            )?;
+            l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            // Sin «…»: una dirección larga sigue en la línea de abajo.
+            l.SetTrimming(&DWRITE_TRIMMING::default(), None)?;
+            if let Some(end) = wide.iter().position(|&c| c == u16::from(b'\n')) {
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: 0,
+                    length: end as u32,
+                };
+                l.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, range)?;
             }
-        };
-        let mut l = layout(&wide)?;
-        // Las líneas que caben enteras; si hay más, se corta ahí.
-        let mut count = 0;
-        unsafe {
-            // Solo para saber cuántas hay: con el búfer vacío da error.
+            // Solo para saber cuántas líneas hay: con el búfer vacío da error.
+            let mut count = 0;
             let _ = l.GetLineMetrics(None, &mut count);
-            let mut lines = vec![DWRITE_LINE_METRICS::default(); count as usize];
-            l.GetLineMetrics(Some(&mut lines), &mut count)?;
-            let (mut y, mut chars, mut fit) = (0.0, 0usize, 0usize);
-            for line in &lines {
-                if y + line.height > h && fit > 0 {
-                    break;
-                }
-                y += line.height;
-                chars += line.length as usize;
-                fit += 1;
-            }
-            if fit < lines.len() {
-                wide.truncate(chars);
-                let blank = |c: &u16| matches!(*c, 0x20 | 0x0A | 0x0D | 0x09);
-                while wide.last().is_some_and(blank) {
-                    wide.pop();
-                }
-                wide.push(0x2026);
-                l = layout(&wide)?;
-                // Si «…» no cabe en la última línea, se quita algo más (sin
-                // partir un par sustituto).
-                loop {
-                    let mut now = 0;
-                    let _ = l.GetLineMetrics(None, &mut now);
-                    if now as usize <= fit || wide.len() < 2 {
-                        break;
-                    }
-                    wide.truncate(wide.len() - 2);
-                    if wide.last().is_some_and(|c| (0xD800..0xDC00).contains(c)) {
-                        wide.pop();
-                    }
-                    wide.push(0x2026);
-                    l = layout(&wide)?;
-                }
-            }
-        }
+            let mut all = vec![DWRITE_LINE_METRICS::default(); count as usize];
+            l.GetLineMetrics(Some(&mut all), &mut count)?;
+            let mut y = 0.0;
+            lines.extend(all.iter().map(|m| {
+                y += m.height;
+                y
+            }));
+            l
+        };
         self.texts[node] = Some(TextCache {
             // Una nota larga es lo normal.
             cut: false,
+            lines,
             ink: [0.0, 0.0, w, h],
             s: s.to_owned(),
             style,
-            layout: l,
+            layout,
             w,
             h,
             base: 0.0,
@@ -1092,15 +1153,19 @@ impl View {
         gfx: &Gfx,
         node: usize,
         file: Option<&Path>,
-        w: f32,
-        h: f32,
+        (w, h): (f32, f32),
+        crop: Option<Crop>,
     ) -> bool {
         let (bw, bh) = (gfx.px(w).round() as u32, gfx.px(h).round() as u32);
-        let key = file.map(|f| (f.to_path_buf(), bw, bh));
+        let crop = crop.map(|c| Crop {
+            radius: gfx.px(c.radius),
+            ..c
+        });
+        let key = file.map(|f| (f.to_path_buf(), bw, bh, crop));
         if self.image_keys[node] == key {
             return false;
         }
-        self.images[node] = file.and_then(|f| crate::image::load(f, bw, bh).ok());
+        self.images[node] = file.and_then(|f| crate::image::load(f, bw, bh, crop.as_ref()).ok());
         self.image_keys[node] = key;
         true
     }
@@ -1133,7 +1198,7 @@ impl View {
     /// [`Self::set_image`]).
     pub fn set_icon(&mut self, gfx: &Gfx, node: usize, file: Option<&Path>, size: f32) -> bool {
         let side = size * BUTTON_ICON;
-        self.set_image(gfx, node, file, side, side)
+        self.set_image(gfx, node, file, (side, side), None)
     }
 
     /// Cambia si un `button` se puede pulsar. Devuelve `true` si cambió.
@@ -1146,6 +1211,9 @@ impl View {
         let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
         widget.nodes.iter().enumerate().position(|(i, n)| {
             let f = &self.frames[i];
+            if self.band(i).is_some_and(|(t, b)| y < t || y > b) {
+                return false;
+            }
             if matches!(n, Node::Note { .. }) {
                 return self.note_box(f).contains(x, y);
             }
@@ -1154,6 +1222,44 @@ impl View {
                 && self.enabled[i]
                 && (x - f.x - r).hypot(y - f.y - r) <= r
         })
+    }
+
+    /// Lo que se recorre con la rueda en ese punto de la ventana.
+    pub fn scroll_at(&self, widget: &Widget, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+        widget.nodes.iter().enumerate().position(|(i, n)| {
+            let f = &self.frames[i];
+            f.over > 0.0
+                && match n {
+                    Node::Note { .. } => self.note_box(f).contains(x, y),
+                    // La primera es el widget entero, con sus márgenes.
+                    Node::Scroll { h: None, .. } => true,
+                    Node::Scroll { .. } => Area([f.x, f.y, f.x + f.w, f.y + f.h]).contains(x, y),
+                    _ => false,
+                }
+        })
+    }
+
+    /// Recorre `dy` píxeles (hacia abajo) una nota o una columna. No repinta:
+    /// devuelve `true` si se movió.
+    pub fn scroll_by(&mut self, node: usize, dy: f32) -> bool {
+        let to = (self.scrolled[node] + dy).clamp(0.0, self.frames[node].over);
+        std::mem::replace(&mut self.scrolled[node], to) != to
+    }
+
+    /// Deja la primera columna recorrida hasta `at` (o hasta donde llegue) y
+    /// devuelve cuánto quedó. 0 si no se recorre.
+    pub fn scroll_first(&mut self, gfx: &Gfx, widget: &Widget, at: f32) -> Result<f32> {
+        if self.frames[0].over > 0.0 && self.scroll_by(0, at) {
+            self.update(gfx, widget, &[0], false)?;
+        }
+        Ok(self.scrolled[0])
+    }
+
+    /// La franja (arriba y abajo) a la que se recorta un nodo: la de su
+    /// columna con `scroll`.
+    fn band(&self, i: usize) -> Option<(f32, f32)> {
+        self.inside[i].map(|s| (self.frames[s].y, self.frames[s].y + self.frames[s].h))
     }
 
     /// La nota y su resalte, en píxeles.
@@ -1296,11 +1402,21 @@ impl View {
                 None => Frame::default(),
             },
             Node::Input { .. } | Node::List { .. } => Frame::default(),
-            Node::Note { h, .. } => Frame {
-                w: self.text_w[i].floor(),
-                h: gfx.px(*h).round(),
-                ..Default::default()
-            },
+            Node::Note { h, .. } => {
+                let h = gfx.px(*h).round();
+                let ends = self.texts[i].as_ref().map_or(&[][..], |t| &t.lines);
+                let over = note_over(ends, h);
+                let at = self.scrolled[i].min(over);
+                let ty = -note_window(ends, h, at).0;
+                self.scrolled[i] = at;
+                Frame {
+                    w: self.text_w[i].floor(),
+                    h,
+                    ty,
+                    over,
+                    ..Default::default()
+                }
+            }
             Node::Sparkline { h, .. } => Frame {
                 w: self.text_w[i].floor(),
                 h: gfx.px(*h).round(),
@@ -1363,7 +1479,8 @@ impl View {
                 };
                 if let Some(t) = &self.texts[i] {
                     f.tx = ((d - t.w) / 2.0).round();
-                    f.ty = ((d - t.h) / 2.0).round();
+                    let cap = CAP_H * STYLES[t.style as usize].size * gfx.scale;
+                    f.ty = ((d + cap) / 2.0 - t.base).round();
                     let [l, top, r, b] = t.ink;
                     f.ink = [l + f.tx, top + f.ty, r + f.tx, b + f.ty];
                 }
@@ -1385,6 +1502,26 @@ impl View {
                     f.h += c.h;
                 }
                 f
+            }
+            // Como una columna, pero solo se ve una parte.
+            Node::Scroll { h, kids } => {
+                let mut all = 0.0f32;
+                for (n, &k) in kids.iter().enumerate() {
+                    self.measure(gfx, widget, k);
+                    all += self.frames[k].h + if n > 0 { gfx.px(COLUMN_GAP) } else { 0.0 };
+                }
+                let room = match h {
+                    Some(h) => gfx.px(*h).round(),
+                    None => (self.c.size.cy as f32 - 2.0 * gfx.px(PADDING)).max(1.0),
+                };
+                let over = (all - room).ceil().max(0.0);
+                self.scrolled[i] = self.scrolled[i].min(over);
+                Frame {
+                    w: self.text_w[i].floor(),
+                    h: all.min(room),
+                    over,
+                    ..Default::default()
+                }
             }
             // Todo el widget: cada hijo va adonde dice su sitio.
             Node::Free { kids, .. } => {
@@ -1479,9 +1616,9 @@ impl View {
                     self.place(gfx, widget, k, kx, ky);
                 }
             }
-            Node::Column(kids) => {
+            Node::Column(kids) | Node::Scroll { kids, .. } => {
                 let gap = gfx.px(COLUMN_GAP);
-                let mut cy = y;
+                let mut cy = y - self.scrolled[i].round();
                 for &k in kids {
                     self.place(gfx, widget, k, x, cy);
                     cy += self.frames[k].h + gap;
@@ -1532,12 +1669,20 @@ impl View {
                 None => shape,
             },
             // `input` y `list` solo van en widgets de acción (ver `search`).
+            // Lo que se movió dentro, y la barra (la primera la lleva en el
+            // margen).
+            Node::Scroll { .. } => [f.x, f.y, self.thumb_right(node, f), f.y + f.h],
             Node::Column(_)
             | Node::Row(_)
             | Node::Grid { .. }
             | Node::Free { .. }
             | Node::Input { .. }
             | Node::List { .. } => return None,
+        };
+        let (t, b) = match self.band(i) {
+            Some((top, bottom)) if t >= bottom || b <= top => return None,
+            Some((top, bottom)) => (t.max(top), b.min(bottom)),
+            None => (t, b),
         };
         // Más 1 px de suavizado.
         Some(D2D_RECT_F {
@@ -1546,6 +1691,36 @@ impl View {
             right: (r + 1.0).ceil().min(self.c.size.cx as f32),
             bottom: (b + 1.0).ceil().min(self.c.size.cy as f32),
         })
+    }
+
+    /// Hasta dónde llega la barra de lo que se recorre.
+    fn thumb_right(&self, node: &Node, f: &Frame) -> f32 {
+        let w = self.c.size.cx as f32;
+        match node {
+            Node::Note { .. } => (self.note_box(f).0[2] - 1.0).min(w),
+            Node::Scroll { h: None, .. } => (w - (w - f.x - f.w) / 3.0).round(),
+            _ => f.x + f.w,
+        }
+    }
+
+    /// La barra: dónde se está y cuánto falta.
+    fn draw_thumb(&self, gfx: &Gfx, node: &Node, i: usize, f: &Frame) {
+        let len = (f.h * f.h / (f.h + f.over))
+            .max(gfx.px(SCROLL_MIN))
+            .min(f.h);
+        let top = f.y + (f.h - len) * self.scrolled[i] / f.over;
+        let (right, w) = (self.thumb_right(node, f), gfx.px(SCROLL_W));
+        let bar = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: right - w,
+                top,
+                right,
+                bottom: top + len,
+            },
+            radiusX: w / 2.0,
+            radiusY: w / 2.0,
+        };
+        unsafe { self.c.t.rt.FillRoundedRectangle(&bar, &self.c.t.track) };
     }
 
     /// `dirty = None` repinta la ventana entera.
@@ -1585,6 +1760,29 @@ impl View {
                     Some(r) if intersects(&r, &clip) => {}
                     _ => continue,
                 }
+                // Lo que se recorre se corta por arriba y por abajo.
+                let band = match node {
+                    Node::Note { .. } => self.texts[i].as_ref().map(|t| {
+                        let (from, to) = note_window(&t.lines, f.h, -f.ty);
+                        (f.y, f.y + to - from)
+                    }),
+                    _ => self.band(i),
+                };
+                if matches!(node, Node::Note { .. }) && self.hover == Some(i) {
+                    self.draw_note_hover(gfx, f);
+                }
+                if f.over > 0.0 {
+                    self.draw_thumb(gfx, node, i, f);
+                }
+                if let Some((top, bottom)) = band {
+                    let cut = D2D_RECT_F {
+                        top,
+                        bottom,
+                        left: 0.0,
+                        right: self.c.size.cx as f32,
+                    };
+                    rt.PushAxisAlignedClip(&cut, D2D1_ANTIALIAS_MODE_ALIASED);
+                }
                 match node {
                     Node::Divider => {
                         let pad = gfx.px(DIVIDER_PAD).round();
@@ -1621,7 +1819,6 @@ impl View {
                         }
                     }
                     Node::Button { .. } => self.draw_button(i, f),
-                    Node::Note { .. } if self.hover == Some(i) => self.draw_note_hover(gfx, f),
                     Node::Calendar { .. } => {
                         if let Some(m) = &self.cals[i]
                             && let Err(e) = self.draw_calendar(gfx, f, m, self.inks[i])
@@ -1645,11 +1842,11 @@ impl View {
                         },
                         &t.layout,
                         self.text_brush(ink, t.style),
-                        match node {
-                            Node::Note { .. } => D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                            _ => D2D1_DRAW_TEXT_OPTIONS_NONE,
-                        },
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
                     );
+                }
+                if band.is_some() {
+                    rt.PopAxisAlignedClip();
                 }
             }
             rt.PopAxisAlignedClip();
@@ -1716,6 +1913,14 @@ impl View {
             }
             // Centrada en su caja.
             let f = &self.frames[i];
+            let mut cut = clip_px;
+            if let Some((top, bottom)) = self.band(i) {
+                cut[1] = cut[1].max(top as i32);
+                cut[3] = cut[3].min(bottom as i32);
+                if cut[1] >= cut[3] {
+                    continue;
+                }
+            }
             let x = (f.x + (f.w - img.w as f32) / 2.0).round() as i32;
             let y = (f.y + (f.h - img.h as f32) / 2.0).round() as i32;
             let mut own = self
@@ -1734,7 +1939,7 @@ impl View {
                 y,
                 own.as_deref().unwrap_or(&img.px),
                 img.w,
-                clip_px,
+                cut,
             );
         }
     }
@@ -1793,6 +1998,7 @@ impl View {
         let rt = &self.c.t.rt;
         let (cw, rh) = (f.w / 7.0, gfx.px(CAL_ROW));
         let cell = |pos: usize| (f.x + (pos % 7) as f32 * cw, f.y + (pos / 7) as f32 * rh);
+        let low = CAP_LOW * STYLES[Style::Body as usize].size * gfx.scale;
         let text = |s: &str, style: Style, (x, y): (f32, f32)| -> Result<()> {
             let wide: Vec<u16> = s.encode_utf16().collect();
             unsafe {
@@ -1802,7 +2008,7 @@ impl View {
                 l.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
                 l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 rt.DrawTextLayout(
-                    Vector2 { x, y },
+                    Vector2 { x, y: y - low },
                     &l,
                     self.text_brush(Ink::Default, style),
                     D2D1_DRAW_TEXT_OPTIONS_NONE,
@@ -2042,6 +2248,24 @@ fn intersects(a: &D2D_RECT_F, b: &D2D_RECT_F) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Una nota se recorre por líneas enteras, hasta ver la última.
+    #[test]
+    fn note_scrolls_by_whole_lines() {
+        let ends = [20.0, 40.0, 60.0, 80.0, 100.0];
+        assert_eq!(note_over(&ends, 100.0), 0.0);
+        assert_eq!(note_over(&[], 50.0), 0.0);
+        // En 50 px caben dos líneas y media: se para con las dos últimas.
+        assert_eq!(note_over(&ends, 50.0), 60.0);
+        assert_eq!(note_window(&ends, 50.0, 0.0), (0.0, 40.0));
+        assert_eq!(note_window(&ends, 50.0, 25.0), (20.0, 60.0));
+        assert_eq!(note_window(&ends, 50.0, 60.0), (60.0, 100.0));
+        // Líneas más altas que la nota: se ven cortadas, sin fallar.
+        assert_eq!(note_over(&ends, 10.0), 80.0);
+        assert_eq!(note_over(&[30.0], 10.0), 0.0);
+        assert_eq!(note_window(&[30.0], 10.0, 0.0), (0.0, 10.0));
+        assert_eq!(note_window(&[], 10.0, 0.0), (0.0, 10.0));
+    }
 
     /// El ajuste `fondo` rebaja el panel y nunca el contenido; a 0, el panel
     /// guarda un alfa mínimo para seguir recibiendo clics.
@@ -2331,10 +2555,10 @@ mod tests {
         assert_eq!(legible(DEFAULT_ACCENT, 0x1B1D22), DEFAULT_ACCENT);
     }
 
-    /// Una nota larga se corta en la última línea que cabe entera, y un clic
-    /// en ella cuenta como en un botón.
+    /// Una nota larga se recorre hasta su última línea, siempre por líneas
+    /// enteras, y un clic en ella cuenta como en un botón.
     #[test]
-    fn long_notes_are_cut() {
+    fn long_notes_scroll() {
         let widget = crate::widget::load(include_str!("../examples/notes/widget.json")).unwrap();
         let note = widget
             .nodes
@@ -2369,21 +2593,32 @@ mod tests {
                 let long = "Lista\n".to_owned() + &"palabras 🙂 y más ".repeat(400);
                 for text in [
                     "",
-                    "Pan",
                     long.as_str(),
-                    &"\n".repeat(500),
+                    "Pan",
                     &"x".repeat(9000),
+                    &"\n".repeat(500),
                 ] {
                     v.set_note(&gfx, note, text, "Ayuda", 166.0).unwrap();
                     assert!(!v.set_note(&gfx, note, text, "Ayuda", 166.0).unwrap());
-                    let mut m = DWRITE_TEXT_METRICS::default();
-                    v.texts[note]
-                        .as_ref()
-                        .unwrap()
-                        .layout
-                        .GetMetrics(&mut m)
-                        .unwrap();
-                    assert!(m.height <= gfx.px(166.0), "{} con {}", m.height, text.len());
+                    v.update(&gfx, &widget, &[], true).unwrap();
+                    let at = |v: &View| v.scroll_at(&widget, size.cx / 2, size.cy / 2);
+                    assert_eq!(at(&v), (text.len() > 600).then_some(note));
+                    let h = v.frames[note].h;
+                    // Muesca a muesca, sin partir líneas, hasta el final.
+                    let mut to = 0.0;
+                    while v.scroll_by(note, 60.0) {
+                        v.update(&gfx, &widget, &[note], false).unwrap();
+                        let ends = &v.texts[note].as_ref().unwrap().lines;
+                        let from = -v.frames[note].ty;
+                        let seen = note_window(ends, h, from);
+                        assert!(from == 0.0 || ends.contains(&from));
+                        assert!(seen.1 - from <= h + 0.5 && seen.1 >= to);
+                        to = seen.1;
+                    }
+                    let ends = &v.texts[note].as_ref().unwrap().lines;
+                    assert_eq!(to > 0.0, text.len() > 600);
+                    assert!(to == 0.0 || to == *ends.last().unwrap());
+                    // Una nota más corta después no se queda recorrida.
                 }
                 v.update(&gfx, &widget, &[], true).unwrap();
                 let f = v.frames[note];

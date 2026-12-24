@@ -7,6 +7,7 @@
 <script src="app.js" defer></script>
 <script src="crear.js" defer></script>
 <script src="codigo.js" defer></script>
+<script src="mejiro.js" defer></script>
 </head>
 <body>
 <div class="app">
@@ -29,6 +30,10 @@
       <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
       <span data-es="Ajustes">Settings</span>
     </a>
+    <div class="mejiro-box" id="mejiro-box" hidden>
+      <div class="mejiro-say" id="mejiro-say" role="status" hidden></div>
+      <button class="mejiro" id="mejiro" title="A tip" aria-label="A tip from the mejiro" data-es-title="Un consejo" data-es-aria-label="Un consejo del mejiro"><img id="mejiro-img" src="mascota/rama.svg" alt="" draggable="false"></button>
+    </div>
     <div class="status" id="status" aria-live="polite"></div>
   </nav>
 
@@ -134,6 +139,10 @@
           <div><div class="row-title" data-es="Iniciar con Windows">Start with Windows</div><div class="row-sub" data-es="Tus widgets aparecen al encender el equipo.">Your widgets appear when you turn on your computer.</div></div>
           <label class="switch"><input type="checkbox" id="autostart"><span class="sr" data-es="Iniciar con Windows">Start with Windows</span><span class="track"></span></label>
         </div>
+        <div class="row">
+          <div><div class="row-title" data-es="El mejiro">The mejiro</div><div class="row-sub" data-es="Te acompaña en Studio y a veces da un consejo.">It keeps you company in Studio and sometimes gives a tip.</div></div>
+          <label class="switch"><input type="checkbox" id="mejiro-on"><span class="sr" data-es="El mejiro">The mejiro</span><span class="track"></span></label>
+        </div>
         <div id="hotkeys"></div>
         <div class="row">
           <div><div class="row-title" data-es="Carpeta de widgets">Widgets folder</div><div class="row-sub mono" id="dir"></div></div>
@@ -188,6 +197,10 @@
         <div class="ed-mark" id="ed-mark" hidden></div>
         <div class="ed-guide gx" id="ed-gx" hidden></div>
         <div class="ed-guide gy" id="ed-gy" hidden></div>
+      </div>
+      <div class="mejiro-box" id="ed-mejiro-box" hidden>
+        <div class="mejiro-say" id="ed-mejiro-say" role="status" hidden></div>
+        <button class="mejiro" id="ed-mejiro" title="A tip" aria-label="A tip from the mejiro" data-es-title="Un consejo" data-es-aria-label="Un consejo del mejiro"><img id="ed-mejiro-img" src="mascota/normal.svg" alt="" draggable="false"></button>
       </div>
       <div class="ed-hint" id="ed-hint" role="status"></div>
     </div>

@@ -286,7 +286,7 @@ TOP LEVEL
 (The real answer must be plain JSON, without comments.)
 
 PIECES ("type")
-- column: { "children": [...] } stacks from top to bottom.
+- column: { "children": [...] } stacks from top to bottom. The first one may add "scroll": true, and what doesn't fit in the widget's height is seen with the mouse wheel. Other columns may use "scroll": the visible height in px; not inside row, grid or another scroll, and without a note inside.
 - row: { "children": [...] } side by side.
 - grid: { "columns": 1-12, "align": "center" | "start", "children": [...] } equal columns, filled left to right.
 - text: { "value": "{{now.hh}}:{{now.mm}}", "style": "display" | "title" | "body" | "caption", "size": 8-200, "font": "bahnschrift" | "palatino" | "consolas" | "ink-free" | "segoe-script" | "impact" | "comic-sans", "color": COLOR }. Default sizes: display 48, title 20, body 14, caption 14 and dimmed. One line; if it is too long it ends in "…". "size", "font" and "color" are optional.
@@ -296,7 +296,7 @@ PIECES ("type")
 - calendar: { "source": "now" } this month; needs a "time" source. Full width, 168 px high.
 - divider: { } a thin line, full width.
 - note: { "h": 40-1200, "placeholder": "..." } a note the user writes. Only one per widget.
-- image: { "src": "assets/x.png", "w": 8-256, "h": 8-256 } only with the image files listed at the end.
+- image: { "src": "assets/x.png", "w": 8-256, "h": 8-256, "crop": { "shape": "square" | "rounded" | "circle" | "flower" | "hexagon", "x": 0-100, "y": 0-100, "zoom": 1-4, "radius": 0-128 } } only with the image files listed at the end. "crop" is optional: the image fills the box and is cut to the shape; "x" and "y" say which part shows (50 is the center).
 - button: { "icon": "assets/x.png", "do": "media.toggle" | "media.next" | "media.previous", "size": 24-96 } music only. Needs a "media" source. Icons that always exist: "assets/anterior.png" (previous), "assets/siguiente.png" (next) and "assets/estado-{{music.playing}}.png" (play or pause, where "music" is the name of the media source).
 - free: { "children": [...] } only as the first piece of "ui", instead of column. Each child adds "x" and "y": "start", "center", "end" or a number of px from the left or top edge, and full width pieces can add "w". Pieces may overlap. Images are drawn below everything else.
 

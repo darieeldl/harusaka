@@ -60,6 +60,15 @@ function preview(w, cls) {
   return img;
 }
 
+// Lo que recuerda la propia página, en la carpeta de Studio. `undefined`: no se
+// puede leer; `null`: no hay nada guardado.
+function stored(key) {
+  try { return localStorage.getItem(key); } catch { return undefined; }
+}
+function store(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* no se recuerda */ }
+}
+
 // El mejiro con un mensaje, para las pantallas vacías. `pose`: un dibujo de
 // assets/mascota (los sirve Studio, ver src/main.rs).
 const bird = (pose) => el("img", { class: "bird", src: `mascota/${pose}.svg`, alt: "" });
@@ -219,7 +228,7 @@ function render() {
   $("page-offline").hidden = !offline;
   for (const p of PAGES) $("page-" + p).hidden = offline || !state || p !== current;
   renderStatus();
-  if (offline || !state) return;
+  if (offline || !state) return renderMejiro();
   const actions = state.widgets.filter(isQuick).length;
   $("nav-count").textContent = String(state.copies.length + actions);
   const updates = withUpdates().length;
@@ -231,6 +240,7 @@ function render() {
   if (current === "ajustes") renderSettings();
   if (current === "crear") renderStart();
   if (current === "editor" && !ed.w) go("crear");
+  renderMejiro();
 }
 
 function renderStatus() {
@@ -570,7 +580,7 @@ const noWidgets = () => birdNote("rama", tr("You don’t have any widgets yet", 
 // La bienvenida sale una vez, hasta pulsar «Entendido». Lo recuerda la propia
 // página (en la carpeta de Studio); si no puede, no la enseña.
 function greeted() {
-  try { return localStorage.getItem("saludo") !== null; } catch { return true; }
+  return stored("saludo") !== null;
 }
 
 function renderDesktop() {
@@ -1417,8 +1427,9 @@ window.addEventListener("DOMContentLoaded", () => {
   $("start").addEventListener("click", () => send({ cmd: "start" }));
   $("install").addEventListener("click", () => send({ cmd: "install" }));
   $("hello-ok").addEventListener("click", () => {
-    try { localStorage.setItem("saludo", "1"); } catch { /* volverá a salir */ }
+    store("saludo", "1");
     $("hello").hidden = true;
+    renderMejiro();
   });
   $("open-dir").addEventListener("click", () => send({ cmd: "folder" }));
   $("open-repo").addEventListener("click", () => send({ cmd: "open", url: "https://github.com/darieeldl/harusaka" }));

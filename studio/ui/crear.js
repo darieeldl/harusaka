@@ -30,7 +30,11 @@ const ed = {
   folder: null,       // su carpeta entre los widgets, una vez guardado
   error: null,
   sharing: false,
+  scroll: 0,          // lo recorrido con la rueda, si el widget se recorre
+  reveal: false,      // enseñar la pieza elegida tras el próximo dibujo
 };
+// Todo el widget se recorre con la rueda.
+const scrolls = () => ed.w.ui.type === "column" && !!ed.w.ui.scroll;
 
 async function call(what, body) {
   try {
@@ -78,8 +82,9 @@ function tidyTree(n) {
     const own = kidsOf(k);
     if (!own) return [k];
     if (!own.length) return [];
-    if (k.type !== "grid" && own.length === 1) return own;
-    if (k.type === n.type && k.type !== "grid") return own;
+    // Una columna que se recorre con la rueda no es solo un grupo.
+    if (k.type === "grid" || k.scroll) return [k];
+    if (own.length === 1 || k.type === n.type) return own;
     return [k];
   });
   if (n.type === "grid" && n.children.length && n.children.length < n.columns) n.columns = n.children.length;
@@ -313,6 +318,9 @@ const PIECES = [
   { id: "divider", t: tr("Line", "Línea"), full: true, make: () => [{ type: "divider" }] },
 ];
 const hasNote = () => [...walk(ed.w.ui)].some(([, n]) => n.type === "note");
+// Por qué no se puede poner una nota, o nada si se puede.
+const noNote = () => (hasNote() ? tr("A widget can only have one note", "Un widget solo puede tener una nota")
+  : scrolls() ? tr("A note already scrolls by itself: turn off “Scroll with the wheel” to add one", "Una nota ya se recorre sola: para ponerla, quita «Recorrer con la rueda»") : "");
 
 // El nombre y el icono de una pieza que ya está en el widget.
 function describe(n) {
@@ -361,6 +369,7 @@ async function importImage(file) {
   const r = await call("imagen/" + name, blob);
   if (!r.ok) throw new Error(r.error);
   const side = (n) => Math.max(8, Math.round(96 * n / Math.max(bmp.width, bmp.height)));
+  natural.set("assets/" + name, bmp.width / bmp.height);
   return { src: "assets/" + name, w: side(bmp.width), h: side(bmp.height) };
 }
 
@@ -412,7 +421,7 @@ function localize(w) {
 }
 
 const slug = (name) => fold(name).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "widget";
-const author = () => { try { return localStorage.getItem("autor") ?? ""; } catch { return ""; } };
+const author = () => stored("autor") ?? "";
 
 // `from`: «blank», «template:<nombre>» o «widget:<carpeta>». Uno propio se
 // sigue editando; de los demás sale uno nuevo.
@@ -440,7 +449,7 @@ async function openEditor(from, { name, own, tab = null } = {}) {
     if (author()) w.author = author();
   }
   clearTimeout(ed.saveTimer);
-  Object.assign(ed, { w, sel: null, auto: !own && !free, undo: [], redo: [], lastKey: null, boxes: new Map(), over: false, rev: 0, savedRev: 0, folder: own ? from.slice(7) : null, error: null, sharing: false, own });
+  Object.assign(ed, { w, sel: null, auto: !own && !free, undo: [], redo: [], lastKey: null, boxes: new Map(), over: false, rev: 0, savedRev: 0, folder: own ? from.slice(7) : null, error: null, sharing: false, own, scroll: 0, reveal: false });
   Object.assign(cv, { on: tab != null, tab: tab ?? "code", bad: null, ask: "", fresh: false, reply: null, turn: cv.turn + 1 });
   $("ed-img").removeAttribute("src");
   $("ed-name").value = w.name;
@@ -504,7 +513,7 @@ const undo = () => travel(ed.undo, ed.redo);
 const redo = () => travel(ed.redo, ed.undo);
 
 const empty = () => !ed.w.ui.children.length;
-const drawOptions = () => ({ scale: Math.max(1, ed.zoom * devicePixelRatio), fit: ed.auto, accent: state?.color });
+const drawOptions = () => ({ scale: Math.max(1, ed.zoom * devicePixelRatio), fit: ed.auto && !scrolls(), scroll: ed.scroll, accent: state?.color });
 
 // Pide el dibujo; si algo cambia mientras llega, pide otro al acabar.
 // `measure`: al abrir uno propio, ver si su alto es el del contenido.
@@ -520,12 +529,21 @@ async function draw(measure) {
     if (ed.w !== w) { ed.again = true; continue; }
     ed.error = r.ok ? null : r.error;
     if (!r.ok) { setStatus(r.error, true); continue; }
-    if (measure) { ed.auto = Math.abs(r.content - w.size.h) < 1; measure = false; }
+    if (measure) { ed.auto = !scrolls() && Math.abs(r.content - w.size.h) < 1; measure = false; }
+    ed.scroll = r.scroll ?? 0;
+    // Una pieza recién puesta puede quedar fuera de la vista.
+    const fresh = ed.reveal && r.nodes.find((n) => refs.get(n.path) === ed.sel)?.box;
+    ed.reveal = false;
+    if (fresh && scrolls()) {
+      const past = fresh[1] + fresh[3] - (w.size.h - MARGIN);
+      const by = past > 0 ? past : Math.min(0, fresh[1] - MARGIN);
+      if (Math.abs(by) > 1) { ed.scroll += by; ed.again = true; continue; }
+    }
     const img = new Image();
     img.src = `taller/${r.n}.png`;
     await img.decode().catch(() => {});
     if (ed.w !== w) { ed.again = true; continue; }
-    if (ed.auto) w.size.h = r.h;
+    if (ed.auto && !scrolls()) w.size.h = r.h;
     syncCode(false);
     $("ed-img").src = img.src;
     ed.boxes = new Map(r.nodes.filter((n) => refs.has(n.path)).map((n) => [refs.get(n.path), n.box]));
@@ -561,11 +579,13 @@ async function saveNow(ask) {
   previewVersion.set(r.folder, Date.now());
   if (ed.rev === rev) setStatus(tr("Saved · it’s on your desktop", "Guardado · ya está en tu escritorio"));
   else ed.saveTimer = setTimeout(saveNow, SAVE_MS);
+  celebrate();
 }
 
 function setStatus(msg, bad) {
   $("ed-status").textContent = msg;
   $("ed-status").classList.toggle("bad", !!bad);
+  renderMejiro();
   $("ed-allow").hidden = true;
 }
 
@@ -609,7 +629,7 @@ function renderBar() {
 }
 
 function renderPieces() {
-  const noted = hasNote();
+  const why = noNote();
   const box = $("ed-pieces");
   if (!box.children.length) {
     box.append(...PIECES.map((p) => {
@@ -620,8 +640,8 @@ function renderPieces() {
     }));
   }
   const b = box.querySelector("[data-piece=note]");
-  b.disabled = noted;
-  b.title = noted ? tr("A widget can only have one note", "Un widget solo puede tener una nota") : "";
+  b.disabled = !!why;
+  b.title = why;
 }
 
 // El tamaño del widget en el centro: al doble como mucho, y que quepa entero.
@@ -634,6 +654,9 @@ function placeStage() {
   s.height = h * ed.zoom + "px";
   $("ed-canvas").classList.toggle("empty", empty());
   $("ed-img").hidden = empty();
+  // Lo que se recorre se corta en los márgenes, y sus zonas con él.
+  $("ed-hits").style.clipPath = scrolls() ? `inset(${MARGIN * ed.zoom}px 0)` : "";
+  renderMejiro();
 }
 
 function renderHits() {
@@ -681,7 +704,7 @@ function select1(n) {
 // --- Añadir y mover -------------------------------------------------------------------------
 
 async function addPiece(p, target) {
-  if (p.once && hasNote()) return;
+  if (p.once && noNote()) return;
   const w = ed.w;
   const got = p.before ? await p.before() : null;
   if (!ed.w || ed.w !== w || (p.id === "image" && !got)) return;
@@ -691,6 +714,7 @@ async function addPiece(p, target) {
     const at = target ?? (ed.sel ? { parent: ed.w.ui, index: ed.w.ui.children.indexOf(lineOf(ed.sel)) + 1 } : { parent: ed.w.ui, index: ed.w.ui.children.length });
     put(at, nodes);
     ed.sel = firstLeaf(nodes[0]);
+    ed.reveal = true;
   });
 }
 // --- Colocación libre -------------------------------------------------------------------------
@@ -714,8 +738,10 @@ function toFree() {
       const near = (a, b) => Math.abs(a - b) < 1;
       if (FULL.has(n.type)) n.w = px(bw);
       n.x = near(x, MARGIN) ? "start" : near(x + bw / 2, w / 2) ? "center" : near(x + bw, w - MARGIN) ? "end" : px(x);
-      n.y = px(y);
+      n.y = px(y + ed.scroll);
     }
+    // Todo a la vista: en libre no se recorre.
+    if (scrolls()) ed.w.size.h = Math.min(1600, Math.max(ed.w.size.h, ...kids.map((n) => n.y + Math.ceil(ed.boxes.get(n)[3]) + MARGIN)));
     ed.w.ui = { type: "free", children: kids };
     ed.auto = false;
   });
@@ -1186,9 +1212,10 @@ const OPTIONS = {
     return [
       el("button", { class: "btn", text: tr("Change image…", "Cambiar imagen…"), onclick: async () => {
         const img = await pickImage();
-        if (img && pathOf(n) != null) change(() => { const k = Math.max(n.w, n.h) / Math.max(img.w, img.h); Object.assign(n, { src: img.src, w: clampSide(img.w * k), h: clampSide(img.h * k) }); });
+        if (img && pathOf(n) != null) change(() => { const k = Math.max(n.w, n.h) / Math.max(img.w, img.h); if (n.crop) { n.src = img.src; delete n.crop.x; delete n.crop.y; delete n.crop.zoom; } else Object.assign(n, { src: img.src, w: clampSide(img.w * k), h: clampSide(img.h * k) }); });
       } }),
       sizeSlider(n),
+      ...cropFields(n),
       colorField(n, { title: tr("Its own colors", "Sus colores"), normal: "conic-gradient(#f26d6d, #f2c66d, #6ddb8f, #6dc8f2, #a98cf2, #f26d6d)" }),
     ];
   },
@@ -1213,6 +1240,49 @@ const OPTIONS = {
 };
 // Las fuentes del formato (docs/hwidget-v1.md, `font`), cada una escrita con su
 // letra. Son de Windows: la página también las tiene.
+// --- Recortar una imagen ---
+
+// Ancho entre alto de cada imagen, para volver a su forma de siempre.
+const natural = new Map();
+const setBox = (n, side, ratio) => Object.assign(n, { w: clampSide(ratio >= 1 ? side : side * ratio), h: clampSide(ratio >= 1 ? side / ratio : side) });
+const SHAPES = [
+  [null, tr("Whole", "Entera"), "M3 6h18v12H3z"],
+  ["square", tr("Square", "Recta"), "M5 5h14v14H5z"],
+  ["rounded", tr("Rounded", "Redondeada"), "M9 5h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"],
+  ["circle", tr("Circle", "Círculo"), "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z"],
+  ["flower", tr("Flower", "Flor"), "M12 6.2a4.300 4.300 0 1 1 5.800 5.800a4.300 4.300 0 1 1-5.800 5.800a4.300 4.300 0 1 1-5.800-5.800a4.300 4.300 0 1 1 5.800-5.800z"],
+  ["hexagon", tr("Hexagon", "Hexágono"), "M12 3.500l7.500 4.250v8.500L12 20.500l-7.500-4.250v-8.500z"],
+];
+const RATIOS = [[1, "1:1"], [4 / 3, "4:3"], [16 / 9, "16:9"], [3 / 4, "3:4"]];
+
+function cropFields(n) {
+  const c = n.crop, side = Math.max(n.w, n.h);
+  const pick = (shape) => change(() => {
+    if (!shape) {
+      delete n.crop;
+      if (natural.has(n.src)) setBox(n, side, natural.get(n.src));
+      return;
+    }
+    if (!c) natural.set(n.src, natural.get(n.src) ?? n.w / n.h);
+    const straight = (s) => s === "square" || s === "rounded";
+    // El círculo, la flor y el hexágono no se estiran.
+    if (!c || !straight(shape)) setBox(n, side, 1);
+    n.crop = { ...c, shape };
+    if (shape !== "rounded") delete n.crop.radius;
+  });
+  const set = (k, normal) => (v) => change(() => { if (v === normal) delete n.crop[k]; else n.crop[k] = v; }, "crop." + k);
+  const now = RATIOS.find(([r]) => Math.abs(n.w / n.h - r) < 0.03)?.[0];
+  return [
+    field(tr("Shape", "Forma"), el("div", { class: "fonts shapes", role: "group", "aria-label": tr("Shape", "Forma") },
+      ...SHAPES.map(([id, t, d]) => el("button", { "aria-pressed": (c?.shape ?? null) === id ? "true" : "false", onclick: () => pick(id) }, icon([d]), el("span", { text: t }))))),
+    c && (c.shape === "square" || c.shape === "rounded") ? segmented(tr("Proportions", "Proporción"), RATIOS, now, (r) => change(() => { setBox(n, side, r); })) : null,
+    c?.shape === "rounded" ? slider(tr("Corners", "Esquinas"), c.radius ?? 12, 0, 64, 1, set("radius", 12)) : null,
+    c ? slider(tr("Zoom", "Acercar"), Math.round((c.zoom ?? 1) * 100), 100, 400, 5, (v) => set("zoom", 1)(v / 100), " %") : null,
+    c ? slider(tr("Left · right", "Izquierda · derecha"), c.x ?? 50, 0, 100, 1, set("x", 50)) : null,
+    c ? slider(tr("Up · down", "Arriba · abajo"), c.y ?? 50, 0, 100, 1, set("y", 50)) : null,
+  ];
+}
+
 const FONTS = [
   [null, "Normal", "Segoe UI Variable Text"], ["bahnschrift", "Bahnschrift", "Bahnschrift"], ["palatino", "Palatino", "Palatino Linotype"],
   ["consolas", "Consolas", "Consolas"], ["ink-free", "Ink Free", "Ink Free"], ["segoe-script", "Segoe Script", "Segoe Script"],
@@ -1290,8 +1360,13 @@ function widgetOptions() {
   out.push(el("h2", { class: "ed-title", text: "Widget" }));
   if (!empty()) out.push(el("div", { class: "note", text: tr("Click a piece to see its options.", "Haz clic en una pieza para ver sus opciones.") }));
   out.push(slider(tr("Width", "Ancho"), Math.round(w.size.w), 80, 800, 10, (v) => change(() => { w.size.w = v; }, "w")));
-  if (!isFree()) out.push(toggle(tr("Automatic height", "Alto automático"), ed.auto, (on) => change(() => { ed.auto = on; })));
-  if (!ed.auto) out.push(slider(tr("Height", "Alto"), Math.round(w.size.h), 40, 800, 10, (v) => change(() => { w.size.h = v; }, "wh")));
+  if (!isFree()) {
+    if (!scrolls()) out.push(toggle(tr("Automatic height", "Alto automático"), ed.auto, (on) => change(() => { ed.auto = on; })));
+    // Una nota ya se recorre sola, y no puede ir dentro.
+    if (!hasNote()) out.push(toggle(tr("Scroll with the wheel", "Recorrer con la rueda"), scrolls(), (on) => change(() => { if (on) ed.w.ui.scroll = true; else delete ed.w.ui.scroll; })));
+    if (scrolls()) out.push(el("div", { class: "note", text: tr("Choose the height: whatever doesn’t fit shows when you turn the mouse wheel over the widget.", "Elige el alto: lo que no quepa se ve al girar la rueda del ratón sobre el widget.") }));
+  }
+  if (!ed.auto || scrolls()) out.push(slider(tr("Height", "Alto"), Math.round(w.size.h), 40, 800, 10, (v) => change(() => { w.size.h = v; }, "wh")));
   for (const k of Object.keys(w.settings ?? {})) out.push(settingField(k));
   if (w.settings) out.push(el("div", { class: "note", text: tr("Each copy can change this later, in Desktop.", "Cada copia lo puede cambiar después, en Escritorio.") }));
   return out.filter(Boolean);
@@ -1330,7 +1405,7 @@ function renderShare(note) {
       el("h2", { text: tr(`Share “${w.name}”`, `Compartir «${w.name}»`) }),
       textInput(tr("Description", "Descripción"), w.description ?? "", write("description", 280), 280),
       el("div", { class: "field" }, ...textInput(tr("Author", "Autor"), w.author ?? "", (v) => {
-        try { localStorage.setItem("autor", v.trim()); } catch { /* se pide otra vez */ }
+        store("autor", v.trim());
         write("author", 64)(v);
       }, 64).childNodes, el("div", { class: "field-help muted", text: tr("Your name or a nickname. Whoever installs it will see it.", "Tu nombre o un apodo. Lo verá quien lo instale.") })),
       option(SVG.file, tr("A file", "Un archivo"), tr("Send it to anyone. It installs with a double click.", "Mándalo a quien quieras. Se instala con doble clic."), save),
@@ -1370,7 +1445,12 @@ window.addEventListener("DOMContentLoaded", () => {
   $("ed-name").addEventListener("blur", (e) => { if (ed.w) e.target.value = ed.w.name; });
   $("ed-name").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
   // Un clic fuera de las piezas: las opciones del widget entero.
-  $("ed-stage").addEventListener("pointerdown", (e) => { if (!e.target.closest(".hit, #ed-mode")) select1(null); });
+  $("ed-stage").addEventListener("pointerdown", (e) => { if (!e.target.closest(".hit, #ed-mode, .mejiro-box")) select1(null); });
+  $("ed-stage").addEventListener("wheel", (e) => {
+    if (!ed.w || !scrolls()) return;
+    ed.scroll = Math.max(0, ed.scroll + e.deltaY * 0.6);
+    draw();
+  }, { passive: true });
   window.addEventListener("resize", () => { if (ed.w && page() === "editor" && !ed.sharing) draw(); });
   document.addEventListener("keydown", (e) => {
     if (!ed.w || page() !== "editor" || !$("modal").hidden) return;
