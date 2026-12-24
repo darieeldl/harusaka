@@ -66,6 +66,19 @@ function pose(img, name) {
   if (img.getAttribute("src") !== src) img.setAttribute("src", src);
 }
 
+// El dibujo son 20 × 20 cuadros. Con la pantalla al 125 o 150 %, o en medio
+// píxel, unos saldrían más anchos que otros: cada cuadro mide píxeles enteros
+// y el dibujo empieza en uno. Devuelve lo que mide un cuadro.
+function crisp(img, cell) {
+  const d = devicePixelRatio, c = Math.round(cell * d) / d;
+  img.style.width = img.style.height = c * 20 + "px";
+  img.style.left = img.style.top = "0";
+  const r = img.getBoundingClientRect(), off = (v) => Math.round(v * d) / d - v + "px";
+  img.style.left = off(r.left);
+  img.style.top = off(r.top);
+  return c;
+}
+
 // Lo llaman `render`, `placeStage` y `setStatus`: solo cambia lo que toca.
 function renderMejiro() {
   const now = page(), on = mejiroOn() && !offline && !!state;
@@ -80,7 +93,8 @@ function renderMejiro() {
     if (now === "editor" && on) mj.tipTimer = setTimeout(editorTip, FIRST_TIP_MS);
   }
   if (!$("mejiro-box").hidden) {
-    pose($("mejiro-img"), mj.asleep ? "duerme" : "rama");
+    pose($("mejiro-img"), mj.asleep ? "rama-duerme" : "rama");
+    crisp($("mejiro-img"), 4);
     if (!mj.greeted) {
       mj.greeted = true;
       if (greeted()) say(greeting());
@@ -91,17 +105,29 @@ function renderMejiro() {
   pose($("ed-mejiro-img"), mj.party ? "celebra" : bad ? "busca" : mj.asleep ? "duerme" : "normal");
   // Posado arriba a la derecha del widget; si no hay sitio, en la esquina.
   const s = $("ed-stage").getBoundingClientRect(), c = $("ed-canvas").getBoundingClientRect();
-  const perched = c.top - s.top > 118 && c.width > 100;
+  const perched = c.top - s.top > 124 && c.width > 100;
   const box = $("ed-mejiro-box");
   box.classList.toggle("in-corner", !perched);
+  // En una ventana muy estrecha, la ayuda de abajo llega hasta la esquina: no cabe.
+  if (!perched && $("ed-hint").textContent && $("ed-hint").getBoundingClientRect().right > s.right - 80) {
+    box.hidden = true;
+    return;
+  }
+  // Los pies están dos cuadros por encima del borde del dibujo.
+  const cell = Math.round(3 * devicePixelRatio) / devicePixelRatio;
   Object.assign(box.style, perched
-    ? { right: s.right - c.right + 24 + "px", bottom: s.bottom - c.top - 6 + "px" }
+    ? { right: s.right - c.right + 24 + "px", bottom: s.bottom - c.top - 2 * cell + "px" }
     : { right: "16px", bottom: "16px" });
+  crisp($("ed-mejiro-img"), 3);
 }
 
 function editorTip() {
   if (page() !== "editor") return;
-  if (!mj.asleep && !ed.sharing && !cv.on && !$("ed-status").classList.contains("bad")) tip();
+  if (!mj.asleep && !ed.sharing && !cv.on && !$("ed-status").classList.contains("bad")) {
+    tip();
+    // Sin que nadie lo pida, no tapa el widget.
+    if ($("ed-mejiro-say").getBoundingClientRect().left < $("ed-canvas").getBoundingClientRect().right && $("ed-mejiro-box").classList.contains("in-corner")) hush();
+  }
   mj.tipTimer = setTimeout(editorTip, NEXT_TIP_MS);
 }
 

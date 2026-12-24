@@ -93,7 +93,7 @@ const MEJIRO: &str = include_str!("../ui/mejiro.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 /// El mejiro, la mascota: las poses que usa la página, por su nombre.
-const BIRDS: [(&str, &str); 6] = [
+const BIRDS: [(&str, &str); 7] = [
     (
         "normal",
         include_str!("../../assets/mascota/mejiro-normal.svg"),
@@ -115,6 +115,10 @@ const BIRDS: [(&str, &str); 6] = [
         include_str!("../../assets/mascota/mejiro-celebra.svg"),
     ),
     ("rama", include_str!("../../assets/mascota/mejiro-rama.svg")),
+    (
+        "rama-duerme",
+        include_str!("../../assets/mascota/mejiro-rama-duerme.svg"),
+    ),
 ];
 
 /// Lo que se sabe del último estado, para lo que se pide fuera de la página:

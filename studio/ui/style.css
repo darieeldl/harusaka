@@ -372,18 +372,18 @@ select.input { appearance: auto; }
 
 /* El mejiro que acompaña (mejiro.js): en el menú y sobre el widget que se
    edita. Un clic, un consejo. */
-.mejiro-box { position: relative; margin-top: auto; padding-left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.mejiro-box { position: relative; margin-top: auto; padding-left: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .mejiro-box + .status { margin-top: 0; }
 .mejiro-box[hidden] + .status { margin-top: auto; }
 .mejiro { padding: 0; border: 0; border-radius: var(--r-control); background: none; cursor: pointer; }
-.mejiro img { display: block; width: 80px; height: 80px; }
+.mejiro img { position: relative; display: block; width: 80px; height: 80px; }
 .mejiro-say { position: relative; max-width: 204px; margin-left: -4px; padding: 10px 12px; border-radius: var(--r-card); background: #34343b; color: var(--text); font-size: var(--small); line-height: 1.45; }
-.mejiro-say::after { content: ""; position: absolute; left: 40px; bottom: -4px; width: 10px; height: 10px; background: inherit; transform: rotate(45deg); }
+.mejiro-say::after { content: ""; position: absolute; left: 37px; bottom: -4px; width: 10px; height: 10px; background: inherit; transform: rotate(45deg); }
 .ed-stage .mejiro-box { position: absolute; margin: 0; padding: 0; align-items: flex-end; pointer-events: none; }
 .ed-stage .mejiro { pointer-events: auto; }
 .ed-stage .mejiro img { width: 60px; height: 60px; }
-.ed-stage .mejiro-say { position: absolute; right: 68px; bottom: 14px; width: max-content; max-width: 220px; margin: 0; }
-.ed-stage .mejiro-say::after { left: auto; right: -4px; bottom: 14px; }
+.ed-stage .mejiro-say { position: absolute; right: 68px; bottom: 10px; width: max-content; max-width: 260px; margin: 0; }
+.ed-stage .mejiro-say::after { left: auto; right: -4px; bottom: 18px; }
 .ed-stage .in-corner .mejiro-say { right: 0; bottom: 68px; }
 .ed-stage .in-corner .mejiro-say::after { right: 24px; bottom: -4px; }
 @media (max-height: 560px) { .side .mejiro-box { display: none; } .side .status { margin-top: auto; } }

@@ -293,6 +293,6 @@ GIF (PNG animado en `image`; Studio convierte), build release, 96 ppp, Windows 1
 Degradado en el fondo de los widgets (`degradado` por copia en `escritorio.json`; pinceles lineal y radial de Direct2D), build release, 96 ppp, Windows 11, 24-12-2026. Cinco copias a la vez, dos rondas con el orden invertido, con una copia de los widgets del usuario (8, sin el buscador ni GIF), todos con el mismo fondo, conjunto de trabajo privado a los 60 s:
 - Con cristal: 0.18.0, 6.716 y 7.548 KB; ahora, 7.244 y 7.108 KB. **Sin coste para quien no lo usa.** CPU (segundos 5 a 60): 0.18.0 4,01 y 3,04 M ciclos/s; ahora 3,22 y 3,15 M.
 - Los 8 en color liso: 7.404 y 7.160 KB; 2,76 y 3,11 M ciclos/s. En degradado recto: 8.072 y 8.152 KB; 3,35 y 3,68 M. En círculo: 8.212 y 8.064 KB; 3,25 y 3,80 M. Frente al liso, **+0,8 MB entre los 8 (unos 100 KB por widget) y +0,6 M ciclos/s**, por debajo de los umbrales.
-- Binario: 1.291.264 B. Studio: 893.952 B. Sin dependencias ni características nuevas.
+- Binario: 1.291.264 B. Studio: 898.048 B. Sin dependencias ni características nuevas.
 
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.

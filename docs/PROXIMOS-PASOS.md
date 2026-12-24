@@ -1,22 +1,23 @@
 # Próximos pasos
 
-## Dónde lo dejamos (23-12-2026)
+## Dónde lo dejamos (24-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión publicada:** 0.18.0 (recortar imágenes, recorrer con la rueda y el mejiro en Studio, 23-12-2026; PR #70). El catálogo no cambió.
-- **Estado al cerrar:** nada a medias. El usuario tiene instalada la 0.18.0 pública. La probó en versión de prueba y dijo de publicarla, sin comentar detalles: preguntarle qué tal la rueda con su ratón y si el mejiro habla demasiado.
-- **Rama:** `tras-0.18` (= `main` + estas notas), solo en local. La próxima versión sale de ella.
+- **Última versión:** 0.19.0 (GIF y degradado en los widgets, y arreglos del mejiro, 24-12-2026). El catálogo no cambió.
+- **Estado al cerrar:** nada a medias. El usuario probó los GIF y el degradado antes de publicar.
 - **Preguntas que el usuario no ha contestado** (hechas dos veces; recordárselas una vez, sin insistir):
   1. ¿Envió la solicitud de la firma a SignPath? `docs/FIRMA.md` dice que está pedida; más abajo consta solo como propuesta.
   2. ¿Quiere un mensaje corto y una lista de qué mirar para 5–10 probadores (alguno con portátil o dos pantallas)? Es lo recomendado antes de darlo a conocer a lo grande.
 - **Lo siguiente, a elegir con el usuario:** más widgets en el catálogo (15–20), un vídeo corto, y el formato en inglés.
 - **Sin medir todavía:** el consumo mientras se gira la rueda, y la prueba larga del montón con música, red, notas y el buscador (para cuando el usuario deje el equipo).
 - **Herramientas de prueba:** en la carpeta `harusaka-pruebas`, junto a la del repositorio (solo en el equipo del usuario), con su `LEEME.md`: Studio con el motor de verdad, Harusaka aislado y medición de dos versiones.
-- **Programado el 24-12-2026, rama `gif`, sin publicar: GIF en los widgets** (pedido por el usuario). Falta que lo pruebe él. Decisiones técnicas:
+- **La 0.19.0: GIF en los widgets** (pedido por el usuario). Decisiones técnicas:
   - El motor lee PNG animado con el crate que ya usaba; Studio convierte el GIF (`importMoving` en `crear.js`). Sin dependencias, y un Harusaka anterior enseña la primera imagen.
   - 25 fotogramas por segundo (a 10 se veía como stop motion), con tope de memoria, y solo mientras se ve. Interruptor «Animaciones» en Ajustes. En el editor se ve quieto.
   - Para caber en 1 MB, Studio usa una paleta común y guarda de cada fotograma solo lo que cambia; si no basta, pierde nitidez antes que fluidez, y lo dice.
   - Las miniaturas de Studio > Escritorio con panel claro o de color las dibuja el motor (`maker::look`): antes se invertía la vista previa, con las fotos.
-- **Programado el 24-12-2026, misma rama: degradado en el fondo de los widgets** (pedido por el usuario, que delegó el diseño). Fijo, no animado: moverse obligaría a repintar el widget entero sin parar. Diez direcciones, doce ya combinados y uno a medida con dos colores, en Studio > Escritorio > Fondo. Va en `Face` (`fade`), junto al color liso: «Aplicar a todos», «Sincronizar» y las copias nuevas lo llevan. Si en una parte no se leería el texto, un color se acerca al otro (`view::fade_ends`) y Studio lo dice.
+- **La 0.19.0: degradado en el fondo de los widgets** (pedido por el usuario, que delegó el diseño). Fijo, no animado: moverse obligaría a repintar el widget entero sin parar. Diez direcciones, doce ya combinados y uno a medida con dos colores, en Studio > Escritorio > Fondo. Va en `Face` (`fade`), junto al color liso: «Aplicar a todos», «Sincronizar» y las copias nuevas lo llevan. Si en una parte no se leería el texto, un color se acerca al otro (`view::fade_ends`) y Studio lo dice.
+- **La 0.19.0: arreglos del mejiro.** Dormido en el menú se quedaba sin rama, en el aire (`mejiro-rama-duerme.svg`); con la pantalla al 125 o 150 % sus cuadros salían desiguales (`crisp` en `mejiro.js`); el mensaje tapaba «En líneas / Libre» en ventanas pequeñas, y un consejo que nadie pidió ya no tapa el widget. Las pruebas `posado.mjs` y `pegado.mjs` lo comprueban en muchos tamaños.
+- **Al probar, por turnos:** el 24-12-2026 el equipo del usuario se quedó sin responder tras lanzar a la vez `clippy`, las pruebas, la compilación y varios Edge. No está demostrado que fuera por eso, pero como mucho una compilación y dos Edge a la vez.
 - **Visto el 24-12-2026, sin hacer:** un widget creado en Studio no lleva `license` ni se pide al compartir, y el catálogo la exige. Hay que añadirla a «Compartir».
 - **Idea del usuario, como ejemplo de hasta dónde llega el formato (24-12-2026):** un panel con buscador y accesos propios (apps, enlaces) que se recorre con teclas y ratón. Hoy faltan los accesos fijos, los enlaces con nombre y desplazar la lista del buscador. Los comandos libres, no: son la clase 3.
 - **La 0.18.0** (pedida por el usuario el 23-12-2026). **Publicada:**
