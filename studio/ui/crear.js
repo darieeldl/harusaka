@@ -226,7 +226,9 @@ const pctField = (value) => {
 
 // Datos, ajustes y permisos que ya no usa ninguna pieza; y cada cuánto se lee
 // la hora: cada segundo solo si se ven los segundos.
-function tidyData() {
+// Lo que ya sobraba antes del cambio (`idle`) se queda: quien escribe el código
+// puede declarar una fuente antes de usarla.
+function tidyData(idle) {
   const w = ed.w;
   const ui = JSON.stringify(w.ui);
   const buttons = ui.includes('"button"');
@@ -234,19 +236,31 @@ function tidyData() {
   if (!hasNote()) delete w.action;
   for (const [name, d] of sources()) {
     const used = new RegExp(`\\{\\{\\s*${name}\\.`).test(ui) || ui.includes(`"source":"${name}"`) || (buttons && d.provider === "media");
-    if (!used) delete w.data[name];
+    if (!used) { if (!idle.has("data." + name)) delete w.data[name]; }
     else if (d.provider === "time") d.every = new RegExp(`\\{\\{\\s*${name}\\.ss\\s*\\}\\}`).test(ui) ? "1s" : "1m";
   }
   const data = JSON.stringify(w.data ?? {});
   for (const k of Object.keys(w.settings ?? {})) {
     const used = (ui + data).includes(`settings.${k}.`) || sources().some(([, d]) => d.zone === k);
-    if (!used) delete w.settings[k];
+    if (!used && !idle.has("settings." + k)) delete w.settings[k];
   }
   if (!sources().some(([, d]) => d.provider === "http-json")) delete w.permissions;
   else if (!sources().some(([, d]) => isWeather(d)) && !data.includes(WX_HOST)) {
     w.permissions.network = w.permissions.network?.filter((d) => d !== WX_HOST);
   }
   for (const k of ["data", "settings"]) if (w[k] && !Object.keys(w[k]).length) delete w[k];
+}
+
+// Las fuentes y los ajustes que no usa nadie.
+function unused(w) {
+  const ui = JSON.stringify(w.ui), data = JSON.stringify(w.data ?? {}), out = new Set();
+  for (const [name, d] of Object.entries(w.data ?? {})) {
+    if (!new RegExp(`\\{\\{\\s*${name}\\.`).test(ui) && !ui.includes(`"source":"${name}"`) && !(d.provider === "media" && ui.includes('"button"'))) out.add("data." + name);
+  }
+  for (const k of Object.keys(w.settings ?? {})) {
+    if (!(ui + data).includes(`settings.${k}.`) && !Object.values(w.data ?? {}).some((d) => d.zone === k)) out.add("settings." + k);
+  }
+  return out;
 }
 
 // --- Las piezas -------------------------------------------------------------------
@@ -373,7 +387,8 @@ function renderStart() {
     el("span", { class: "card-body" }, el("strong", { text: title }), el("span", { class: "card-sub", text: sub })));
   $("starts").replaceChildren(
     card(tr("Blank", "En blanco"), tr("You place each piece", "Tú pones cada pieza"), el("span", { class: "blank", text: "+" }), 0, () => openEditor("blank", { name: tr("My widget", "Mi widget") })),
-    ...STARTS.map(([id, name, sub, mine], i) => card(name, sub, el("img", { src: `plantilla/${id}.png?c=${color}`, alt: "" }), i + 1,
+    card(tr("With your AI", "Con tu IA"), tr("Say what you want and your AI makes it", "Di qué quieres y tu IA lo hace"), el("span", { class: "blank", text: "{ }" }), 1, () => openEditor("blank", { name: tr("My widget", "Mi widget"), tab: "ai" })),
+    ...STARTS.map(([id, name, sub, mine], i) => card(name, sub, el("img", { src: `plantilla/${id}.png?c=${color}`, alt: "" }), i + 2,
       () => openEditor("template:" + id, { name: mine }))));
 }
 
@@ -401,7 +416,7 @@ const author = () => { try { return localStorage.getItem("autor") ?? ""; } catch
 
 // `from`: «blank», «template:<nombre>» o «widget:<carpeta>». Uno propio se
 // sigue editando; de los demás sale uno nuevo.
-async function openEditor(from, { name, own } = {}) {
+async function openEditor(from, { name, own, tab = null } = {}) {
   if (!wxModel) {
     try { wxModel = localize(await (await fetch("clima.json")).json()); } catch { return; }
   }
@@ -409,7 +424,8 @@ async function openEditor(from, { name, own } = {}) {
   const r = await call("abrir", { from });
   if (!r.ok) return confirmDialog(tr("It can’t be opened", "No se puede abrir"), r.error, "OK", () => {});
   let w = r.widget ?? { format: 1, id: "", name: tr("My widget", "Mi widget"), version: "1.0.0", size: { w: 260, h: 120 }, surface: "glass", ui: { type: "column", children: [] } };
-  w = localize(w);
+  // Uno propio puede traer sus idiomas, puestos a mano en el código.
+  if (!own) w = localize(w);
   const free = w.ui.type === "free";
   if (!free && w.ui.type !== "column") w.ui = { type: "column", children: [w.ui] };
   if (!own) {
@@ -425,10 +441,12 @@ async function openEditor(from, { name, own } = {}) {
   }
   clearTimeout(ed.saveTimer);
   Object.assign(ed, { w, sel: null, auto: !own && !free, undo: [], redo: [], lastKey: null, boxes: new Map(), over: false, rev: 0, savedRev: 0, folder: own ? from.slice(7) : null, error: null, sharing: false, own });
+  Object.assign(cv, { on: tab != null, tab: tab ?? "code", bad: null, ask: "", fresh: false, reply: null, turn: cv.turn + 1 });
   $("ed-img").removeAttribute("src");
   $("ed-name").value = w.name;
   go("editor");
   renderEditor();
+  renderCode();
   setStatus(own ? tr("On your desktop", "En tu escritorio") : tr("Nothing saved yet", "Todavía sin guardar"));
   await draw(own && !free);
 }
@@ -440,12 +458,18 @@ const snapshot = () => ({ json: JSON.stringify(ed.w), sel: ed.sel && pathOf(ed.s
 // Todo cambio pasa por aquí. Los seguidos con la misma `key` (escribir, mover
 // una barra) se deshacen de una vez, y no rehacen las opciones a medias.
 function change(fn, key) {
-  const before = snapshot();
+  const before = snapshot(), idle = unused(ed.w);
   fn();
   tidyTree(ed.w.ui);
-  tidyData();
+  tidyData(idle);
   if (ed.sel && pathOf(ed.sel) == null) ed.sel = null;
   if (JSON.stringify(ed.w) === before.json && ed.auto === before.auto) return;
+  remember(before, key);
+  touched(!key);
+}
+
+// Un paso más para deshacer; los seguidos con la misma `key` son uno solo.
+function remember(before, key) {
   const now = Date.now();
   if (!key || key !== ed.lastKey || now - ed.lastAt > 1500) {
     ed.undo.push(before);
@@ -454,7 +478,6 @@ function change(fn, key) {
   ed.lastKey = key ?? null;
   ed.lastAt = now;
   ed.redo = [];
-  touched(!key);
 }
 
 function touched(all) {
@@ -462,6 +485,7 @@ function touched(all) {
   setStatus(tr("Saving…", "Guardando…"));
   if (all) renderEditor();
   else renderBar();
+  syncCode(true);
   draw();
 }
 
@@ -502,6 +526,7 @@ async function draw(measure) {
     await img.decode().catch(() => {});
     if (ed.w !== w) { ed.again = true; continue; }
     if (ed.auto) w.size.h = r.h;
+    syncCode(false);
     $("ed-img").src = img.src;
     ed.boxes = new Map(r.nodes.filter((n) => refs.has(n.path)).map((n) => [refs.get(n.path), n.box]));
     // La que se está moviendo va por delante del dibujo.
@@ -517,16 +542,20 @@ async function draw(measure) {
   ed.drawing = false;
 }
 
-async function saveNow() {
+async function saveNow(ask) {
   clearTimeout(ed.saveTimer);
   if (!ed.w || ed.rev === ed.savedRev || ed.error || ed.saving) return;
   if (empty()) return setStatus(tr("Nothing saved yet", "Todavía sin guardar"));
   const { w, rev } = ed;
   ed.saving = true;
-  const r = await call("guardar", { widget: w });
+  const r = await call("guardar", { widget: w, ask: ask === true });
   ed.saving = false;
   if (ed.w !== w) return;
-  if (!r.ok) return setStatus(tr("Not saved: ", "Sin guardar: ") + r.error, true);
+  if (!r.ok) {
+    setStatus(tr("Not saved: ", "Sin guardar: ") + r.error, true);
+    $("ed-allow").hidden = !r.hosts;
+    return;
+  }
   ed.savedRev = rev;
   ed.folder = r.folder;
   previewVersion.set(r.folder, Date.now());
@@ -537,6 +566,7 @@ async function saveNow() {
 function setStatus(msg, bad) {
   $("ed-status").textContent = msg;
   $("ed-status").classList.toggle("bad", !!bad);
+  $("ed-allow").hidden = true;
 }
 
 async function leave(done) {
@@ -575,6 +605,7 @@ function renderBar() {
   $("ed-undo").disabled = !ed.undo.length || ed.sharing;
   $("ed-redo").disabled = !ed.redo.length || ed.sharing;
   $("ed-to-share").disabled = empty() || ed.sharing;
+  $("ed-code-open").disabled = ed.sharing;
 }
 
 function renderPieces() {
@@ -644,6 +675,7 @@ function select1(n) {
   }
   renderHits();
   renderOptions();
+  showInCode(n);
 }
 
 // --- Añadir y mover -------------------------------------------------------------------------
@@ -1097,7 +1129,7 @@ function renderOptions() {
   const d = describe(n);
   box.replaceChildren(
     el("h2", { class: "ed-title" }, icon(SVG[d.i]), d.t),
-    ...(OPTIONS[n.type]?.(n) ?? [el("div", { class: "note", text: tr("This piece can be moved or removed. To change it, edit the widget’s file.", "Esta pieza se puede mover o quitar. Para cambiarla, edita el archivo del widget.") })]).filter(Boolean),
+    ...(OPTIONS[n.type]?.(n) ?? [el("div", { class: "note", text: tr("This piece can be moved or removed. To change it, open “Code & AI”.", "Esta pieza se puede mover o quitar. Para cambiarla, abre «Código e IA».") })]).filter(Boolean),
     placeOptions(n),
     el("div", { class: "ed-last" },
       n.type === "note" ? null : el("button", { class: "btn", onclick: () => duplicate(n) }, icon(SVG.copy), tr("Duplicate", "Duplicar")),
@@ -1318,6 +1350,12 @@ window.addEventListener("DOMContentLoaded", () => {
   $("ed-undo").addEventListener("click", undo);
   $("ed-redo").addEventListener("click", redo);
   $("ed-to-share").addEventListener("click", openShare);
+  $("ed-code-open").addEventListener("click", () => showCode(cv.on ? null : cv.tab));
+  $("ed-allow").addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    await saveNow(true);
+    e.target.disabled = false;
+  });
   // Con el dibujo al día: de él salen los sitios.
   for (const b of $("ed-mode").children) b.addEventListener("click", async () => {
     const free = b.dataset.mode === "free", { w } = ed;
@@ -1336,7 +1374,7 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("resize", () => { if (ed.w && page() === "editor" && !ed.sharing) draw(); });
   document.addEventListener("keydown", (e) => {
     if (!ed.w || page() !== "editor" || !$("modal").hidden) return;
-    const typing = e.target.matches("input:not([type=range]):not([type=checkbox]), select");
+    const typing = e.target.matches("input:not([type=range]):not([type=checkbox]), select, textarea");
     const k = e.key.toLowerCase();
     if (e.ctrlKey && !typing && (k === "z" || k === "y")) {
       e.preventDefault();

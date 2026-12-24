@@ -8,7 +8,9 @@ clock in a few minutes; the full reference is the
 [`.hwidget` format, version 1](hwidget-v1.md) (in Spanish for now).
 
 > **Rather not write files?** In Harusaka Studio, “Widgets” > “Create widget”
-> does the same with clicks, and prepares the file to share too. This guide is
+> does the same with clicks, and prepares the file to share too. Its
+> “Code & AI” button shows the file next to the drawing and prepares the
+> instructions to ask your AI for it. This guide is
 > for making it by hand, with everything the format allows.
 
 ## 1. Create the folder

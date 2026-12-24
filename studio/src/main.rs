@@ -87,6 +87,8 @@ const STYLE: &str = include_str!("../ui/style.css");
 const SCRIPT: &str = include_str!("../ui/app.js");
 /// El editor de widgets.
 const MAKER: &str = include_str!("../ui/crear.js");
+/// Su panel de código, instrucciones para una IA y guía.
+const CODE: &str = include_str!("../ui/codigo.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 /// El mejiro, la mascota: las poses que usa la página, por su nombre.
@@ -732,6 +734,10 @@ fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
         "/crear.js" => Some((
             "text/javascript; charset=utf-8",
             Cow::Borrowed(MAKER.as_bytes()),
+        )),
+        "/codigo.js" => Some((
+            "text/javascript; charset=utf-8",
+            Cow::Borrowed(CODE.as_bytes()),
         )),
         // De donde sale la pieza «Clima» del editor.
         "/clima.json" => {

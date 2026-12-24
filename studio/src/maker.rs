@@ -222,12 +222,23 @@ fn draw(v: &Value) -> Result<Value, String> {
     Ok(out)
 }
 
+/// Con `ask`, si el widget se conecta a sitios nuevos, Harusaka pregunta al
+/// usuario. Sin `ask`, la respuesta los trae en `hosts`, sin guardar.
 fn save(v: &Value) -> Result<Value, String> {
+    if v["ask"] == true {
+        // Con una copia, para no parar el borrador mientras se responde.
+        let out = with_copy("permiso", v, |dir| {
+            engine("--save", dir, &json!({ "ask": true }))
+        })?;
+        return Ok(out.0);
+    }
     let dir = workshop()?.join("borrador");
     let _busy = DRAFT.lock().unwrap_or_else(|e| e.into_inner());
     put_json(&dir, v)?;
     let (out, _) = engine("--save", &dir, &Value::Null)?;
-    UNSAVED.store(false, Ordering::Relaxed);
+    if out["ok"] == true {
+        UNSAVED.store(false, Ordering::Relaxed);
+    }
     Ok(out)
 }
 
@@ -244,8 +255,17 @@ pub fn finish() {
 /// Hace el `.hwidget`: el hijo pregunta dónde. Trabaja con una copia, para
 /// que el borrador se pueda seguir usando mientras el diálogo está abierto.
 fn share(v: &Value) -> Result<Value, String> {
+    with_copy("envio", v, |dir| engine("--export", dir, &Value::Null)).map(|(out, _)| out)
+}
+
+/// Llama a `f` con una copia del borrador en la carpeta `name` del taller.
+fn with_copy<T>(
+    name: &str,
+    v: &Value,
+    f: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
     let shop = workshop()?;
-    let dir = shop.join("envio");
+    let dir = shop.join(name);
     {
         let _busy = DRAFT.lock().unwrap_or_else(|e| e.into_inner());
         write_files(&dir, &[])?;
@@ -258,7 +278,7 @@ fn share(v: &Value) -> Result<Value, String> {
         )?;
         put_json(&dir, v)?;
     }
-    let res = engine("--export", &dir, &Value::Null).map(|(out, _)| out);
+    let res = f(&dir);
     let _ = std::fs::remove_dir_all(&dir);
     res
 }
@@ -284,7 +304,8 @@ fn split(out: &[u8]) -> Result<(Value, Vec<u8>), String> {
     let v: Value = serde_json::from_slice(&out[..end]).map_err(|_| {
         crate::lang::t("Harusaka didn’t answer", "Harusaka no respondió").to_string()
     })?;
-    if v["ok"].as_bool() == Some(true) {
+    // Que falte un permiso no es un error: la página lo ofrece.
+    if v["ok"] == true || v["hosts"].is_array() {
         let png = out.get(end + 1..).unwrap_or_default().to_vec();
         Ok((v, png))
     } else {
@@ -306,6 +327,8 @@ mod tests {
             "no"
         );
         assert!(split(b"").is_err());
+        let (v, _) = split(b"{\"ok\":false,\"error\":\"no\",\"hosts\":[\"a.com\"]}\n").unwrap();
+        assert_eq!(v["hosts"][0], "a.com");
     }
 
     #[test]

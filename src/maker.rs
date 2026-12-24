@@ -391,27 +391,60 @@ fn preview(dir: &Path) -> Result<Vec<u8>, String> {
 
 // --- Guardar y empaquetar ----------------------------------------------------------
 
-/// Lo que se puede guardar sin preguntar: un widget propio, y con sitios de
-/// internet que ya tiene algún widget instalado, o el del tiempo.
-fn check_own(w: &Widget, installed: &[String]) -> Result<(), String> {
+/// Por qué no se guardó.
+#[derive(Debug, PartialEq)]
+enum Refused {
+    /// Se conecta a sitios que no tiene ningún widget instalado, y el usuario
+    /// no lo ha permitido.
+    Hosts(Vec<String>),
+    Other(String),
+}
+
+impl From<String> for Refused {
+    fn from(e: String) -> Self {
+        Refused::Other(e)
+    }
+}
+
+/// Solo se guarda sin más un widget propio, y con sitios de internet que ya
+/// tiene algún widget instalado, o el del tiempo. Los demás, si `allow` (la
+/// pregunta al usuario) dice que sí.
+fn check_own(
+    w: &Widget,
+    installed: &[String],
+    allow: impl FnOnce(&Widget, &[String]) -> bool,
+) -> Result<(), Refused> {
     if !w.id.starts_with(OWN_PREFIX) {
-        return Err(crate::tr!(
+        return Err(Refused::Other(crate::tr!(
             "“{}” isn’t a widget made in Studio",
             "«{}» no es un widget hecho en Studio",
             w.id
-        ));
+        )));
     }
-    match w
+    let new: Vec<String> = w
         .network
         .iter()
-        .find(|d| *d != WEATHER_HOST && !installed.contains(d))
-    {
-        Some(d) => Err(crate::tr!(
-            "none of your widgets connects to {d}",
-            "ninguno de tus widgets se conecta a {d}"
-        )),
-        None => Ok(()),
+        .filter(|d| *d != WEATHER_HOST && !installed.contains(d))
+        .cloned()
+        .collect();
+    if new.is_empty() || allow(w, &new) {
+        Ok(())
+    } else {
+        Err(Refused::Hosts(new))
     }
+}
+
+/// Pregunta con una ventana de Windows, fuera de la página de Studio, si el
+/// widget se puede conectar a `hosts`. Lo mismo que al instalar un paquete.
+fn ask_hosts(w: &Widget, hosts: &[String]) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let list = hosts.join("\n    ");
+    let text = crate::tr!(
+        "“{}” wants to connect to:\n\n    {list}\n\nAllow it only if you know what this site is. Its owner will see that your computer asks it for data.",
+        "«{}» quiere conectarse a:\n\n    {list}\n\nPermítelo solo si sabes qué sitio es. Su dueño verá que tu equipo le pide datos.",
+        w.name
+    );
+    package::message(&text, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES
 }
 
 /// Los archivos de `assets/` que van con el widget, con su ruta de paquete.
@@ -448,7 +481,11 @@ fn read_json(dir: &Path) -> Result<String, String> {
 }
 
 /// Pone el borrador `dir` en `widgets`. Devuelve el nombre de su carpeta.
-fn save(dir: &Path, widgets: &Path) -> Result<String, String> {
+fn save(
+    dir: &Path,
+    widgets: &Path,
+    allow: impl FnOnce(&Widget, &[String]) -> bool,
+) -> Result<String, Refused> {
     let w = library::read_widget(&dir.join("widget.json"))?;
     let installed: Vec<String> = library::scan(widgets)
         .unwrap_or_default()
@@ -456,7 +493,7 @@ fn save(dir: &Path, widgets: &Path) -> Result<String, String> {
         .filter_map(|(_, w)| w.ok())
         .flat_map(|w| w.network)
         .collect();
-    check_own(&w, &installed)?;
+    check_own(&w, &installed, allow)?;
     let json = read_json(dir)?;
     let png = preview(dir)?;
     let files = assets(dir, &json)?;
@@ -552,28 +589,42 @@ pub fn run_here(flag: &str, dir: Option<PathBuf>, opts: Option<String>, file: Op
                     .collect();
                 json!({ "ok": true, "w": d.w, "h": d.h, "content": d.content, "over": d.over, "nodes": nodes })
             }),
-            SAVE_FLAG => library::default_dir()
-                .and_then(|widgets| {
-                    std::fs::create_dir_all(&widgets).map_err(|e| e.to_string())?;
-                    save(&dir, &widgets)
-                })
-                .map(|folder| {
-                    package::notify_resident();
-                    json!({ "ok": true, "folder": folder })
-                }),
+            SAVE_FLAG => save_here(&dir, opts["ask"] == true),
             _ => export_here(&dir, file),
         },
     };
-    let ok = res.is_ok();
     let out = res.unwrap_or_else(|e| {
         // La carpeta del borrador no le dice nada a quien edita.
         json!({ "ok": false, "error": e.split_once(":\n").map_or(e.as_str(), |x| x.1) })
     });
+    let ok = out["ok"] == true;
     let mut stdout = std::io::stdout();
     let _ = writeln!(stdout, "{out}");
     let _ = stdout.write_all(&png);
     let _ = stdout.flush();
     std::process::exit(if ok { 0 } else { 1 });
+}
+
+/// `ask`: si hay sitios de internet nuevos, preguntar. Si no, o si se dice que
+/// no, el resultado los trae en `hosts`.
+fn save_here(dir: &Path, ask: bool) -> Result<Value, String> {
+    let widgets = library::default_dir()?;
+    std::fs::create_dir_all(&widgets).map_err(|e| e.to_string())?;
+    match save(dir, &widgets, |w, hosts| ask && ask_hosts(w, hosts)) {
+        Ok(folder) => {
+            package::notify_resident();
+            Ok(json!({ "ok": true, "folder": folder }))
+        }
+        Err(Refused::Hosts(hosts)) => {
+            let list = hosts.join(", ");
+            let error = crate::tr!(
+                "it needs your permission to connect to {list}",
+                "necesita tu permiso para conectarse a {list}"
+            );
+            Ok(json!({ "ok": false, "error": error, "hosts": hosts }))
+        }
+        Err(Refused::Other(e)) => Err(e),
+    }
 }
 
 fn export_here(dir: &Path, file: Option<PathBuf>) -> Result<Value, String> {
@@ -804,7 +855,7 @@ mod tests {
         for name in ["img-1.png", "img-2.png", "otra.png"] {
             std::fs::write(dir.join("assets").join(name), PNG).unwrap();
         }
-        let folder = save(&dir, &widgets).unwrap();
+        let folder = save(&dir, &widgets, |_, _| false).unwrap();
         assert_eq!(folder, "local.prueba-1a2b");
         let saved = widgets.join(&folder);
         assert!(saved.join("preview.png").is_file());
@@ -813,12 +864,12 @@ mod tests {
         assert!(!saved.join("assets/img-2.png").exists());
         assert!(saved.join("assets/otra.png").is_file());
         // Otra vez, sobre lo guardado: en la misma carpeta.
-        assert_eq!(save(&dir, &widgets).unwrap(), folder);
+        assert_eq!(save(&dir, &widgets, |_, _| false).unwrap(), folder);
         assert_eq!(std::fs::read_dir(&widgets).unwrap().count(), 1);
 
         // Uno roto no toca lo que había.
         t.draft("", r#"{"type":"nada"}"#);
-        assert!(save(&dir, &widgets).is_err());
+        assert!(save(&dir, &widgets, |_, _| false).is_err());
         assert!(library::read_widget(&saved.join("widget.json")).is_ok());
 
         let w = |id: &str, net: &str| {
@@ -829,9 +880,17 @@ mod tests {
             .unwrap()
         };
         let have = ["b.com".to_owned()];
-        assert!(check_own(&w("dev.harusaka.clock", ""), &have).is_err());
-        assert!(check_own(&w("local.a", r#""api.open-meteo.com","b.com""#), &have).is_ok());
-        assert!(check_own(&w("local.a", r#""c.com""#), &have).is_err());
+        assert!(check_own(&w("dev.harusaka.clock", ""), &have, |_, _| true).is_err());
+        let known = w("local.a", r#""api.open-meteo.com","b.com""#);
+        assert!(check_own(&known, &have, |_, _| panic!("no hay que preguntar")).is_ok());
+        // Un sitio nuevo: solo si el usuario lo permite, y se le dice cuál.
+        let new = w("local.a", r#""b.com","c.com""#);
+        let asked = |_: &Widget, h: &[String]| h == ["c.com"];
+        assert!(check_own(&new, &have, asked).is_ok());
+        assert_eq!(
+            check_own(&new, &have, |_, _| false),
+            Err(Refused::Hosts(vec!["c.com".into()]))
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@ un reloj en unos minutos; la referencia completa es el
 
 > **¿Prefieres no escribir archivos?** En Harusaka Studio, «Widgets» > «Crear
 > widget» hace lo mismo con clics, y también prepara el archivo para compartir.
+> Su botón «Código e IA» enseña el archivo junto al dibujo y prepara las
+> instrucciones para pedírselo a tu IA.
 > Esta guía es para hacerlo a mano, con todo lo que admite el formato.
 
 ## 1. Crea la carpeta

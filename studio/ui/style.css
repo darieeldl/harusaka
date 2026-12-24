@@ -315,3 +315,47 @@ select.input { appearance: auto; }
 .share-way > div { flex: 1 1 auto; min-width: 0; }
 .share-way .btn { flex: none; }
 .share-text .note { overflow-wrap: anywhere; user-select: text; }
+
+/* El panel «Código e IA» (codigo.js), en el sitio de las opciones */
+.ed-state { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ed-state #ed-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ed-state .btn { flex: none; min-height: 24px; }
+#ed-code-open[aria-pressed="true"] { border-color: var(--accent); color: #fff; }
+.coding > .ed-side { display: none; }
+.ed-code { flex: 0 0 54%; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px; background: var(--card); }
+.ed-code[hidden] { display: none; }
+.code-tabs { flex: none; }
+.code-box { flex: 1 1 auto; min-height: 0; display: flex; border-radius: var(--r-control); border: 1px solid var(--line2); background: var(--side); overflow: hidden; }
+.code-box:focus-within { border-color: var(--accent); }
+.code-gutter { flex: 0 0 44px; overflow: hidden; padding: 10px 0; text-align: right; color: #7d7d86; border-right: 1px solid var(--line); }
+.code-gutter div div { padding-right: 10px; }
+.code-gutter .bad { background: #5a2f3c; color: #fff; }
+.code-area { position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.code-gutter, .code-text, #code-paint, .guide pre, .guide dt, .area.code { font: 13px/20px Consolas, monospace; }
+#code-paint, .code-text { margin: 0; padding: 10px 12px; white-space: pre; tab-size: 2; letter-spacing: 0; }
+#code-paint { position: absolute; left: 0; top: 0; pointer-events: none; color: #c9c9cf; }
+#code-paint .k { color: #8fc7ff; }
+#code-paint .s { color: #b9e0a5; }
+#code-paint .t { color: #ffb3d1; }
+#code-paint .n { color: #ffd08a; }
+.code-text { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; overflow: auto; background: transparent; color: transparent; caret-color: #fff; user-select: text; }
+.code-text::selection { background: rgba(255, 255, 255, 0.2); }
+.code-msg { flex: none; min-height: 20px; font-size: var(--small); color: var(--muted); line-height: 1.5; }
+.code-error { border: 0; padding: 0; background: none; color: var(--danger); font-size: var(--body); text-align: left; user-select: text; overflow-wrap: anywhere; }
+.code-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 8px 12px; display: flex; flex-direction: column; gap: 20px; }
+.code-page > * { flex: none; }
+.code-page p { margin: 0; line-height: 1.55; color: var(--soft); }
+.code-page h3 { margin: 0; font-size: var(--body); font-weight: 600; }
+.step { display: flex; gap: 12px; }
+.step-n { flex: none; width: 24px; height: 24px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-weight: 700; text-align: center; line-height: 24px; }
+.step-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding-top: 2px; }
+.step-body .btn { align-self: flex-start; }
+.area { font-family: inherit; font-size: var(--body); width: 100%; padding: 10px 12px; line-height: 1.5; resize: vertical; }
+#ai-reply { display: flex; flex-direction: column; gap: 10px; }
+#ai-reply .note.bad { color: var(--danger); user-select: text; overflow-wrap: anywhere; }
+.guide section { display: flex; flex-direction: column; gap: 8px; }
+.guide dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; line-height: 20px; color: var(--soft); }
+.guide dt { color: #8fc7ff; }
+.guide dd { margin: 0; overflow-wrap: anywhere; }
+.guide pre { margin: 0; padding: 10px 12px; border-radius: var(--r-control); background: var(--side); color: #b9e0a5; white-space: pre-wrap; user-select: text; }
+.guide > .btn { align-self: flex-start; }

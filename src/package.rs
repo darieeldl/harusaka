@@ -520,7 +520,7 @@ fn permissions_text(network: &[String]) -> String {
     )
 }
 
-fn message(
+pub fn message(
     text: &str,
     flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
 ) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
@@ -548,8 +548,23 @@ pub fn notify_resident() {
             return;
         }
     }
+    // Harusaka se queda en marcha: si heredara la salida de este proceso, quien
+    // la está leyendo (Studio) esperaría para siempre.
+    use std::os::windows::io::AsRawHandle;
+    unsafe {
+        let _ = SetHandleInformation(
+            HANDLE(std::io::stdout().as_raw_handle()),
+            HANDLE_FLAG_INHERIT.0,
+            HANDLE_FLAGS(0),
+        );
+    }
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).spawn();
+        use std::process::Stdio;
+        let _ = std::process::Command::new(exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
     }
 }
 
