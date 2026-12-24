@@ -24,11 +24,78 @@ pub struct Image {
     pub px: Vec<u32>,
 }
 
+/// La forma en que se recorta una imagen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    Square,
+    Rounded,
+    Circle,
+    Flower,
+    Hexagon,
+}
+
+/// Los nombres de las formas en el formato.
+pub const SHAPES: [(&str, Shape); 5] = [
+    ("square", Shape::Square),
+    ("rounded", Shape::Rounded),
+    ("circle", Shape::Circle),
+    ("flower", Shape::Flower),
+    ("hexagon", Shape::Hexagon),
+];
+
+/// Recorte: la imagen llena su caja y se corta con una forma.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crop {
+    pub shape: Shape,
+    /// Qué parte se ve cuando sobra imagen: de 0 (izquierda, arriba) a 1.
+    pub x: f32,
+    pub y: f32,
+    /// 1: lo justo para llenar la caja. Más, más cerca.
+    pub zoom: f32,
+    /// Radio de las esquinas de `Rounded`.
+    pub radius: f32,
+}
+
+impl Crop {
+    /// Si el punto (de 0 a `w`, de 0 a `h`) queda dentro de la forma.
+    fn holds(&self, px: f32, py: f32, w: f32, h: f32) -> bool {
+        // De −1 a 1, desde el centro; las formas son simétricas.
+        let (u, v) = ((px / w * 2.0 - 1.0).abs(), (py / h * 2.0 - 1.0).abs());
+        match self.shape {
+            Shape::Square => true,
+            Shape::Circle => u * u + v * v <= 1.0,
+            Shape::Hexagon => v <= 1.0 - u / 2.0,
+            // Cuatro pétalos redondos, como los del logo, y el centro lleno.
+            Shape::Flower => {
+                const AT: f32 = 0.42;
+                const R: f32 = 1.0 - AT;
+                (u <= AT && v <= AT) || (u - AT).powi(2) + (v - AT).powi(2) <= R * R
+            }
+            Shape::Rounded => {
+                let r = self.radius.min(w / 2.0).min(h / 2.0);
+                let dx = (r - px.min(w - px)).max(0.0);
+                let dy = (r - py.min(h - py)).max(0.0);
+                dx * dx + dy * dy <= r * r
+            }
+        }
+    }
+
+    /// Cuánto del píxel cae dentro (0–1), con 16 muestras: bordes suaves.
+    fn cover(&self, x: usize, y: usize, w: usize, h: usize) -> f32 {
+        const N: usize = 4;
+        let at = |i: usize, k: usize| i as f32 + (k as f32 + 0.5) / N as f32;
+        let inside = (0..N * N)
+            .filter(|k| self.holds(at(x, k % N), at(y, k / N), w as f32, h as f32))
+            .count();
+        inside as f32 / (N * N) as f32
+    }
+}
+
 /// Lee `path` y la reduce para que quepa en `max_w × max_h` píxeles sin
-/// deformarla.
-pub fn load(path: &Path, max_w: u32, max_h: u32) -> Result<Image, String> {
+/// deformarla o, con `crop`, para que los llene y se recorte.
+pub fn load(path: &Path, max_w: u32, max_h: u32, crop: Option<&Crop>) -> Result<Image, String> {
     let bytes = read(path)?;
-    decode(&bytes, max_w, max_h)
+    decode(&bytes, max_w, max_h, crop)
 }
 
 /// Comprueba que `path` es un PNG que Harusaka puede usar, sin decodificarlo
@@ -79,8 +146,8 @@ fn header(bytes: &[u8]) -> Result<png::Reader<std::io::Cursor<&[u8]>>, String> {
 }
 
 /// Decodifica un PNG y lo reduce (o amplía) para que quepa en
-/// `max_w × max_h` sin deformarlo.
-pub fn decode(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Image, String> {
+/// `max_w × max_h` sin deformarlo, o para que los llene (`crop`).
+pub fn decode(bytes: &[u8], max_w: u32, max_h: u32, crop: Option<&Crop>) -> Result<Image, String> {
     let mut r = header(bytes)?;
     let size = r
         .output_buffer_size()
@@ -121,16 +188,25 @@ pub fn decode(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Image, String> {
             a,
         ]
     };
-    let scale = (max_w.max(1) as f32 / sw as f32).min(max_h.max(1) as f32 / sh as f32);
-    let dw = ((sw as f32 * scale).round() as usize).clamp(1, max_w.max(1) as usize);
-    let dh = ((sh as f32 * scale).round() as usize).clamp(1, max_h.max(1) as usize);
-    let xs = spans(sw, dw);
-    let ys = spans(sh, dh);
+    let (bw, bh) = (max_w.max(1) as usize, max_h.max(1) as usize);
+    let (dw, dh, xs, ys) = match crop {
+        None => {
+            let scale = (bw as f32 / sw as f32).min(bh as f32 / sh as f32);
+            let dw = ((sw as f32 * scale).round() as usize).clamp(1, bw);
+            let dh = ((sh as f32 * scale).round() as usize).clamp(1, bh);
+            (dw, dh, spans(sw, dw), spans(sh, dh))
+        }
+        Some(c) => {
+            // Píxeles de origen por cada uno de destino.
+            let step = (sw as f32 / bw as f32).min(sh as f32 / bh as f32) / c.zoom.max(1.0);
+            (bw, bh, window(sw, bw, step, c.x), window(sh, bh, step, c.y))
+        }
+    };
     // Fila a fila: primero se suman las filas de origen de cada fila de
     // destino y después las columnas. Memoria: una fila, no la imagen.
     let mut row = vec![[0f32; 4]; sw];
     let mut px = Vec::with_capacity(dw * dh);
-    for yspan in &ys {
+    for (dy, yspan) in ys.iter().enumerate() {
         row.iter_mut().for_each(|c| *c = [0.0; 4]);
         for &(sy, wy) in yspan {
             for (x, c) in row.iter_mut().enumerate() {
@@ -140,12 +216,16 @@ pub fn decode(bytes: &[u8], max_w: u32, max_h: u32) -> Result<Image, String> {
                 }
             }
         }
-        for xspan in &xs {
+        for (dx, xspan) in xs.iter().enumerate() {
             let mut c = [0f32; 4];
             for &(sx, wx) in xspan {
                 for k in 0..4 {
                     c[k] += row[sx][k] * wx;
                 }
+            }
+            if let Some(crop) = crop {
+                let k = crop.cover(dx, dy, dw, dh);
+                c.iter_mut().for_each(|v| *v *= k);
             }
             px.push(pack(c));
         }
@@ -168,6 +248,31 @@ fn spans(src: usize, dst: usize) -> Vec<Vec<(usize, f32)>> {
                 }
                 s += 1;
             }
+            v
+        })
+        .collect()
+}
+
+/// Como [`spans`], pero solo con una parte del origen: la que empieza en `at`
+/// (0–1 de lo que sobra) con `step` píxeles por cada uno de destino. Al
+/// ampliar, mezcla los vecinos en vez de repetir píxeles.
+fn window(src: usize, dst: usize, step: f32, at: f32) -> Vec<Vec<(usize, f32)>> {
+    let from = (src as f32 - dst as f32 * step).max(0.0) * at.clamp(0.0, 1.0);
+    let half = step.max(1.0) / 2.0;
+    (0..dst)
+        .map(|d| {
+            let mid = from + (d as f32 + 0.5) * step;
+            let a = (mid - half).max(0.0);
+            let b = (mid + half).min(src as f32);
+            let mut v: Vec<(usize, f32)> = (a as usize..src)
+                .map(|s| (s, b.min(s as f32 + 1.0) - a.max(s as f32)))
+                .take_while(|&(_, cover)| cover > 0.0)
+                .collect();
+            if v.is_empty() {
+                v.push((src - 1, 1.0));
+            }
+            let sum: f32 = v.iter().map(|p| p.1).sum();
+            v.iter_mut().for_each(|p| p.1 /= sum);
             v
         })
         .collect()
@@ -289,11 +394,11 @@ mod tests {
     #[test]
     fn decodes_and_fits() {
         // Rojo opaco de 64 × 32 en una caja de 16 × 16: 16 × 8, sin deformar.
-        let img = decode(&png(64, 32, |_, _| [255, 0, 0, 255]), 16, 16).unwrap();
+        let img = decode(&png(64, 32, |_, _| [255, 0, 0, 255]), 16, 16, None).unwrap();
         assert_eq!((img.w, img.h), (16, 8));
         assert!(img.px.iter().all(|&p| p == 0xFFFF_0000));
         // Ampliar también vale (2 × 2 en una caja de 8).
-        let img = decode(&png(2, 2, |_, _| [0, 0, 255, 255]), 8, 8).unwrap();
+        let img = decode(&png(2, 2, |_, _| [0, 0, 255, 255]), 8, 8, None).unwrap();
         assert_eq!((img.w, img.h), (8, 8));
         assert!(img.px.iter().all(|&p| p == 0xFF00_00FF));
     }
@@ -303,7 +408,7 @@ mod tests {
         // Mitad blanco opaco, mitad transparente con color negro: al reducir
         // a 1 píxel queda blanco al 50 %, no gris.
         let bytes = png(2, 1, |x, _| if x == 0 { [255; 4] } else { [0, 0, 0, 0] });
-        let img = decode(&bytes, 1, 1).unwrap();
+        let img = decode(&bytes, 1, 1, None).unwrap();
         let p = img.px[0];
         let a = p >> 24;
         assert!((127..=128).contains(&a), "{p:08x}");
@@ -311,10 +416,61 @@ mod tests {
     }
 
     #[test]
+    fn crops_to_a_shape() {
+        // Izquierda roja, derecha azul, el doble de ancha que alta.
+        let bytes = png(80, 40, |x, _| {
+            if x < 40 {
+                [255, 0, 0, 255]
+            } else {
+                [0, 0, 255, 255]
+            }
+        });
+        let crop = |shape, x, zoom| Crop {
+            shape,
+            x,
+            y: 0.5,
+            zoom,
+            radius: 6.0,
+        };
+        let cut = |c: Crop| decode(&bytes, 20, 20, Some(&c)).unwrap();
+        // Llena la caja: solo se ve un lado, el que se pide.
+        let left = cut(crop(Shape::Square, 0.0, 1.0));
+        assert_eq!((left.w, left.h), (20, 20));
+        assert!(left.px.iter().all(|&p| p == 0xFFFF_0000));
+        let right = cut(crop(Shape::Square, 1.0, 4.0));
+        assert!(right.px.iter().all(|&p| p == 0xFF00_00FF));
+        // El centro siempre se ve; las esquinas, solo en el cuadrado.
+        for (_, shape) in SHAPES {
+            let img = cut(crop(shape, 0.0, 1.0));
+            assert_eq!(img.px[10 * 20 + 10], 0xFFFF_0000, "{shape:?}");
+            let corner = img.px[0] >> 24;
+            assert_eq!(corner == 255, shape == Shape::Square, "{shape:?}");
+            // Simétrica, y con los colores sin pasarse de su alfa.
+            for y in 0..20 {
+                for x in 0..20 {
+                    let p = img.px[y * 20 + x];
+                    assert_eq!(p, img.px[y * 20 + 19 - x], "{shape:?}");
+                    assert_eq!(p, img.px[(19 - y) * 20 + x], "{shape:?}");
+                    assert!((p >> 16) & 0xFF <= p >> 24);
+                }
+            }
+        }
+        // Una imagen de un píxel, muy ampliada, no falla.
+        let dot = png(1, 1, |_, _| [0, 255, 0, 255]);
+        let c = crop(Shape::Square, 1.0, 4.0);
+        let img = decode(&dot, 9, 33, Some(&c)).unwrap();
+        assert!(img.px.iter().all(|&p| p == 0xFF00_FF00));
+    }
+
+    #[test]
     fn rejects_bad_images() {
-        assert!(decode(b"no es un png", 8, 8).unwrap_err().contains("PNG"));
+        assert!(
+            decode(b"no es un png", 8, 8, None)
+                .unwrap_err()
+                .contains("PNG")
+        );
         let big = png(MAX_SIDE + 1, 1, |_, _| [0; 4]);
-        assert!(decode(&big, 8, 8).unwrap_err().contains("como mucho"));
+        assert!(decode(&big, 8, 8, None).unwrap_err().contains("como mucho"));
         let dir = std::env::temp_dir().join(format!("harusaka-img-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(

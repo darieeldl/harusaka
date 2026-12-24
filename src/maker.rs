@@ -229,8 +229,8 @@ fn fill(view: &mut View, gfx: &Gfx, widget: &Widget, s: &Sample, dir: &Path) -> 
                 );
                 view.set_calendar(i, Some((y, m, d)));
             }
-            Node::Image { src, w, h } => {
-                view.set_image(gfx, i, asset(src).as_deref(), *w, *h);
+            Node::Image { src, w, h, crop } => {
+                view.set_image(gfx, i, asset(src).as_deref(), (*w, *h), *crop);
             }
             Node::Button { icon, size, .. } => {
                 view.set_icon(gfx, i, asset(icon).as_deref(), *size);

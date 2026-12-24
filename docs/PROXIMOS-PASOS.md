@@ -4,6 +4,11 @@
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión publicada:** 0.17.0 («Crear widgets», 23-12-2026; PR #69, y #18 en el catálogo).
 - **La anterior:** 0.16.0 («Inglés y español», 23-12-2026): los dos idiomas, Studio con una sola página de widgets y el Reloj mundial de cuatro ciudades.
+- **En curso, la 0.18.0** (rama `version-0.18`, pedida por el usuario el 23-12-2026), una cosa cada vez:
+  1. **Recortar imágenes, hecho:** `crop` en `image` (recta, redondeada, círculo, flor de cuatro pétalos y hexágono), con proporción, acercar y mover. El recorte se hace una vez, al leer el PNG: no cuesta nada al repintar. Falta medir la versión entera antes de publicarla.
+  2. **El mejiro, compañero en Studio:** tres maquetas para que elija el usuario (en el menú lateral, posado sobre el widget que se edita, o en la esquina del editor con consejos). Solo en Studio, nunca en el residente.
+  3. **Recorrer con la rueda** lo que no cabe en un widget: las notas largas y un contenedor nuevo. La rueda llega a la ventana que está bajo el ratón sin activarla; solo se repinta al girarla.
+  4. **Pulir:** textos sin centrar e incoherencias entre pantallas.
 - **La 0.17.0: crear widgets, que sea fácil** (23-12-2026). **Publicada.** El catálogo rechaza desde entonces archivos de fuentes en `assets/`. Hasta ahora había que escribir JSON a mano en `%APPDATA%`, y compartir pedía capturar, recortar y comprimir. En Studio, «Widgets» > «Crear widget»: se empieza en blanco o desde uno de siete, y se edita. Elegido por el usuario con maquetas: el widget en el centro, que se toca directamente (B), con las piezas a la izquierda y las opciones de la elegida a la derecha (A). Lo demás lo dejó a criterio de Claude. Decisiones técnicas:
   - **Se edita el propio `widget.json`**, sin formato intermedio (`studio/ui/crear.js`): lo que el editor no conoce se conserva. Los datos, ajustes y permisos se crean al usarlos y se quitan cuando nada los usa.
   - **Dibuja el motor**, no la página: lo que se ve es lo que saldrá en el escritorio. Un proceso hijo (`src/maker.rs`) devuelve la imagen y dónde quedó cada pieza. El residente no cambia.

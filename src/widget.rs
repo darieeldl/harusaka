@@ -4,6 +4,7 @@
 //! La carga valida todo de una vez y resuelve las plantillas `{{fuente.campo}}`
 //! a índices, de modo que en ejecución no se busca nada por nombre.
 
+use crate::image::{Crop, SHAPES};
 use std::path::Path;
 
 use serde_json::Value;
@@ -292,6 +293,51 @@ pub enum Style {
     Caption,
 }
 
+/// Radio de las esquinas de un recorte `rounded` y lo más que se acerca.
+const DEFAULT_CROP_RADIUS: f64 = 12.0;
+const MAX_CROP_RADIUS: f64 = 128.0;
+const MAX_CROP_ZOOM: f64 = 4.0;
+
+/// El recorte de una `image`: `{ "shape": "circle", "x": 50, "y": 50, "zoom": 1 }`.
+fn parse_crop(v: &Value) -> Result<Crop, String> {
+    let name = v.get("shape").and_then(Value::as_str).ok_or_else(|| {
+        crate::tr!(
+            "it needs \"shape\" (e.g. \"circle\")",
+            "necesita \"shape\" (p. ej. \"circle\")"
+        )
+    })?;
+    let shape = SHAPES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, s)| *s)
+        .ok_or_else(|| {
+            crate::tr!(
+                "unknown shape \"{name}\": {NEWER_EN}",
+                "forma \"{name}\" desconocida: {NEWER}"
+            )
+        })?;
+    let num = |k: &str, min: f64, max: f64, default: f64| match v.get(k) {
+        None => Ok(default as f32),
+        Some(n) => n
+            .as_f64()
+            .filter(|n| (min..=max).contains(n))
+            .map(|n| n as f32)
+            .ok_or_else(|| {
+                crate::tr!(
+                    "\"{k}\" must be a number from {min} to {max}",
+                    "\"{k}\" debe ser un número de {min} a {max}"
+                )
+            }),
+    };
+    Ok(Crop {
+        shape,
+        x: num("x", 0.0, 100.0, 50.0)? / 100.0,
+        y: num("y", 0.0, 100.0, 50.0)? / 100.0,
+        zoom: num("zoom", 1.0, MAX_CROP_ZOOM, 1.0)?,
+        radius: num("radius", 0.0, MAX_CROP_RADIUS, DEFAULT_CROP_RADIUS)?,
+    })
+}
+
 /// Dónde va una pieza en un eje de `free`: pegada a un margen, centrada, o a
 /// una distancia fija del borde izquierdo o de arriba, en px lógicos.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -471,6 +517,8 @@ pub enum Node {
         src: Vec<Seg>,
         w: f32,
         h: f32,
+        /// Llena la caja y se recorta con una forma.
+        crop: Option<Crop>,
     },
     /// Botón redondo de `size` DIP con un icono de `assets/` (como el `src`
     /// de `image`). `src` es la fuente `media` a la que manda.
@@ -1911,7 +1959,16 @@ fn build(
             let (w, h) = (side("w")?, side("h")?);
             paints[idx] = parse_paint(color, None, sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
-            Node::Image { src: tpl, w, h }
+            let crop = match v.get("crop") {
+                None => None,
+                Some(c) => Some(parse_crop(c).map_err(|e| format!("{path}: \"crop\": {e}"))?),
+            };
+            Node::Image {
+                src: tpl,
+                w,
+                h,
+                crop,
+            }
         }
         "button" => {
             let icon = parse_asset(v, ty, "icon", sources, ctx.settings)
@@ -2304,6 +2361,7 @@ fn parse_template(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::Shape;
 
     #[test]
     fn loads_clock_example() {
@@ -2807,9 +2865,31 @@ mod tests {
             r#"{"type":"row","children":[{"type":"image","src":"assets/{{sys.cpu}}.png","w":48,"h":32,"color":"accent"}]}"#,
         ))
         .unwrap();
-        assert!(matches!(&w.nodes[1], Node::Image { src, w: 48.0, h: 32.0 } if src.len() == 3));
+        assert!(
+            matches!(&w.nodes[1], Node::Image { src, w: 48.0, h: 32.0, crop: None } if src.len() == 3)
+        );
         assert_eq!(w.paints[1].base, Ink::Accent);
+        let w = load(&with_ui(
+            r#"{"type":"image","src":"assets/a.png","w":48,"h":48,"crop":{"shape":"circle","x":0,"zoom":2}}"#,
+        ))
+        .unwrap();
+        let Node::Image { crop: Some(c), .. } = &w.nodes[0] else {
+            panic!()
+        };
+        assert_eq!((c.shape, c.x, c.y, c.zoom), (Shape::Circle, 0.0, 0.5, 2.0));
         let bad = [
+            (
+                r#"{"type":"image","src":"assets/a.png","w":8,"h":8,"crop":{}}"#,
+                "shape",
+            ),
+            (
+                r#"{"type":"image","src":"assets/a.png","w":8,"h":8,"crop":{"shape":"nube"}}"#,
+                "nube",
+            ),
+            (
+                r#"{"type":"image","src":"assets/a.png","w":8,"h":8,"crop":{"shape":"circle","zoom":9}}"#,
+                "zoom",
+            ),
             (r#"{"type":"image","w":8,"h":8}"#, "src"),
             (r#"{"type":"image","src":"sol.png","w":8,"h":8}"#, "assets/"),
             (

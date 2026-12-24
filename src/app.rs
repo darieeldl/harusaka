@@ -910,13 +910,13 @@ impl App {
                         ch = win.view.set_calendar(i, date);
                     }
                 }
-                Node::Image { src, w, h } => {
+                Node::Image { src, w, h, crop } => {
                     if full || tpl_touched(src) {
                         fill(buf, src);
                         // Una ruta que no cumple las reglas (p. ej. un campo
                         // de internet con «..») no se lee: hueco vacío.
                         let file = crate::widget::valid_asset(buf).then(|| dir.join(&*buf));
-                        ch = win.view.set_image(gfx, i, file.as_deref(), *w, *h);
+                        ch = win.view.set_image(gfx, i, file.as_deref(), (*w, *h), *crop);
                     }
                 }
                 Node::Button {

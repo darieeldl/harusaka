@@ -301,6 +301,15 @@ avisa de que el componente es desconocido y pide actualizar Harusaka).
   imagen de ese color y solo cuenta su forma (su alfa). Así un icono blanco
   sobre transparente toma el color de Harusaka del usuario o el de un aviso.
   Sin `color`, la imagen sale con sus colores.
+- `crop` (opcional, desde Harusaka 0.18.0; un motor anterior lo ignora y enseña
+  la imagen entera): la imagen llena la caja y se recorta.
+  `{ "shape": "circle", "x": 50, "y": 30, "zoom": 1.5 }`
+  - `shape` (obligatorio): `square`, `rounded`, `circle`, `flower` o `hexagon`. En
+    una caja que no es cuadrada, las tres últimas se estiran.
+  - `x` e `y` (0–100, 50 si faltan): qué parte se ve cuando sobra imagen; 0 es la
+    izquierda o arriba.
+  - `zoom` (1–4, 1 si falta): 1 es lo justo para llenar la caja.
+  - `radius` (0–128 px lógicos, 12 si falta): las esquinas de `rounded`.
 - Dentro de un `row`, se centra en vertical, como un anillo.
 - PNG de hasta 1 MB y 512 × 512 píxeles. Cuentan para el límite de `assets/`
   (§7).

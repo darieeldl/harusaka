@@ -361,6 +361,7 @@ async function importImage(file) {
   const r = await call("imagen/" + name, blob);
   if (!r.ok) throw new Error(r.error);
   const side = (n) => Math.max(8, Math.round(96 * n / Math.max(bmp.width, bmp.height)));
+  natural.set("assets/" + name, bmp.width / bmp.height);
   return { src: "assets/" + name, w: side(bmp.width), h: side(bmp.height) };
 }
 
@@ -1186,9 +1187,10 @@ const OPTIONS = {
     return [
       el("button", { class: "btn", text: tr("Change image…", "Cambiar imagen…"), onclick: async () => {
         const img = await pickImage();
-        if (img && pathOf(n) != null) change(() => { const k = Math.max(n.w, n.h) / Math.max(img.w, img.h); Object.assign(n, { src: img.src, w: clampSide(img.w * k), h: clampSide(img.h * k) }); });
+        if (img && pathOf(n) != null) change(() => { const k = Math.max(n.w, n.h) / Math.max(img.w, img.h); if (n.crop) { n.src = img.src; delete n.crop.x; delete n.crop.y; delete n.crop.zoom; } else Object.assign(n, { src: img.src, w: clampSide(img.w * k), h: clampSide(img.h * k) }); });
       } }),
       sizeSlider(n),
+      ...cropFields(n),
       colorField(n, { title: tr("Its own colors", "Sus colores"), normal: "conic-gradient(#f26d6d, #f2c66d, #6ddb8f, #6dc8f2, #a98cf2, #f26d6d)" }),
     ];
   },
@@ -1213,6 +1215,49 @@ const OPTIONS = {
 };
 // Las fuentes del formato (docs/hwidget-v1.md, `font`), cada una escrita con su
 // letra. Son de Windows: la página también las tiene.
+// --- Recortar una imagen ---
+
+// Ancho entre alto de cada imagen, para volver a su forma de siempre.
+const natural = new Map();
+const setBox = (n, side, ratio) => Object.assign(n, { w: clampSide(ratio >= 1 ? side : side * ratio), h: clampSide(ratio >= 1 ? side / ratio : side) });
+const SHAPES = [
+  [null, tr("Whole", "Entera"), "M3 6h18v12H3z"],
+  ["square", tr("Square", "Recta"), "M5 5h14v14H5z"],
+  ["rounded", tr("Rounded", "Redondeada"), "M9 5h6a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z"],
+  ["circle", tr("Circle", "Círculo"), "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z"],
+  ["flower", tr("Flower", "Flor"), "M12 6.2a4.300 4.300 0 1 1 5.800 5.800a4.300 4.300 0 1 1-5.800 5.800a4.300 4.300 0 1 1-5.800-5.800a4.300 4.300 0 1 1 5.800-5.800z"],
+  ["hexagon", tr("Hexagon", "Hexágono"), "M12 3.500l7.500 4.250v8.500L12 20.500l-7.500-4.250v-8.500z"],
+];
+const RATIOS = [[1, "1:1"], [4 / 3, "4:3"], [16 / 9, "16:9"], [3 / 4, "3:4"]];
+
+function cropFields(n) {
+  const c = n.crop, side = Math.max(n.w, n.h);
+  const pick = (shape) => change(() => {
+    if (!shape) {
+      delete n.crop;
+      if (natural.has(n.src)) setBox(n, side, natural.get(n.src));
+      return;
+    }
+    if (!c) natural.set(n.src, natural.get(n.src) ?? n.w / n.h);
+    const straight = (s) => s === "square" || s === "rounded";
+    // El círculo, la flor y el hexágono no se estiran.
+    if (!c || !straight(shape)) setBox(n, side, 1);
+    n.crop = { ...c, shape };
+    if (shape !== "rounded") delete n.crop.radius;
+  });
+  const set = (k, normal) => (v) => change(() => { if (v === normal) delete n.crop[k]; else n.crop[k] = v; }, "crop." + k);
+  const now = RATIOS.find(([r]) => Math.abs(n.w / n.h - r) < 0.03)?.[0];
+  return [
+    field(tr("Shape", "Forma"), el("div", { class: "fonts shapes", role: "group", "aria-label": tr("Shape", "Forma") },
+      ...SHAPES.map(([id, t, d]) => el("button", { "aria-pressed": (c?.shape ?? null) === id ? "true" : "false", onclick: () => pick(id) }, icon([d]), el("span", { text: t }))))),
+    c && (c.shape === "square" || c.shape === "rounded") ? segmented(tr("Proportions", "Proporción"), RATIOS, now, (r) => change(() => { setBox(n, side, r); })) : null,
+    c?.shape === "rounded" ? slider(tr("Corners", "Esquinas"), c.radius ?? 12, 0, 64, 1, set("radius", 12)) : null,
+    c ? slider(tr("Zoom", "Acercar"), Math.round((c.zoom ?? 1) * 100), 100, 400, 5, (v) => set("zoom", 1)(v / 100), " %") : null,
+    c ? slider(tr("Left · right", "Izquierda · derecha"), c.x ?? 50, 0, 100, 1, set("x", 50)) : null,
+    c ? slider(tr("Up · down", "Arriba · abajo"), c.y ?? 50, 0, 100, 1, set("y", 50)) : null,
+  ];
+}
+
 const FONTS = [
   [null, "Normal", "Segoe UI Variable Text"], ["bahnschrift", "Bahnschrift", "Bahnschrift"], ["palatino", "Palatino", "Palatino Linotype"],
   ["consolas", "Consolas", "Consolas"], ["ink-free", "Ink Free", "Ink Free"], ["segoe-script", "Segoe Script", "Segoe Script"],

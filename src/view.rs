@@ -36,7 +36,7 @@ use windows_numerics::Vector2;
 
 use crate::backdrop::{self, Backdrop};
 use crate::desk::Face;
-use crate::image::Image;
+use crate::image::{Crop, Image};
 use crate::widget::{Ink, Node, Pos, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
@@ -747,7 +747,7 @@ pub struct View {
     /// Imagen de cada nodo `image`, ya al tamaño final, y de qué archivo y a
     /// qué tamaño se leyó (para no leerla otra vez si no cambia).
     images: Vec<Option<Image>>,
-    image_keys: Vec<Option<(PathBuf, u32, u32)>>,
+    image_keys: Vec<Option<ImageKey>>,
     /// Mes de cada nodo `calendar`, o `None` si aún no hay fecha.
     cals: Vec<Option<Month>>,
     /// Últimos valores de cada `sparkline`, del más antiguo al más nuevo.
@@ -759,6 +759,9 @@ pub struct View {
     /// Botón que se está pulsando y dónde empezó el clic.
     pressed: Option<(usize, i32, i32)>,
 }
+
+/// De dónde sale una imagen ya leída: archivo, caja en píxeles y recorte.
+type ImageKey = (PathBuf, u32, u32, Option<Crop>);
 
 /// Lo que dibuja un `calendar`: el mes, el día de hoy y la semana del
 /// formato regional.
@@ -1092,15 +1095,19 @@ impl View {
         gfx: &Gfx,
         node: usize,
         file: Option<&Path>,
-        w: f32,
-        h: f32,
+        (w, h): (f32, f32),
+        crop: Option<Crop>,
     ) -> bool {
         let (bw, bh) = (gfx.px(w).round() as u32, gfx.px(h).round() as u32);
-        let key = file.map(|f| (f.to_path_buf(), bw, bh));
+        let crop = crop.map(|c| Crop {
+            radius: gfx.px(c.radius),
+            ..c
+        });
+        let key = file.map(|f| (f.to_path_buf(), bw, bh, crop));
         if self.image_keys[node] == key {
             return false;
         }
-        self.images[node] = file.and_then(|f| crate::image::load(f, bw, bh).ok());
+        self.images[node] = file.and_then(|f| crate::image::load(f, bw, bh, crop.as_ref()).ok());
         self.image_keys[node] = key;
         true
     }
@@ -1133,7 +1140,7 @@ impl View {
     /// [`Self::set_image`]).
     pub fn set_icon(&mut self, gfx: &Gfx, node: usize, file: Option<&Path>, size: f32) -> bool {
         let side = size * BUTTON_ICON;
-        self.set_image(gfx, node, file, side, side)
+        self.set_image(gfx, node, file, (side, side), None)
     }
 
     /// Cambia si un `button` se puede pulsar. Devuelve `true` si cambió.
