@@ -38,7 +38,7 @@ static DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 /// Dos bastan: el que se ve y el que llega.
 const KEEP: usize = 2;
 
-fn workshop() -> Result<PathBuf, String> {
+pub fn workshop() -> Result<PathBuf, String> {
     std::env::var_os("LOCALAPPDATA")
         .map(|d| {
             PathBuf::from(d)
@@ -93,13 +93,13 @@ static LOOKS: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
 const MAX_LOOKS: usize = 64;
 
 /// El widget de `dir` con el panel que tiene esa copia: `"light"` (cristal
-/// claro), un color, `"RRGGBB"`, o un degradado, `"RRGGBB-RRGGBB-abajo"`. La
-/// vista previa es del panel oscuro.
+/// claro), `"dark"`, un color, `"RRGGBB"`, o un degradado,
+/// `"RRGGBB-RRGGBB-abajo"`. La vista previa es del panel oscuro.
 pub fn look(dir: &Path, panel: &str, accent: Option<&str>) -> Option<Vec<u8>> {
     let mut opts = json!({ "scale": 1.5, "accent": accent });
     if panel == "light" {
         opts["light"] = json!(true);
-    } else {
+    } else if panel != "dark" {
         let mut parts = panel.splitn(3, '-');
         opts["panel"] = json!(format!("#{}", parts.next()?));
         if let (Some(to), Some(toward)) = (parts.next(), parts.next()) {
@@ -322,9 +322,18 @@ fn with_copy<T>(
     res
 }
 
-/// `harusaka.exe <flag> <carpeta> <opciones>`: una línea de JSON y, si
-/// dibuja, el PNG detrás.
 fn engine(flag: &str, dir: &Path, opts: &Value) -> Result<(Value, Vec<u8>), String> {
+    engine_with(flag, dir, opts, None)
+}
+
+/// `harusaka.exe <flag> <carpeta> <opciones> [archivo]`: una línea de JSON y,
+/// si dibuja, la imagen detrás.
+pub fn engine_with(
+    flag: &str,
+    dir: &Path,
+    opts: &Value,
+    file: Option<&str>,
+) -> Result<(Value, Vec<u8>), String> {
     let exe = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("harusaka.exe");
@@ -332,6 +341,7 @@ fn engine(flag: &str, dir: &Path, opts: &Value) -> Result<(Value, Vec<u8>), Stri
         .arg(flag)
         .arg(dir)
         .arg(opts.to_string())
+        .args(file)
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| format!("{}: {e}", exe.display()))?;

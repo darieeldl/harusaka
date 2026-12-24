@@ -7,6 +7,7 @@
 <script src="app.js" defer></script>
 <script src="crear.js" defer></script>
 <script src="codigo.js" defer></script>
+<script src="escritorios.js" defer></script>
 <script src="mejiro.js" defer></script>
 </head>
 <body>
@@ -96,6 +97,8 @@
           <span class="switch"><input type="checkbox" id="lock"><span class="sr" data-es="Bloquear posición">Lock position</span><span class="track"></span></span>
           <span aria-hidden="true" data-es="Bloquear posición">Lock position</span>
         </label>
+        <button class="btn" id="desk-open" title="See a desktop someone shared with you" data-es-title="Ver un escritorio que te han compartido" data-es="Abrir uno…">Open one…</button>
+        <button class="btn" id="desk-share" data-es="Compartir">Share</button>
         <a class="btn primary" href="#widgets" id="add-widget">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
           <span data-es="Añadir widget">Add widget</span>
@@ -109,6 +112,7 @@
         </div>
         <button class="btn" id="hello-ok" data-es="Entendido">Got it</button>
       </section>
+      <div class="desk-news" id="desk-news" role="status" hidden></div>
       <div class="mis" id="mis-body">
         <section class="desk-wrap" aria-label="Desktop view" data-es-aria-label="Vista del escritorio">
           <div class="hint" id="desk-hint" data-es="Haz clic en un widget para ajustarlo. Arrástralo para moverlo.">Click a widget to adjust it. Drag it to move it.</div>
@@ -117,6 +121,7 @@
         </section>
         <aside class="panel" id="panel" aria-label="Widget settings" data-es-aria-label="Ajustes del widget"></aside>
       </div>
+      <section class="desks" id="desks" aria-label="Your desktops" data-es-aria-label="Tus escritorios" hidden></section>
       <div class="empty" id="mis-empty" hidden></div>
     </section>
 
@@ -216,6 +221,7 @@
 </section>
 
 <!-- Confirmación -->
+<div class="modal-back" id="sheet" hidden></div>
 <div class="modal-back" id="modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <h2 id="modal-title"></h2>

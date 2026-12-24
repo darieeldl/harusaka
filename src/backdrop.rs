@@ -322,6 +322,28 @@ fn query() -> Option<Wallpaper> {
     }
 }
 
+/// El fondo del monitor principal en pequeño y sin desenfocar, BGRA opaco, con
+/// su ancho y su alto. Con un fondo animado, la última captura (que sí lo
+/// está). Solo para los procesos hijo de `share`. Pide COM en marcha.
+pub fn small(w: u32) -> Option<(Vec<u8>, u32, u32)> {
+    if live_wallpaper() {
+        let b = load_capture(system_scale())?;
+        return Some((b.px, b.w, b.h));
+    }
+    let wp = query()?;
+    let (mw, mh) = (
+        (wp.monitor.right - wp.monitor.left) as u32,
+        (wp.monitor.bottom - wp.monitor.top) as u32,
+    );
+    let h = (w * mh / mw.max(1)).clamp(1, MAX_SIDE);
+    Some((decode(&wp, (mw, mh), (w, h)).ok()?, w, h))
+}
+
+/// La escala del sistema, para un proceso hijo.
+fn system_scale() -> f32 {
+    unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0 }
+}
+
 impl Backdrop {
     /// Decodifica, reduce y desenfoca el fondo. `scale` son los ppp / 96.
     fn build(wallpaper: Wallpaper, scale: f32) -> Option<Self> {
@@ -584,7 +606,7 @@ fn blur_line(src: &[u8], dst: &mut [u8], start: usize, step: usize, n: usize, r:
 
 /// Hay una ventana de otro proceso dentro de la del escritorio: un fondo
 /// animado.
-fn live_wallpaper() -> bool {
+pub fn live_wallpaper() -> bool {
     unsafe {
         let Ok(progman) = FindWindowW(w!("Progman"), None) else {
             return false;

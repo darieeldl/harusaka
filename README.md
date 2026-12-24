@@ -56,6 +56,11 @@ You need Windows 11 (64-bit).
 - **Harusaka Studio** (in the Start menu or from the tray icon): your widgets
   on a miniature of your desktop, a gallery to add more, and the settings, such
   as the language or starting with Windows.
+- **Several desktops:** keep more than one arrangement and switch between them
+  in Studio. **Share** puts yours in a `.hdesk` file: the widgets, their places
+  and colors, and your wallpaper only if you choose. It never includes your
+  notes, your city or your files. Whoever opens it sees it first, and their own
+  desktop is saved.
 - **Install a widget:** double-click a `.hwidget` file, or choose “Install
   widget…” from the tray icon.
 
@@ -80,6 +85,7 @@ only connect to the domains it declares.
   and if something is wrong it tells you the line and column.
 - Share it in the [widget catalog](https://github.com/darieeldl/harusaka-widgets),
   and anyone can install it from Studio.
+- Shared desktops: [docs/hdesk-v1.md](docs/hdesk-v1.md) (in Spanish).
 - The format, version 1: [docs/hwidget-v1.md](docs/hwidget-v1.md) (in Spanish
   for now). It’s stable: future versions of Harusaka will keep reading format 1
   widgets.

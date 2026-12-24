@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 
 #[path = "../../src/catalog.rs"]
 mod catalog;
+mod desks;
 mod explore;
 #[path = "../../src/lang.rs"]
 mod lang;
@@ -90,6 +91,8 @@ const MAKER: &str = include_str!("../ui/crear.js");
 /// Su panel de código, instrucciones para una IA y guía.
 const CODE: &str = include_str!("../ui/codigo.js");
 const MEJIRO: &str = include_str!("../ui/mejiro.js");
+/// Los escritorios guardados y compartidos.
+const DESKS: &str = include_str!("../ui/escritorios.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 /// El mejiro, la mascota: las poses que usa la página, por su nombre.
@@ -163,6 +166,11 @@ fn focus_json(raw: &[u8]) -> Option<String> {
         return PAGES
             .contains(&page)
             .then(|| serde_json::json!({ "page": page }).to_string());
+    }
+    // Un escritorio compartido que se abrió con Harusaka.
+    if let Some(file) = v.get("desk").and_then(Value::as_str) {
+        let ok = file.len() <= 1024 && file.to_ascii_lowercase().ends_with(".hdesk");
+        return ok.then(|| serde_json::json!({ "desk": file }).to_string());
     }
     let widget = v.get("widget")?.as_str()?;
     let copy = v.get("copy")?.as_u64()?;
@@ -711,6 +719,26 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
         });
         return;
     }
+    let query = |k: &str| {
+        let q = req.uri().query()?;
+        q.split('&')
+            .find_map(|p| p.strip_prefix(k)?.strip_prefix('='))
+            .map(str::to_owned)
+    };
+    // Los escritorios compartidos (ver `desks`).
+    if let Some(what) = path.strip_prefix("/escritorios/") {
+        let what = what.to_owned();
+        let (panel, accent) = (query("panel"), query("accent").and_then(accent));
+        std::thread::spawn(move || {
+            responder.respond(response(desks::serve(
+                &what,
+                req.body(),
+                panel.as_deref(),
+                accent.as_deref(),
+            )));
+        });
+        return;
+    }
     if let Some(name) = path
         .strip_prefix("/plantilla/")
         .and_then(|p| p.strip_suffix(".png"))
@@ -726,15 +754,14 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
     // Una miniatura del escritorio con el panel claro o de color.
     if let (Some(folder), Some(panel)) = (
         path.strip_prefix("/preview/").and_then(percent_decode),
-        req.uri()
-            .query()
-            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("panel="))),
+        query("panel"),
     ) {
-        let panel = panel.to_owned();
+        // El de otro escritorio puede tener otro color.
+        let other = query("accent").and_then(accent);
         std::thread::spawn(move || {
             let (dir, color) = KNOWN.lock().map_or((None, None), |k| {
                 let dir = k.widgets.iter().find(|(f, _)| *f == folder);
-                (dir.map(|(_, p)| p.clone()), k.color.clone())
+                (dir.map(|(_, p)| p.clone()), other.or(k.color.clone()))
             });
             let png = dir
                 .and_then(|d| maker::look(&d, &panel, color.as_deref()))
@@ -745,6 +772,11 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
         return;
     }
     responder.respond(response(serve_now(path)));
+}
+
+/// Un color de la dirección, `RRGGBB`.
+fn accent(s: String) -> Option<String> {
+    (s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("#{s}"))
 }
 
 /// La página, marcada con el idioma en uso: `app.js` pone los textos.
@@ -768,6 +800,10 @@ fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
         "/codigo.js" => Some((
             "text/javascript; charset=utf-8",
             Cow::Borrowed(CODE.as_bytes()),
+        )),
+        "/escritorios.js" => Some((
+            "text/javascript; charset=utf-8",
+            Cow::Borrowed(DESKS.as_bytes()),
         )),
         "/mejiro.js" => Some((
             "text/javascript; charset=utf-8",

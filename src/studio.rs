@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::desk::Fade;
+use crate::desks;
 use crate::lang::Lang;
 use crate::search::Look;
 
@@ -131,6 +132,22 @@ pub enum Command {
     Animations(bool),
     /// El idioma de Harusaka (`"en"` o `"es"`).
     Language(Lang),
+    /// Guardar cómo está el escritorio como uno nuevo, y seguir en él.
+    DeskSave {
+        name: String,
+    },
+    /// Poner un escritorio guardado (ver `desks`).
+    DeskUse {
+        id: String,
+    },
+    DeskRename {
+        id: String,
+        name: String,
+    },
+    /// Borrar uno guardado, que no sea el que está puesto.
+    DeskRemove {
+        id: String,
+    },
 }
 
 pub fn parse_command(data: &[u8]) -> Option<Command> {
@@ -146,6 +163,8 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
         Some(a) => a.as_bool(),
     };
     let coord = |k: &str| i32::try_from(v.get(k)?.as_i64()?).ok();
+    let desk = || text("id").filter(|id| desks::valid_id(id));
+    let name = || desks::clean_name(v.get("name")?.as_str()?);
     Some(match v.get("cmd")?.as_str()? {
         "state" => Command::State,
         "set" => Command::Set {
@@ -208,6 +227,13 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
         "search-look" => Command::SearchLook(Look::parse(v.get("value")?.as_str()?)?),
         "animations" => Command::Animations(v.get("on")?.as_bool()?),
         "language" => Command::Language(Lang::parse(v.get("value")?.as_str()?)?),
+        "desk-save" => Command::DeskSave { name: name()? },
+        "desk-use" => Command::DeskUse { id: desk()? },
+        "desk-rename" => Command::DeskRename {
+            id: desk()?,
+            name: name()?,
+        },
+        "desk-remove" => Command::DeskRemove { id: desk()? },
         "same-opacity" => Command::SameOpacity {
             on: v.get("on")?.as_bool()?,
             copy: index("copy")?,
@@ -261,7 +287,16 @@ pub fn focus(widget: &str, copy: usize) -> Result<(), String> {
 /// Abre Studio en la página `page` («instalados»…), o lleva allí al que ya
 /// está abierto. Va por el mismo camino que [`focus`].
 pub fn open_page(page: &str) -> Result<(), String> {
-    let msg = serde_json::json!({ "page": page }).to_string();
+    open_with(serde_json::json!({ "page": page }).to_string())
+}
+
+/// Abre Studio con un escritorio compartido (`.hdesk`), para verlo antes de
+/// usarlo.
+pub fn open_desk(file: &std::path::Path) -> Result<(), String> {
+    open_with(serde_json::json!({ "desk": file }).to_string())
+}
+
+fn open_with(msg: String) -> Result<(), String> {
     if let Ok(studio) = unsafe { FindWindowW(STUDIO_CLASS, None) } {
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -334,6 +369,18 @@ mod tests {
             Some(Command::Animations(false))
         );
         assert_eq!(p(r#"{"cmd": "check-update"}"#), Some(Command::CheckUpdate));
+        assert_eq!(
+            p(r#"{"cmd": "desk-save", "name": " Noche "}"#),
+            Some(Command::DeskSave {
+                name: "Noche".into()
+            })
+        );
+        assert_eq!(p(r#"{"cmd": "desk-save", "name": " "}"#), None);
+        assert_eq!(
+            p(r#"{"cmd": "desk-use", "id": "19a2"}"#),
+            Some(Command::DeskUse { id: "19a2".into() })
+        );
+        assert_eq!(p(r#"{"cmd": "desk-remove", "id": "../x"}"#), None);
         assert_eq!(
             p(r#"{"cmd": "auto-update", "on": false}"#),
             Some(Command::AutoUpdate(false))

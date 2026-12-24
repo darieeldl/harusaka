@@ -5,11 +5,17 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión:** 0.19.0 (GIF y degradado en los widgets, y arreglos del mejiro, 24-12-2026). El catálogo no cambió.
 - **Estado al cerrar:** nada a medias. El usuario probó los GIF y el degradado antes de publicar.
 - **Rumbo decidido con el usuario (24-12-2026): creativos en el diseño, estrictos en el acceso al equipo.**
-  - **0.20.0, «Escritorios»** (en maqueta, sin programar): compartir el escritorio entero en un archivo y ponérselo con un clic. Lleva los widgets, su posición, fondos y colores, y el fondo de pantalla solo si se marca. Nunca lleva notas, ciudad ni accesos. El escritorio anterior se guarda. Solo clases 1 y 2, con las comprobaciones de un widget suelto; antes de aceptar se ven las webs a las que se conecta cada widget, y se puede quitar cualquiera. Con el fondo propio, los colores se adaptan a él.
+  - **0.20.0, «Escritorios»** (programada el 24-12-2026; formato en `docs/hdesk-v1.md`): compartir el escritorio entero en un archivo y ponérselo con un clic. Lleva los widgets, su posición, fondos y colores, y el fondo de pantalla solo si se marca. Nunca lleva notas, ciudad ni accesos. El escritorio anterior se guarda. Solo clases 1 y 2, con las comprobaciones de un widget suelto; antes de aceptar se ven las webs a las que se conecta cada widget, y se puede quitar cualquiera. Con el fondo propio, los colores se adaptan a él.
   - **0.21.0, «Tus accesos»:** los elige el usuario, nunca el widget; uno descargado llega con los huecos vacíos.
   - **Experimento «Lienzo»**, sin publicar: código del autor en una caja sin archivos, programas ni red, solo con lo que Harusaka le pasa. Antes de decidir nada, medir memoria y CPU con un solo widget. Choca con «sin scripts»: `CLAUDE.md` no se toca hasta entonces.
   - **La clase 4 no se abre:** la sustituiría «Lienzo». **La 3, si se pide,** solo para uso personal: al compartir viaja el diseño, nunca el script.
   - **Encima de las ventanas**, solo herramientas nuestras que se llaman con un atajo y se van solas. El buscador abre cosas y nada más.
+- **La 0.20.0: escritorios.** Decisiones técnicas:
+  - Los guardados están en `%APPDATA%\Harusaka\escritorios` (`src/desks.rs`), 12 como máximo. El puesto sigue siendo `escritorio.json`; su archivo se pone al día al cambiar a otro.
+  - Los widgets instalados y las notas son de todos los escritorios. Uno que solo usa otro escritorio no sale en el puesto; «Quitar de aquí» lo aparta sin desinstalarlo.
+  - El permiso de internet se da en la ventana de Studio, no en una de Windows. El motor comprueba igual la lista aceptada.
+  - Con un fondo animado (Wallpaper Engine) no se comparte ni se cambia el fondo: se perdería el suyo.
+  - **Sin probar en un equipo con fondo fijo:** cambiar el fondo de Windows al cambiar de escritorio. El del usuario es animado.
 - **Preguntas que el usuario no ha contestado** (hechas dos veces; recordárselas una vez, sin insistir):
   1. ¿Envió la solicitud de la firma a SignPath? `docs/FIRMA.md` dice que está pedida; más abajo consta solo como propuesta.
   2. ¿Quiere un mensaje corto y una lista de qué mirar para 5–10 probadores (alguno con portátil o dos pantallas)? Es lo recomendado antes de darlo a conocer a lo grande.

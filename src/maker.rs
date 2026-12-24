@@ -547,7 +547,7 @@ fn save(
 
 /// Hace el paquete del borrador `dir` en `file`, y lo comprueba como al
 /// instalarlo antes de darlo por bueno.
-fn export(dir: &Path, file: &Path) -> Result<(), String> {
+pub fn export(dir: &Path, file: &Path) -> Result<(), String> {
     use zip::write::SimpleFileOptions;
     library::read_widget(&dir.join("widget.json"))?;
     let json = read_json(dir)?;
@@ -567,7 +567,10 @@ fn export(dir: &Path, file: &Path) -> Result<(), String> {
     let bytes = zip.finish().map_err(|e| e.to_string())?.into_inner();
     // Primero, al lado: si algo falla, el archivo que hubiera no se toca.
     let part = file.with_extension("hwidget.tmp");
-    let check = std::env::temp_dir().join(format!("harusaka-export-{}", std::process::id()));
+    // Una por llamada: compartir un escritorio hace varios paquetes.
+    static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let turn = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let check = std::env::temp_dir().join(format!("harusaka-export-{}-{turn}", std::process::id()));
     let _ = std::fs::remove_dir_all(&check);
     let res = std::fs::write(&part, bytes)
         .map_err(|e| e.to_string())

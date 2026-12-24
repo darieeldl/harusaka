@@ -31,6 +31,7 @@ mod autostart;
 mod backdrop;
 mod catalog;
 mod desk;
+mod desks;
 mod icons;
 mod image;
 mod jsonpos;
@@ -45,6 +46,7 @@ mod place;
 mod sched;
 mod search;
 mod settings;
+mod share;
 mod studio;
 mod sys;
 mod time;
@@ -150,6 +152,19 @@ fn main() {
             .is_some_and(|e| e.eq_ignore_ascii_case("hwidget"));
         if is_package {
             return package::install_ui(Some(PathBuf::from(flag)), false);
+        }
+        // Un escritorio compartido se ve antes en Studio.
+        if share::is_desk(Path::new(&flag)) {
+            return share::open_ui(Path::new(&flag));
+        }
+        if let Some(f) = share::FLAGS.into_iter().find(|f| flag == *f) {
+            let opts = args.next().and_then(|a| a.into_string().ok());
+            return share::run_here(
+                f,
+                raw.map(PathBuf::from),
+                opts,
+                args.next().map(PathBuf::from),
+            );
         }
         if flag == package::INSTALL_FLAG {
             let update = args.next().is_some_and(|a| a == package::UPDATE_FLAG);
@@ -550,6 +565,16 @@ fn studio_commands() {
                         CopyAction::None
                     }
                 },
+                Command::DeskSave { name } => a.desk_save(&name),
+                Command::DeskUse { id } => a.desk_use(&id),
+                Command::DeskRename { id, name } => {
+                    a.desk_rename(&id, &name);
+                    CopyAction::None
+                }
+                Command::DeskRemove { id } => {
+                    a.desk_remove(&id);
+                    CopyAction::None
+                }
                 Command::AutoUpdate(on) => {
                     a.set_auto_update(on);
                     if on {
