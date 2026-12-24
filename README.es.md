@@ -72,6 +72,9 @@ puede conectarse a los dominios que declara.
   dónde empezar, añades piezas (hora, clima, imágenes, gráficas…) y cambias
   cada una con un clic. Se guarda solo, aparece en tu escritorio y puedes
   compartirlo como archivo.
+- **Con tu IA, o escribiendo:** el botón «Código e IA» del editor prepara las
+  instrucciones para pedírselo a la IA que uses (Studio no se conecta a
+  ninguna), y enseña el `widget.json` junto al dibujo para cambiarlo a mano.
 - A mano: [docs/primer-widget.md](docs/primer-widget.md), «Tu primer
   widget», un reloj en unos minutos. Harusaka recarga el widget cada vez que
   guardas su `widget.json`, y si algo está mal lo avisa con la línea y la
