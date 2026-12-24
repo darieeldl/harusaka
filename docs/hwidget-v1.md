@@ -456,6 +456,22 @@ caso de la clave y usa el tamaño del estilo).
 - `size` (opcional, en `text`): el tamaño de la letra, de 8 a 200 px lógicos.
   El estilo sigue dando la fuente, el grosor y el color.
 
+### `font`: fuente
+
+Desde Harusaka 0.17.0 (otro añadido: un motor anterior usa la fuente del
+estilo).
+
+```json
+{ "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display", "font": "palatino" }
+```
+
+- `font` (opcional, en `text`): `bahnschrift`, `palatino` (Palatino Linotype),
+  `consolas`, `ink-free`, `segoe-script`, `impact` o `comic-sans`. Otro nombre
+  es un error de carga.
+- Todas vienen con Windows 11. No metas archivos de fuentes en `assets/`:
+  Harusaka no los usa, y la licencia de las de Windows no deja distribuirlos.
+- El grosor lo sigue dando el estilo; `impact` e `ink-free` tienen uno solo.
+
 ### `color`: colores con nombre y condiciones
 
 Desde Harusaka 0.11.0 (un añadido al formato 1, §8; un motor anterior lo
@@ -732,7 +748,7 @@ widget pueden mostrar ciudades distintas.
 
 ## 5. Estilos y tema
 
-El texto lleva un **estilo por nombre** (y, si hace falta, `size`, §3), y el
+El texto lleva un **estilo por nombre** (y, si hace falta, `size` y `font`, §3), y el
 **tema global** del motor decide su aspecto. Así todos los widgets casan entre
 sí y con Windows, y el usuario puede cambiar el tema de una vez.
 

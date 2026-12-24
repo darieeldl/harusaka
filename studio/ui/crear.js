@@ -938,7 +938,7 @@ const OPTIONS = {
       if (r.raw) out.push(el("div", { class: "field-help muted", text: tr("What’s between {{ }} is replaced by its value.", "Lo que va entre {{ }} se cambia por su valor.") }));
     }
     out.push(segmented(tr("Style", "Estilo"), [["display", tr("Large", "Grande")], ["title", tr("Title", "Título")], ["body", tr("Text", "Texto")], ["caption", tr("Soft", "Suave")]], n.style ?? "body", (v) => change(() => { n.style = v; delete n.size; })));
-    out.push(sizeSlider(n));
+    out.push(sizeSlider(n), fontField(n));
     out.push(colorField(n, { normal: n.style === "caption" ? "#a6a6ad" : "#f3f3f5" }), alertField(n, r.f));
     return out;
   },
@@ -986,6 +986,22 @@ const OPTIONS = {
   ],
   divider: () => [],
 };
+// Las fuentes del formato (docs/hwidget-v1.md, `font`), cada una escrita con su
+// letra. Son de Windows: la página también las tiene.
+const FONTS = [
+  [null, "Normal", "Segoe UI Variable Text"], ["bahnschrift", "Bahnschrift", "Bahnschrift"], ["palatino", "Palatino", "Palatino Linotype"],
+  ["consolas", "Consolas", "Consolas"], ["ink-free", "Ink Free", "Ink Free"], ["segoe-script", "Segoe Script", "Segoe Script"],
+  ["impact", "Impact", "Impact"], ["comic-sans", "Comic Sans", "Comic Sans MS"],
+];
+function fontField(n) {
+  const label = tr("Font", "Fuente");
+  return field(label, el("div", { class: "fonts", role: "group", "aria-label": label }, ...FONTS.map(([id, name, family]) => {
+    const b = el("button", { text: name, "aria-pressed": id === (n.font ?? null) ? "true" : "false", onclick: () => change(() => { if (id) n.font = id; else delete n.font; }) });
+    b.style.fontFamily = `"${family}"`;
+    return b;
+  })));
+}
+
 // Lo que se puede agrandar, con su barra y desde la esquina en el dibujo:
 // [mínimo, máximo] de su lado mayor o de su letra.
 const FONT = { display: 48, title: 20, body: 14, caption: 14 };

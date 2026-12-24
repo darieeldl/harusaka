@@ -28,6 +28,17 @@ pub const MAX_NODES: usize = 256;
 pub const MAX_UI_DEPTH: usize = 16;
 pub const MIN_SIZE: u32 = 40;
 pub const MAX_SIZE: u32 = 1600;
+/// Las fuentes que puede pedir un texto (`font`), por su nombre en el formato.
+/// El orden es el índice en la tabla de familias del tema (`view::FAMILIES`).
+pub const FONTS: [&str; 7] = [
+    "bahnschrift",
+    "palatino",
+    "consolas",
+    "ink-free",
+    "segoe-script",
+    "impact",
+    "comic-sans",
+];
 /// Tamaño de letra de un texto (`size`), en px lógicos.
 const MIN_FONT: f64 = 8.0;
 const MAX_FONT: f64 = 200.0;
@@ -413,6 +424,8 @@ pub enum Node {
         style: Style,
         /// Tamaño de letra propio, en px lógicos; sin él, el del estilo.
         size: Option<f32>,
+        /// Fuente propia (índice en [`FONTS`]); sin ella, la del estilo.
+        font: Option<usize>,
     },
     /// Barra de ancho completo, de 0 a 100.
     Bar(Num),
@@ -1583,7 +1596,29 @@ fn build(
                         })? as f32,
                 ),
             };
-            Node::Text { tpl, style, size }
+            let font = match v.get("font") {
+                None => None,
+                Some(f) => {
+                    let name = f.as_str().ok_or_else(|| {
+                        crate::tr!(
+                            "{path}: \"font\" must be text",
+                            "{path}: \"font\" debe ser texto"
+                        )
+                    })?;
+                    Some(FONTS.iter().position(|n| *n == name).ok_or_else(|| {
+                        crate::tr!(
+                            "{path}: unknown font \"{name}\": {NEWER_EN}",
+                            "{path}: fuente \"{name}\" desconocida: {NEWER}"
+                        )
+                    })?)
+                }
+            };
+            Node::Text {
+                tpl,
+                style,
+                size,
+                font,
+            }
         }
         "bar" => {
             if ctx.in_row {
@@ -2188,6 +2223,7 @@ mod tests {
             tpl,
             style,
             size: None,
+            font: None,
         } = &w.nodes[2]
         else {
             panic!()
@@ -2310,6 +2346,18 @@ mod tests {
                 .iter()
                 .any(|n| matches!(n, Node::Text { size: Some(s), .. } if *s == 31.5))
         );
+        // `font`: una de la lista; las que lleguen después piden actualizar.
+        let font = |f: &str| {
+            with(
+                "\"style\": \"caption\"",
+                &format!("\"style\": \"caption\", \"font\": {f}"),
+            )
+        };
+        for name in FONTS {
+            assert!(font(&format!("\"{name}\"")).is_ok(), "{name}");
+        }
+        assert!(font("\"Arial\"").unwrap_err().contains(NEWER));
+        assert!(font("3").is_err());
         for bad in ["7", "201", "\"20\"", "null"] {
             assert!(sized(bad).unwrap_err().contains("\"size\""), "{bad}");
         }

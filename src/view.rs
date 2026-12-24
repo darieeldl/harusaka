@@ -288,6 +288,19 @@ const STYLES: [StyleDef; 4] = [
     },
 ];
 
+/// Las familias de `widget::FONTS`, en su orden. Vienen con Windows 11 y no se
+/// distribuyen: su licencia deja usarlas, no copiarlas. Si falta alguna,
+/// Windows pone otra.
+const FAMILIES: [PCWSTR; crate::widget::FONTS.len()] = [
+    w!("Bahnschrift"),
+    w!("Palatino Linotype"),
+    w!("Consolas"),
+    w!("Ink Free"),
+    w!("Segoe Script"),
+    w!("Impact"),
+    w!("Comic Sans MS"),
+];
+
 const fn rgba(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r, g, b, a }
 }
@@ -388,7 +401,7 @@ impl Gfx {
         unsafe {
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = |s: &StyleDef| text_format(&dw, s, s.size * scale);
+            let format = |s: &StyleDef| text_format(&dw, s.family, s.weight, s.size * scale);
             let round = d2d.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -425,18 +438,23 @@ impl Gfx {
     }
 }
 
-/// El formato de un estilo con letra de `size` píxeles: una línea, y «…» si no
+/// Un formato de texto con letra de `size` píxeles: una línea, y «…» si no
 /// cabe.
-fn text_format(dw: &IDWriteFactory, s: &StyleDef, size: f32) -> Result<IDWriteTextFormat> {
+fn text_format(
+    dw: &IDWriteFactory,
+    family: PCWSTR,
+    weight: DWRITE_FONT_WEIGHT,
+    size: f32,
+) -> Result<IDWriteTextFormat> {
     unsafe {
         let mut locale = [0u16; 85]; // LOCALE_NAME_MAX_LENGTH
         if GetUserDefaultLocaleName(&mut locale) == 0 {
             locale[0] = 0;
         }
         let f = dw.CreateTextFormat(
-            s.family,
+            family,
             None,
-            s.weight,
+            weight,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
@@ -776,10 +794,13 @@ impl View {
             .iter()
             .map(|n| match n {
                 Node::Text {
-                    style,
-                    size: Some(size),
-                    ..
-                } => text_format(&gfx.dw, &STYLES[*style as usize], size * gfx.scale).map(Some),
+                    style, size, font, ..
+                } if size.is_some() || font.is_some() => {
+                    let s = &STYLES[*style as usize];
+                    let family = font.map_or(s.family, |f| FAMILIES[f]);
+                    let size = size.unwrap_or(s.size) * gfx.scale;
+                    text_format(&gfx.dw, family, s.weight, size).map(Some)
+                }
                 _ => Ok(None),
             })
             .collect::<Result<_>>()?;

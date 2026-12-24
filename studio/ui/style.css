@@ -290,6 +290,10 @@ select.input { appearance: auto; }
 .ed-options .segmented button { padding: 0 4px; }
 .ed-options .swatch { background: var(--c); }
 .ed-options input.input, .ed-share input.input { width: 100%; min-width: 0; }
+.fonts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fonts button { height: 34px; padding: 0 4px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--field); font-size: var(--body); white-space: nowrap; }
+.fonts button:hover { border-color: var(--accent-line); }
+.fonts button[aria-pressed="true"] { border-color: var(--accent); background: var(--line); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .toggle { font-size: var(--body); }
 .place { display: flex; align-items: center; gap: 8px; }

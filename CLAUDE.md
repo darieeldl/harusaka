@@ -260,4 +260,7 @@ Crear widgets en Studio (`--render`, `--save`, `--export`, en procesos hijo; edi
 - Binario: 1.246.208 B (+106 KB: el dibujo a PNG, los valores de muestra y hacer el zip). Studio: 799.232 B (+99 KB). Sin dependencias nuevas.
 - Lección: con `powershell -File`, `-Orden base,nueva` llega como un solo texto y no arranca las dos copias; con `-Command`, sí.
 
+Fuentes (`font` en `text`), build release, 96 ppp, Windows 11, 23-12-2026. Trece copias a la vez, cada una con un reloj de 250 × 120 (hora y fecha) en una fuente, una sola tanda, conjunto de trabajo privado a los 60 s:
+- La de siempre: 3.736 KB. Las doce probadas (siete se quedaron): de 3.480 a 3.876 KB. Los mismos 40 módulos. **Ninguna cuesta más.** Sin medir: varias fuentes en un mismo proceso.
+
 Una regresión se mide en valores absolutos: conjunto de trabajo privado +1 MB o más, o CPU en reposo por encima de 0.1% de un núcleo. Las diferencias relativas pequeñas sobre cifras tan bajas son ruido y no justifican más mediciones.
