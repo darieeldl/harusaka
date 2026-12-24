@@ -2,14 +2,13 @@
 
 ## Dónde lo dejamos (23-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión publicada:** 0.17.0 («Crear widgets», 23-12-2026; PR #69, y #18 en el catálogo).
+- **Última versión publicada:** 0.18.0 (recortar imágenes, recorrer con la rueda y el mejiro en Studio, 23-12-2026; PR #70). El catálogo no cambió.
 - **La anterior:** 0.16.0 («Inglés y español», 23-12-2026): los dos idiomas, Studio con una sola página de widgets y el Reloj mundial de cuatro ciudades.
-- **En curso, la 0.18.0** (rama `version-0.18`, pedida por el usuario el 23-12-2026), una cosa cada vez:
+- **La 0.18.0** (pedida por el usuario el 23-12-2026). **Publicada:**
   1. **Recortar imágenes, hecho:** `crop` en `image` (recta, redondeada, círculo, flor de cuatro pétalos y hexágono), con proporción, acercar y mover. El recorte se hace una vez, al leer el PNG: no cuesta nada al repintar.
   2. **El mejiro, compañero en Studio, hecho** (`studio/ui/mejiro.js`): el usuario eligió las maquetas A y B. En el menú lateral saluda; en el editor se posa sobre el widget, celebra al guardar (como mucho una vez por minuto: se guarda a cada cambio), busca si hay un error y se duerme a los 2 minutos sin tocar nada. Un clic, un consejo; en el editor sale uno solo a los 25 s y luego cada 5 min como mucho. Se quita en Ajustes. Nunca hay dos a la vez. Solo en Studio, nunca en el residente.
   3. **Recorrer con la rueda, hecho:** `scroll` en `column` (no un componente nuevo: el editor sigue entendiendo el mismo árbol) y las notas largas, que se mueven por líneas enteras. Solo se repinta al girarla. Una nota no puede ir dentro de una columna con `scroll`: no se sabría cuál de las dos se mueve.
   4. **Pulir, hecho:** los números de los anillos y del calendario caían 1 px por debajo del centro; etiquetas, enlaces y esquinas de Studio, medidos en los dos idiomas. Una palabra larguísima en una nota (una dirección) ya no se corta. No se encontró código ni estilos sin uso.
-  - **Falta:** que el usuario la pruebe, y publicarla cuando lo diga.
 - **La 0.17.0: crear widgets, que sea fácil** (23-12-2026). **Publicada.** El catálogo rechaza desde entonces archivos de fuentes en `assets/`. Hasta ahora había que escribir JSON a mano en `%APPDATA%`, y compartir pedía capturar, recortar y comprimir. En Studio, «Widgets» > «Crear widget»: se empieza en blanco o desde uno de siete, y se edita. Elegido por el usuario con maquetas: el widget en el centro, que se toca directamente (B), con las piezas a la izquierda y las opciones de la elegida a la derecha (A). Lo demás lo dejó a criterio de Claude. Decisiones técnicas:
   - **Se edita el propio `widget.json`**, sin formato intermedio (`studio/ui/crear.js`): lo que el editor no conoce se conserva. Los datos, ajustes y permisos se crean al usarlos y se quitan cuando nada los usa.
   - **Dibuja el motor**, no la página: lo que se ve es lo que saldrá en el escritorio. Un proceso hijo (`src/maker.rs`) devuelve la imagen y dónde quedó cada pieza. El residente no cambia.
