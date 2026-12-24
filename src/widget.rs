@@ -28,6 +28,22 @@ pub const MAX_NODES: usize = 256;
 pub const MAX_UI_DEPTH: usize = 16;
 pub const MIN_SIZE: u32 = 40;
 pub const MAX_SIZE: u32 = 1600;
+/// Las fuentes que puede pedir un texto (`font`), por su nombre en el formato.
+/// El orden es el índice en la tabla de familias del tema (`view::FAMILIES`).
+pub const FONTS: [&str; 7] = [
+    "bahnschrift",
+    "palatino",
+    "consolas",
+    "ink-free",
+    "segoe-script",
+    "impact",
+    "comic-sans",
+];
+/// Ancho mínimo de una pieza en `free`, en px lógicos.
+const MIN_FREE_W: f64 = 16.0;
+/// Tamaño de letra de un texto (`size`), en px lógicos.
+const MIN_FONT: f64 = 8.0;
+const MAX_FONT: f64 = 200.0;
 /// Filas de un `list`, como máximo.
 pub const MAX_LIST: usize = 20;
 /// Longitud de la plantilla `action.web`.
@@ -276,6 +292,25 @@ pub enum Style {
     Caption,
 }
 
+/// Dónde va una pieza en un eje de `free`: pegada a un margen, centrada, o a
+/// una distancia fija del borde izquierdo o de arriba, en px lógicos.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pos {
+    Start,
+    Center,
+    End,
+    At(f32),
+}
+
+/// El sitio de una pieza de `free`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub x: Pos,
+    pub y: Pos,
+    /// Ancho, para lo que si no ocuparía todo.
+    pub w: Option<f32>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seg {
     Lit(String),
@@ -400,6 +435,11 @@ pub enum Node {
         h: f32,
         percent: bool,
     },
+    /// Cada pieza en su sitio, sin ordenarse: solo en la raíz.
+    Free {
+        kids: Vec<usize>,
+        spots: Vec<Spot>,
+    },
     /// El mes de la fecha de una fuente `time` (`src`), de ancho completo,
     /// con los días de la semana del idioma del usuario y hoy marcado.
     Calendar {
@@ -408,6 +448,10 @@ pub enum Node {
     Text {
         tpl: Vec<Seg>,
         style: Style,
+        /// Tamaño de letra propio, en px lógicos; sin él, el del estilo.
+        size: Option<f32>,
+        /// Fuente propia (índice en [`FONTS`]); sin ella, la del estilo.
+        font: Option<usize>,
     },
     /// Barra de ancho completo, de 0 a 100.
     Bar(Num),
@@ -1471,6 +1515,30 @@ fn parse_placeholder(v: &Value, path: &str) -> Result<String, String> {
     }
 }
 
+/// `x` o `y` de una pieza de `free`.
+fn parse_pos(v: &Value, key: &str, path: &str) -> Result<Pos, String> {
+    let bad = || {
+        crate::tr!(
+            "{path}: \"{key}\" must be \"start\", \"center\", \"end\" or a number from 0 to {MAX_SIZE}",
+            "{path}: \"{key}\" debe ser \"start\", \"center\", \"end\" o un número de 0 a {MAX_SIZE}"
+        )
+    };
+    Ok(match v.get(key) {
+        None => Pos::Start,
+        Some(Value::String(s)) => match s.as_str() {
+            "start" => Pos::Start,
+            "center" => Pos::Center,
+            "end" => Pos::End,
+            _ => return Err(bad()),
+        },
+        Some(n) => Pos::At(
+            n.as_f64()
+                .filter(|n| (0.0..=f64::from(MAX_SIZE)).contains(n))
+                .ok_or_else(bad)? as f32,
+        ),
+    })
+}
+
 fn build(
     v: &Value,
     sources: &mut [Source],
@@ -1500,7 +1568,12 @@ fn build(
     nodes.push(Node::Column(Vec::new())); // se reemplaza abajo
     paints.push(Paint::default());
     let color = v.get("color");
-    if color.is_some() && matches!(ty, "column" | "row" | "grid" | "input" | "list" | "note") {
+    if color.is_some()
+        && matches!(
+            ty,
+            "column" | "row" | "grid" | "free" | "input" | "list" | "note"
+        )
+    {
         return Err(crate::tr!(
             "{path}: \"color\" only works in \"text\", \"bar\", \"ring\", \"sparkline\", \"image\", \"button\" and \"calendar\"",
             "{path}: \"color\" solo vale en \"text\", \"bar\", \"ring\", \"sparkline\", \"image\", \"button\" y \"calendar\""
@@ -1565,7 +1638,42 @@ fn build(
                 parse_template(value, sources, ctx.settings).map_err(|e| format!("{path}: {e}"))?;
             paints[idx] = parse_paint(color, None, sources, ctx.settings)
                 .map_err(|e| format!("{path}: {e}"))?;
-            Node::Text { tpl, style }
+            let size = match v.get("size") {
+                None => None,
+                Some(s) => Some(
+                    s.as_f64()
+                        .filter(|n| (MIN_FONT..=MAX_FONT).contains(n))
+                        .ok_or_else(|| {
+                            crate::tr!(
+                                "{path}: \"size\" must be a number from {MIN_FONT} to {MAX_FONT}",
+                                "{path}: \"size\" debe ser un número de {MIN_FONT} a {MAX_FONT}"
+                            )
+                        })? as f32,
+                ),
+            };
+            let font = match v.get("font") {
+                None => None,
+                Some(f) => {
+                    let name = f.as_str().ok_or_else(|| {
+                        crate::tr!(
+                            "{path}: \"font\" must be text",
+                            "{path}: \"font\" debe ser texto"
+                        )
+                    })?;
+                    Some(FONTS.iter().position(|n| *n == name).ok_or_else(|| {
+                        crate::tr!(
+                            "{path}: unknown font \"{name}\": {NEWER_EN}",
+                            "{path}: fuente \"{name}\" desconocida: {NEWER}"
+                        )
+                    })?)
+                }
+            };
+            Node::Text {
+                tpl,
+                style,
+                size,
+                font,
+            }
         }
         "bar" => {
             if ctx.in_row {
@@ -1650,6 +1758,45 @@ fn build(
                 start,
                 kids,
             }
+        }
+        "free" => {
+            if depth > 1 {
+                return Err(crate::tr!(
+                    "{path}: \"free\" can only be the first component of \"ui\"",
+                    "{path}: \"free\" solo puede ser el primer componente de \"ui\""
+                ));
+            }
+            let list = v.get("children").and_then(Value::as_array).ok_or_else(|| {
+                crate::tr!(
+                    "{path}: \"free\" needs \"children\"",
+                    "{path}: \"free\" necesita \"children\""
+                )
+            })?;
+            let mut kids = Vec::with_capacity(list.len());
+            let mut spots = Vec::with_capacity(list.len());
+            for (i, c) in list.iter().enumerate() {
+                let path = format!("{path}.children[{i}]");
+                spots.push(Spot {
+                    x: parse_pos(c, "x", &path)?,
+                    y: parse_pos(c, "y", &path)?,
+                    // `image` ya tiene su `w`.
+                    w: match c.get("w") {
+                        Some(w) if c["type"] != "image" => Some(
+                            w.as_f64()
+                                .filter(|n| (MIN_FREE_W..=f64::from(MAX_SIZE)).contains(n))
+                                .ok_or_else(|| {
+                                    crate::tr!(
+                                        "{path}: \"w\" must be a number from {MIN_FREE_W} to {MAX_SIZE}",
+                                        "{path}: \"w\" debe ser un número de {MIN_FREE_W} a {MAX_SIZE}"
+                                    )
+                                })? as f32,
+                        ),
+                        _ => None,
+                    },
+                });
+                kids.push(build(c, sources, nodes, paints, &path, depth + 1, ctx)?);
+            }
+            Node::Free { kids, spots }
         }
         "divider" => {
             if ctx.in_row {
@@ -2166,7 +2313,13 @@ mod tests {
         assert_eq!(w.sources[0].every_ms, 1000);
         assert!(w.sources[0].used);
         assert_eq!(w.nodes.len(), 5);
-        let Node::Text { tpl, style } = &w.nodes[2] else {
+        let Node::Text {
+            tpl,
+            style,
+            size: None,
+            font: None,
+        } = &w.nodes[2]
+        else {
             panic!()
         };
         assert_eq!(*style, Style::Display);
@@ -2273,6 +2426,35 @@ mod tests {
         );
         // `style` es opcional (`body`); si está, tiene que ser texto.
         assert!(with("\"style\": \"caption\"", "\"style\": 3").is_err());
+        // `size` también: un número razonable.
+        let sized = |n: &str| {
+            with(
+                "\"style\": \"caption\"",
+                &format!("\"style\": \"caption\", \"size\": {n}"),
+            )
+        };
+        assert!(
+            sized("31.5")
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|n| matches!(n, Node::Text { size: Some(s), .. } if *s == 31.5))
+        );
+        // `font`: una de la lista; las que lleguen después piden actualizar.
+        let font = |f: &str| {
+            with(
+                "\"style\": \"caption\"",
+                &format!("\"style\": \"caption\", \"font\": {f}"),
+            )
+        };
+        for name in FONTS {
+            assert!(font(&format!("\"{name}\"")).is_ok(), "{name}");
+        }
+        assert!(font("\"Arial\"").unwrap_err().contains(NEWER));
+        assert!(font("3").is_err());
+        for bad in ["7", "201", "\"20\"", "null"] {
+            assert!(sized(bad).unwrap_err().contains("\"size\""), "{bad}");
+        }
         let plain = with(", \"style\": \"caption\"", "").unwrap();
         assert!(plain.nodes.iter().any(|n| matches!(
             n,

@@ -231,6 +231,7 @@ Cada nodo es un objeto con `"type"`. Los contenedores llevan `"children"`.
 |-------------|-------------|-------------|
 | `column`    | contenedor  | Apila los hijos (`children`) en vertical. |
 | `row`       | contenedor  | Coloca los hijos (`children`) en horizontal, alineados por la línea base del texto. |
+| `free`      | contenedor  | Cada hijo en su sitio (`x`, `y`). Solo como primer componente. Desde Harusaka 0.17.0. |
 | `grid`      | contenedor  | Coloca los hijos (`children`) en `columns` columnas iguales, de ancho completo. Desde Harusaka 0.11.0. |
 | `text`      | hoja        | Texto con plantilla (`value`) y estilo (`style`, opcional: `body` si falta; ver §5). |
 | `bar`       | hoja        | Barra de progreso de ancho completo (`value` de 0 a 100). |
@@ -394,6 +395,33 @@ de que el componente es desconocido y pide actualizar Harusaka).
   `every` de `1m` basta. El mes y el año, como título, van en un `text` con
   `{{hoy.month_name}}` y `{{hoy.year}}`.
 
+### `free`: cada pieza en su sitio
+
+Desde Harusaka 0.17.0 (un añadido al formato 1, §8: un motor anterior avisa
+de que el componente es desconocido y pide actualizar Harusaka).
+
+```json
+"ui": {
+  "type": "free",
+  "children": [
+    { "type": "image", "src": "assets/fondo.png", "w": 240, "h": 120, "x": 0, "y": 0 },
+    { "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display", "x": "center", "y": 20 },
+    { "type": "bar", "value": "{{sys.cpu}}", "x": 16, "y": "end", "w": 100 }
+  ]
+}
+```
+
+- Solo puede ser el primer componente de `ui`. Sus hijos no se ordenan: cada
+  uno va donde dice, y se pueden pisar.
+- `x` e `y` (opcionales, en cada hijo): `"start"` (por defecto), `"center"` o
+  `"end"`, dentro del margen del widget; o un número de 0 a 1600, los px
+  lógicos desde el borde izquierdo o el de arriba. Con `"center"` y `"end"`, un
+  texto sigue en su sitio aunque cambie de largo.
+- `w` (opcional, de 16 a 1600): el ancho del hijo; en `image`, el suyo de
+  siempre. Lo que ocupa todo el ancho (`bar`, `divider`, `sparkline`,
+  `calendar`, `note`, `grid`) llega, sin él, hasta el borde derecho.
+- Las imágenes se dibujan siempre debajo de los textos y las formas.
+
 ### `divider`
 
 Desde Harusaka 0.16.0 (un añadido al formato 1, §8: un motor anterior avisa
@@ -443,6 +471,34 @@ usuario, guardado solo en su equipo. Ejemplo completo: `examples/notes`.
   sus copias los recuperan.
 - El widget **no puede leer** lo escrito: no hay ninguna plantilla ni fuente
   que lo dé, así que no puede acabar en una `url` de `http-json`.
+
+### `size`: tamaño de letra
+
+Desde Harusaka 0.17.0 (un añadido al formato 1, §8: un motor anterior no hace
+caso de la clave y usa el tamaño del estilo).
+
+```json
+{ "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display", "size": 72 }
+```
+
+- `size` (opcional, en `text`): el tamaño de la letra, de 8 a 200 px lógicos.
+  El estilo sigue dando la fuente, el grosor y el color.
+
+### `font`: fuente
+
+Desde Harusaka 0.17.0 (otro añadido: un motor anterior usa la fuente del
+estilo).
+
+```json
+{ "type": "text", "value": "{{now.hh}}:{{now.mm}}", "style": "display", "font": "palatino" }
+```
+
+- `font` (opcional, en `text`): `bahnschrift`, `palatino` (Palatino Linotype),
+  `consolas`, `ink-free`, `segoe-script`, `impact` o `comic-sans`. Otro nombre
+  es un error de carga.
+- Todas vienen con Windows 11. No metas archivos de fuentes en `assets/`:
+  Harusaka no los usa, y la licencia de las de Windows no deja distribuirlos.
+- El grosor lo sigue dando el estilo; `impact` e `ink-free` tienen uno solo.
 
 ### `color`: colores con nombre y condiciones
 
@@ -720,7 +776,7 @@ widget pueden mostrar ciudades distintas.
 
 ## 5. Estilos y tema
 
-El texto no lleva fuente, tamaño ni color: lleva un **estilo por nombre**, y el
+El texto lleva un **estilo por nombre** (y, si hace falta, `size` y `font`, §3), y el
 **tema global** del motor decide su aspecto. Así todos los widgets casan entre
 sí y con Windows, y el usuario puede cambiar el tema de una vez.
 

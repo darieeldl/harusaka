@@ -36,6 +36,7 @@ mod image;
 mod jsonpos;
 mod lang;
 mod library;
+mod maker;
 mod media;
 mod net;
 mod note;
@@ -154,6 +155,14 @@ fn main() {
         }
         if flag == package::CHECK_FLAG {
             return package::check_here(raw.map(PathBuf::from));
+        }
+        if let Some(f) = [maker::RENDER_FLAG, maker::SAVE_FLAG, maker::EXPORT_FLAG]
+            .into_iter()
+            .find(|f| flag == *f)
+        {
+            let opts = args.next().and_then(|a| a.into_string().ok());
+            let file = args.next().map(PathBuf::from);
+            return maker::run_here(f, raw.map(PathBuf::from), opts, file);
         }
         if flag == place::PICK_FLAG {
             let rest: Vec<String> = std::iter::once(raw)

@@ -68,7 +68,14 @@ A widget is a `.hwidget` file: a zip with a `widget.json` that describes which
 data it uses and how to draw it, plus its images. It runs no code, and it can
 only connect to the domains it declares.
 
-- Start here: [Your first widget](docs/first-widget.md), a clock in a few
+- **No coding:** in Harusaka Studio, “Widgets” > “Create widget”. Choose where
+  to start, add pieces (time, weather, images, graphs…) and change each one with
+  a click. It saves by itself, shows up on your desktop, and you can share it as
+  a file.
+- **With your AI, or writing it:** the editor’s “Code & AI” button prepares the
+  instructions to ask whichever AI you use (Studio doesn’t connect to any), and
+  shows the `widget.json` next to the drawing so you can change it by hand.
+- By hand: [Your first widget](docs/first-widget.md), a clock in a few
   minutes. Harusaka reloads the widget every time you save its `widget.json`,
   and if something is wrong it tells you the line and column.
 - Share it in the [widget catalog](https://github.com/darieeldl/harusaka-widgets),

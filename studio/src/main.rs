@@ -11,7 +11,8 @@
 //! abrir el instalador de paquetes, la carpeta de widgets o un enlace,
 //! buscar ciudades (la página, en el buscador de Open-Meteo) y descargar el
 //! catálogo de «Widgets» (ver `explore`), cuyos paquetes instala el
-//! instalador de siempre.
+//! instalador de siempre. Los widgets que se crean aquí se editan en una
+//! carpeta propia, y los dibuja y los guarda `harusaka.exe` (ver `maker`).
 
 #![windows_subsystem = "windows"]
 
@@ -27,6 +28,7 @@ mod catalog;
 mod explore;
 #[path = "../../src/lang.rs"]
 mod lang;
+mod maker;
 mod official;
 mod zones;
 
@@ -83,6 +85,10 @@ const ORIGIN: &str = "http://harusaka.localhost/";
 const INDEX: &str = include_str!("../ui/index.html");
 const STYLE: &str = include_str!("../ui/style.css");
 const SCRIPT: &str = include_str!("../ui/app.js");
+/// El editor de widgets.
+const MAKER: &str = include_str!("../ui/crear.js");
+/// Su panel de código, instrucciones para una IA y guía.
+const CODE: &str = include_str!("../ui/codigo.js");
 /// El logo del menú lateral: el mismo archivo que el del proyecto.
 const LOGO: &str = include_str!("../../assets/logo/harusaka.svg");
 /// El mejiro, la mascota: las poses que usa la página, por su nombre.
@@ -112,6 +118,8 @@ const BIRDS: [(&str, &str); 5] = [
 struct Known {
     widgets: Vec<(String, PathBuf)>,
     dir: Option<PathBuf>,
+    /// El color de Harusaka, para dibujar las plantillas.
+    color: Option<String>,
 }
 
 /// La ventana de Studio, para los hilos (un `HWND` no se comparte entre hilos).
@@ -123,6 +131,7 @@ static SCRIPTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static KNOWN: Mutex<Known> = Mutex::new(Known {
     widgets: Vec::new(),
     dir: None,
+    color: None,
 });
 
 thread_local! {
@@ -141,7 +150,7 @@ thread_local! {
 fn focus_json(raw: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(raw).ok()?;
     if let Some(page) = v.get("page").and_then(Value::as_str) {
-        const PAGES: [&str; 4] = ["escritorio", "widgets", "instalados", "ajustes"];
+        const PAGES: [&str; 5] = ["escritorio", "widgets", "instalados", "ajustes", "crear"];
         return PAGES
             .contains(&page)
             .then(|| serde_json::json!({ "page": page }).to_string());
@@ -277,6 +286,7 @@ fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
     }
+    maker::finish();
     Ok(())
 }
 
@@ -491,6 +501,7 @@ fn show_state(state: &str) {
     let mut official: Vec<String> = Vec::new();
     {
         let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        known.color = v.get("color").and_then(Value::as_str).map(str::to_owned);
         known.dir = v.get("dir").and_then(Value::as_str).map(PathBuf::from);
         known.widgets = v
             .get("widgets")
@@ -675,6 +686,34 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
         });
         return;
     }
+    // El editor de widgets (ver `maker`): también espera a un proceso hijo.
+    if let Some(what) = path.strip_prefix("/taller/") {
+        let what = what.to_owned();
+        std::thread::spawn(move || {
+            let found = match what.strip_suffix(".png").filter(|w| !w.contains('/')) {
+                Some(n) => maker::drawn(n).map(|png| ("image/png", Cow::Owned(png))),
+                None => {
+                    let widgets = KNOWN.lock().map(|k| k.widgets.clone()).unwrap_or_default();
+                    let v = maker::answer(&what, req.body(), &widgets);
+                    Some(("application/json", Cow::Owned(v.to_string().into_bytes())))
+                }
+            };
+            responder.respond(response(found));
+        });
+        return;
+    }
+    if let Some(name) = path
+        .strip_prefix("/plantilla/")
+        .and_then(|p| p.strip_suffix(".png"))
+    {
+        let name = name.to_owned();
+        std::thread::spawn(move || {
+            let color = KNOWN.lock().ok().and_then(|k| k.color.clone());
+            let png = maker::template(&name, color.as_deref());
+            responder.respond(response(png.map(|p| ("image/png", Cow::Owned(p)))));
+        });
+        return;
+    }
     responder.respond(response(serve_now(path)));
 }
 
@@ -692,6 +731,18 @@ fn serve_now(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
             "text/javascript; charset=utf-8",
             Cow::Borrowed(SCRIPT.as_bytes()),
         )),
+        "/crear.js" => Some((
+            "text/javascript; charset=utf-8",
+            Cow::Borrowed(MAKER.as_bytes()),
+        )),
+        "/codigo.js" => Some((
+            "text/javascript; charset=utf-8",
+            Cow::Borrowed(CODE.as_bytes()),
+        )),
+        // De donde sale la pieza «Clima» del editor.
+        "/clima.json" => {
+            official::files("weather").map(|f| ("application/json", Cow::Borrowed(f[0].1)))
+        }
         "/harusaka.svg" => Some(("image/svg+xml", Cow::Borrowed(LOGO.as_bytes()))),
         p => match p.strip_prefix("/mascota/") {
             Some(name) => bird(name).map(|svg| ("image/svg+xml", Cow::Borrowed(svg.as_bytes()))),
@@ -714,7 +765,7 @@ fn response(found: Option<(&'static str, Cow<'static, [u8]>)>) -> Response<Cow<'
     let builder = Response::builder().header(
         "Content-Security-Policy",
         "default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; \
-         connect-src https://geocoding-api.open-meteo.com",
+         connect-src 'self' https://geocoding-api.open-meteo.com",
     );
     let res = match found {
         Some((kind, body)) => builder.header("Content-Type", kind).body(body),
@@ -771,7 +822,7 @@ mod tests {
             assert_eq!(kind, "image/svg+xml");
             assert!(svg.starts_with(b"<svg"), "{pose}");
         }
-        for text in [INDEX, SCRIPT] {
+        for text in [INDEX, SCRIPT, MAKER] {
             for part in text.split("src=\"mascota/").skip(1) {
                 let name = part.split('"').next().unwrap();
                 assert!(bird(name).is_some(), "{name}");

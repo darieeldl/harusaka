@@ -81,11 +81,20 @@ impl Drop for Staged {
 /// Comprueba `pkg` y lo descomprime junto a `widgets` (en una carpeta
 /// provisional fuera de ella, para que una recarga no lo vea a medias).
 pub fn prepare(pkg: &Path, widgets: &Path) -> Result<Staged, String> {
+    stage(widgets, |dest| unpack(pkg, dest))
+}
+
+/// Lo mismo con cualquier origen: `make` deja el widget en la carpeta
+/// provisional que se le da y lo devuelve ya validado.
+pub fn stage(
+    widgets: &Path,
+    make: impl FnOnce(&Path) -> Result<Widget, String>,
+) -> Result<Staged, String> {
     let base = widgets.parent().unwrap_or(widgets).join("instalando");
     let staging = base.join(std::process::id().to_string());
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
-    let widget = match unpack(pkg, &staging) {
+    let widget = match make(&staging) {
         Ok(w) => w,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&staging);
@@ -291,7 +300,7 @@ fn copy_limited(
 /// `-` y `_`, sin empezar ni acabar en punto y sin nombres de dispositivo de
 /// Windows. Así no hay `..`, rutas absolutas, unidades, `:` (flujos
 /// alternativos de NTFS) ni sorpresas con nombres reservados.
-fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
+pub fn check_path(name: &str, is_dir: bool) -> Result<Vec<String>, String> {
     let bad = |why: &str| Err(format!("{name}: {why}"));
     // `Compress-Archive` de Windows PowerShell 5.1 escribe `\` en vez de `/`.
     // Se acepta: después cada parte pasa por la lista blanca.
@@ -511,7 +520,7 @@ fn permissions_text(network: &[String]) -> String {
     )
 }
 
-fn message(
+pub fn message(
     text: &str,
     flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
 ) -> windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_RESULT {
@@ -529,7 +538,7 @@ fn message(
 
 /// Pide al residente que recargue los widgets; si no está en marcha, lo
 /// arranca con la carpeta de siempre.
-fn notify_resident() {
+pub fn notify_resident() {
     use windows::Win32::Foundation::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
     unsafe {
@@ -539,8 +548,23 @@ fn notify_resident() {
             return;
         }
     }
+    // Harusaka se queda en marcha: si heredara la salida de este proceso, quien
+    // la está leyendo (Studio) esperaría para siempre.
+    use std::os::windows::io::AsRawHandle;
+    unsafe {
+        let _ = SetHandleInformation(
+            HANDLE(std::io::stdout().as_raw_handle()),
+            HANDLE_FLAG_INHERIT.0,
+            HANDLE_FLAGS(0),
+        );
+    }
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).spawn();
+        use std::process::Stdio;
+        let _ = std::process::Command::new(exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
     }
 }
 

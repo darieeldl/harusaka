@@ -13,6 +13,8 @@
 use std::path::Path;
 
 struct Official {
+    /// Su carpeta en `examples/`.
+    name: &'static str,
     json: &'static str,
     /// Nombre en `assets/` y contenido.
     assets: &'static [(&'static str, &'static [u8])],
@@ -21,6 +23,7 @@ struct Official {
 macro_rules! official {
     ($dir:literal $(, $asset:literal)*) => {
         Official {
+            name: $dir,
             json: include_str!(concat!("../../examples/", $dir, "/widget.json")),
             assets: &[$((
                 $asset,
@@ -50,6 +53,18 @@ const OFFICIAL: &[Official] = &[
 /// Los `widget.json` admiten 256 KB (ver el formato): más no puede ser uno
 /// de los de arriba.
 const MAX_JSON: u64 = 256 * 1024;
+
+/// Los archivos de un oficial, para empezar un widget a partir de él:
+/// `widget.json`, el primero, y sus imágenes.
+pub fn files(name: &str) -> Option<Vec<(String, &'static [u8])>> {
+    let o = OFFICIAL.iter().find(|o| o.name == name)?;
+    let assets = o.assets.iter().map(|(n, b)| (format!("assets/{n}"), *b));
+    Some(
+        std::iter::once(("widget.json".to_owned(), o.json.as_bytes()))
+            .chain(assets)
+            .collect(),
+    )
+}
 
 /// El widget instalado en `dir` es uno de los oficiales, sin cambios.
 pub fn is_official(dir: &Path) -> bool {
