@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::w;
 
-use crate::desk::Face;
+use crate::desk::{Face, Fade};
 use crate::library;
 use crate::package;
 use crate::settings::Val;
@@ -58,6 +58,9 @@ struct Options {
     /// Lo recorrido con la rueda, en DIP.
     scroll: f32,
     panel: Option<u32>,
+    fade: Option<Fade>,
+    /// Cristal claro (con `panel`, lo decide el color).
+    light: bool,
 }
 
 impl Options {
@@ -82,6 +85,8 @@ impl Options {
                 .and_then(Value::as_f64)
                 .map_or(0.0, |s| s.clamp(0.0, 100_000.0) as f32),
             panel: color("panel"),
+            fade: v.get("fade").and_then(Fade::parse),
+            light: v["light"] == true,
         }
     }
 }
@@ -306,10 +311,13 @@ fn draw(dir: &Path, opts: &Options) -> Result<Drawn, String> {
     let scale = opts.scale.min(MAX_PIXELS / widget.w.max(widget.h)).max(0.5);
     let gfx = Gfx::new(scale).map_err(err)?;
     let sample = Sample::new(&widget);
-    let face = Face {
-        solid: opts.panel,
+    let mut face = Face {
+        light: opts.light,
         ..Face::default()
     };
+    if let Some(rgb) = opts.panel {
+        face.set_solid(rgb, opts.fade);
+    }
     // El motor entrega lo que dibuja a una ventana con capas: una que nunca
     // se enseña.
     let hwnd = unsafe {
@@ -401,6 +409,8 @@ fn preview(dir: &Path) -> Result<Vec<u8>, String> {
         scale: PREVIEW_SCALE,
         fit: false,
         panel: Some(PREVIEW_PANEL),
+        fade: None,
+        light: false,
     };
     draw(dir, &opts).map(|d| d.png)
 }
@@ -726,6 +736,127 @@ mod tests {
     }
 
     const PNG: &[u8] = include_bytes!("../examples/music/assets/siguiente.png");
+
+    /// Un fotograma puesto por el camino corto (`View::advance`) deja la
+    /// ventana como repintarla entera, con algo encima de la imagen o sin él.
+    #[test]
+    fn frames_match_a_full_paint() {
+        let t = Tmp::new("frames");
+        let mut gif = Vec::new();
+        let mut enc = png::Encoder::new(&mut gif, 4, 4);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_animated(2, 0).unwrap();
+        enc.set_frame_delay(1, 10).unwrap();
+        let mut w = enc.write_header().unwrap();
+        for c in [[200, 30, 60, 255], [20, 90, 220, 128]] {
+            w.write_image_data(&c.repeat(16)).unwrap();
+        }
+        w.finish().unwrap();
+        crate::image::ANIMATE.store(true, std::sync::atomic::Ordering::Relaxed);
+        for text_x in [150, 30] {
+            let ui = format!(
+                r#"{{"type":"free","children":[
+                {{"type":"image","src":"assets/img-1.png","w":64,"h":64,"x":20,"y":20,"crop":{{"shape":"circle"}}}},
+                {{"type":"text","value":"Hola","x":{text_x},"y":40}}]}}"#
+            );
+            let dir = t.draft("", &ui);
+            std::fs::write(dir.join("assets/img-1.png"), &gif).unwrap();
+            let widget = library::read_widget(&dir.join("widget.json")).unwrap();
+            let gfx = Gfx::new(1.0).unwrap();
+            let size = SIZE { cx: 260, cy: 300 };
+            let hwnd = unsafe {
+                let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+                CreateWindowExW(
+                    style,
+                    w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            let at = POINT::default();
+            let mut view = View::new(&gfx, hwnd, &widget, size, at, None, Face::default()).unwrap();
+            fill(&mut view, &gfx, &widget, &Sample::new(&widget), &dir).unwrap();
+            assert!(view.animated());
+            let start = view.pixels();
+            let mut now = 1000;
+            for n in 0..5 {
+                let mut changed = Vec::new();
+                now = view.step(now, &mut changed).unwrap();
+                view.advance(&gfx, &widget, &changed).unwrap();
+                let quick = view.pixels();
+                assert_eq!(quick != start, n % 2 == 1, "{n}");
+                view.update(&gfx, &widget, &[], true).unwrap();
+                for (a, b) in quick.iter().zip(view.pixels()) {
+                    let near = |s: u32| ((a >> s) & 255).abs_diff((b >> s) & 255) <= 1;
+                    assert!([0, 8, 16, 24].into_iter().all(near), "{a:08x} {b:08x}");
+                }
+            }
+            drop(view);
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    }
+
+    /// En el panel claro cambia el texto, no los colores de una imagen.
+    #[test]
+    fn light_panel_keeps_images() {
+        let t = Tmp::new("light");
+        let ui = r#"{"type":"free","children":[
+            {"type":"image","src":"assets/img-1.png","w":40,"h":40,"x":20,"y":20},
+            {"type":"text","value":"MMMM","style":"display","x":20,"y":120}]}"#;
+        let dir = t.draft("", ui);
+        let mut foto = Vec::new();
+        let mut enc = png::Encoder::new(&mut foto, 2, 2);
+        enc.set_color(png::ColorType::Rgb);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&[200, 30, 60].repeat(4)).unwrap();
+        drop(w);
+        std::fs::write(dir.join("assets/img-1.png"), foto).unwrap();
+        let look = |light, panel| {
+            let opts = Options {
+                scale: 1.0,
+                light,
+                panel,
+                ..Options::default()
+            };
+            let d = draw(&dir, &opts).unwrap();
+            let mut r = png::Decoder::new(std::io::Cursor::new(d.png))
+                .read_info()
+                .unwrap();
+            let mut px = vec![0; r.output_buffer_size().unwrap()];
+            r.next_frame(&mut px).unwrap();
+            let at = |x: usize, y: usize| px[(y * 260 + x) * 4..][..3].to_vec();
+            // Lo más claro y lo más oscuro de la zona del texto.
+            let zone = (120..180).flat_map(|y| (20..200).map(move |x| (x, y)));
+            let sums = zone.map(|(x, y)| at(x, y).iter().map(|&c| u32::from(c)).sum::<u32>());
+            let sums: Vec<_> = sums.collect();
+            (
+                at(40, 40),
+                *sums.iter().min().unwrap(),
+                *sums.iter().max().unwrap(),
+            )
+        };
+        let (dark, _, bright) = look(false, None);
+        assert_eq!(dark, [200, 30, 60]);
+        assert!(bright > 600, "texto claro: {bright}");
+        for panel in [None, Some(0xF3EBDD)] {
+            let (img, ink, _) = look(true, panel);
+            assert_eq!(img, dark);
+            assert!(ink < 200, "texto oscuro: {ink}");
+        }
+        // Un color claro basta: el texto lo decide él.
+        assert!(look(false, Some(0xF3EBDD)).1 < 200);
+    }
 
     #[test]
     fn draws_every_example() {

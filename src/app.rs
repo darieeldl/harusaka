@@ -18,7 +18,11 @@ use windows::Win32::Graphics::Gdi::{
     MONITORINFO, MonitorFromPoint, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{
+    HPOWERNOTIFY, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+};
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -26,7 +30,7 @@ use windows::core::*;
 
 use crate::apps::Launch;
 use crate::backdrop::{self, Backdrop};
-use crate::desk::{self, Face, Placement};
+use crate::desk::{self, Face, Fade, Placement};
 use crate::library::{self, Entry};
 use crate::media::MediaProvider;
 use crate::net::{self, HttpProvider};
@@ -88,6 +92,17 @@ pub const GAME_MSG: u32 = WM_APP + 7;
 /// de él (p. ej. al quitar la pantalla completa sin cambiar de ventana).
 /// Nunca en reposo en el escritorio.
 pub const GAME_TIMER_ID: usize = 5;
+/// Imágenes animadas: el temporizador del siguiente fotograma (solo existe
+/// mientras alguna se mueve; el 6 es de `update` y el 7, de `main`) y el
+/// aviso de que pueden haber quedado a la vista.
+pub const ANIM_TIMER_ID: usize = 8;
+pub const ANIM_MSG: u32 = WM_APP + 12;
+/// Lo que se espera tras un aviso (que termine la animación de la ventana),
+/// cada cuánto se mira si algo las tapa, y cuántas veces se vuelve a mirar
+/// antes de pararse.
+const ANIM_WAKE_MS: u32 = 300;
+const ANIM_LOOK_MS: u32 = 1000;
+const ANIM_LOOKS: u8 = 3;
 const GAME_CHECKS: u8 = 2;
 const GAME_CHECK_MS: u32 = 2000;
 const GAME_POLL_MS: u32 = 5000;
@@ -201,6 +216,8 @@ struct Instance {
     vals: Vec<Val>,
     /// El texto de su nota, o por qué no se puede leer (ver `note`).
     note: String,
+    /// Tiene imágenes animadas y alguna está a la vista.
+    playing: bool,
     win: Window,
 }
 
@@ -268,6 +285,15 @@ pub struct App {
     /// Aviso de cambio de ventana activa, con un fondo animado o con atajos
     /// (modo juego). Ver `arm_hook`.
     foreground_hook: Option<HWINEVENTHOOK>,
+    /// Las imágenes animadas se quedan quietas (`animaciones`).
+    still: bool,
+    /// Lo que hace falta mientras algún widget tenga una (ver `arm_anims`).
+    anims: Option<AnimHooks>,
+    /// Cuándo volver a mirar si algo las tapa, y cuántas veces más si nada
+    /// se mueve.
+    anim_look: u64,
+    anim_looks: u8,
+    screen_off: bool,
     /// Capturas de seguimiento que quedan tras mostrarse el escritorio, y si
     /// la siguiente llamada es una de ellas.
     follow_ups: u8,
@@ -279,6 +305,24 @@ pub struct App {
     masks: Vec<u64>,
     changed: Vec<usize>,
     buf: String,
+}
+
+/// Avisos de Windows que despiertan a las imágenes animadas, además del de
+/// ventana activa: se soltó una ventana arrastrada, y se apagó la pantalla.
+struct AnimHooks {
+    moved: HWINEVENTHOOK,
+    screen: Option<HPOWERNOTIFY>,
+}
+
+impl Drop for AnimHooks {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnhookWinEvent(self.moved);
+            if let Some(h) = self.screen.take() {
+                let _ = UnregisterPowerSettingNotification(h);
+            }
+        }
+    }
 }
 
 /// Ventanas que hay que destruir fuera del préstamo de la `App`
@@ -321,6 +365,11 @@ impl App {
             search: None,
             live_checks: 0,
             foreground_hook: None,
+            still: false,
+            anims: None,
+            anim_look: 0,
+            anim_looks: 0,
+            screen_off: false,
             follow_ups: 0,
             follow_up: false,
             slots: Vec::new(),
@@ -346,7 +395,9 @@ impl App {
     ) -> (Vec<String>, Vec<String>, Retired) {
         let mut retired = Vec::with_capacity(self.items.len());
         let mut old: Vec<(PathBuf, Rc<Widget>)> = Vec::new();
-        for i in std::mem::take(&mut self.items) {
+        for mut i in std::mem::take(&mut self.items) {
+            // Los fotogramas, ya: su memoria cuenta para los que se cargan.
+            i.win.view.stop();
             retired.push(i.win);
             if !old.iter().any(|(p, _)| *p == i.path) {
                 old.push((i.path, i.widget));
@@ -409,6 +460,7 @@ impl App {
                 same_opacity: self.same_opacity,
                 color: Some(crate::view::accent_rgb()),
                 search_look: self.search_look,
+                still: self.still,
             }),
         };
         // Posiciones guardadas con otra escala: se pasan a la de ahora solo en
@@ -502,6 +554,8 @@ impl App {
         crate::update::set_auto(!saved.as_ref().is_some_and(|s| s.no_updates));
         self.same_opacity = saved.as_ref().is_some_and(|s| s.same_opacity);
         self.search_look = saved.as_ref().map(|s| s.search_look).unwrap_or_default();
+        self.still = saved.as_ref().is_some_and(|s| s.still);
+        crate::image::ANIMATE.store(!self.still, Ordering::Relaxed);
         if self.same_opacity {
             desk::even_faces(&mut self.desk);
         }
@@ -574,6 +628,7 @@ impl App {
                     slot_of: Vec::new(),
                     vals: settings::values(&widget.settings, &self.desk[copy].settings),
                     note: self.note_text(copy),
+                    playing: false,
                     win,
                 }),
                 Err(e) => errors.push(crate::tr!(
@@ -612,6 +667,7 @@ impl App {
         }
         self.live_checks = LIVE_CHECKS_AFTER_LOAD;
         self.arm_live(live);
+        self.wake_anims();
         (errors, notices, Retired(retired, self.search.take()))
     }
 
@@ -792,6 +848,7 @@ impl App {
                 }
             }
         }
+        self.arm_anims();
         // Fuera de aquí no hay lecturas nuevas: los demás repintados no
         // añaden puntos a las gráficas.
         self.due.clear();
@@ -807,6 +864,116 @@ impl App {
             }
         }
         res
+    }
+
+    /// Pone o quita los avisos que necesitan las imágenes animadas, según haya
+    /// alguna (una ruta con campos puede cambiar de una quieta a una animada).
+    fn arm_anims(&mut self) {
+        let any = self.items.iter().any(|i| i.win.view.animated());
+        if any == self.anims.is_some() {
+            return;
+        }
+        self.anims = any.then(|| unsafe {
+            FOREGROUND_HOST.store(self.host.0 as isize, Ordering::Relaxed);
+            AnimHooks {
+                moved: SetWinEventHook(
+                    EVENT_SYSTEM_MOVESIZEEND,
+                    EVENT_SYSTEM_MOVESIZEEND,
+                    None,
+                    Some(window_moved),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                ),
+                screen: RegisterPowerSettingNotification(
+                    HANDLE(self.host.0),
+                    &GUID_CONSOLE_DISPLAY_STATE,
+                    DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+                .ok(),
+            }
+        });
+        self.screen_off = false;
+        self.arm_hook();
+        self.wake_anims();
+    }
+
+    /// Las imágenes animadas pueden haber quedado a la vista: se mira dentro
+    /// de un momento.
+    pub fn wake_anims(&mut self) {
+        if self.anims.is_none() || self.screen_off {
+            return;
+        }
+        self.anim_look = 0;
+        self.anim_looks = ANIM_LOOKS;
+        // Las que ya se mueven no esperan.
+        if !self.items.iter().any(|i| i.playing) {
+            unsafe {
+                SetTimer(Some(self.host), ANIM_TIMER_ID, ANIM_WAKE_MS, None);
+            }
+        }
+    }
+
+    /// La pantalla se apagó o se encendió.
+    pub fn screen(&mut self, on: bool) {
+        self.screen_off = !on;
+        self.wake_anims();
+    }
+
+    /// Avanza las imágenes animadas que se ven y arma el temporizador para el
+    /// siguiente fotograma. Si algo las tapa todas, no se arma: el proceso
+    /// duerme hasta el próximo aviso (ver `wake_anims`).
+    pub fn animate(&mut self) -> Result<()> {
+        let now = unsafe { GetTickCount64() };
+        if now >= self.anim_look {
+            self.anim_look = now + u64::from(ANIM_LOOK_MS);
+            self.anim_looks = self.anim_looks.saturating_sub(1);
+            let ours: Vec<HWND> = self.items.iter().map(|i| i.win.hwnd).collect();
+            for item in &mut self.items {
+                item.playing = !self.screen_off
+                    && item
+                        .win
+                        .view
+                        .moving()
+                        .any(|r| backdrop::shows(item.win.hwnd, &ours, r));
+            }
+        }
+        let mut res = Ok(());
+        let mut next: Option<u64> = None;
+        for item in self.items.iter_mut().filter(|i| i.playing) {
+            self.changed.clear();
+            let view = &mut item.win.view;
+            if let Some(due) = view.step(now, &mut self.changed) {
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
+            if !self.changed.is_empty()
+                && let Err(e) = view.advance(&self.gfx, &item.widget, &self.changed)
+            {
+                res = Err(e);
+            }
+        }
+        if next.is_none() && self.anim_looks > 0 && self.anims.is_some() && !self.screen_off {
+            next = Some(self.anim_look);
+        }
+        unsafe {
+            match next {
+                Some(due) => {
+                    let ms = due.saturating_sub(now).clamp(10, 60_000) as u32;
+                    SetTimer(Some(self.host), ANIM_TIMER_ID, ms, None);
+                }
+                None => {
+                    let _ = KillTimer(Some(self.host), ANIM_TIMER_ID);
+                }
+            }
+        }
+        res
+    }
+
+    /// Las imágenes animadas se mueven o se quedan quietas. Hay que recargar:
+    /// quietas, sus fotogramas no se guardan.
+    pub fn set_still(&mut self, still: bool) {
+        self.still = still;
+        self.save_desk();
     }
 
     fn update_item(&mut self, k: usize, full: bool) -> Result<()> {
@@ -1231,10 +1398,17 @@ impl App {
         self.set_face(copy, widget, all, |f| f.set_glass(light));
     }
 
-    /// Orden de Studio: un color liso (0xRRGGBB) en vez del cristal. Como
-    /// [`Self::set_opacity`].
-    pub fn set_panel(&mut self, copy: usize, widget: &str, rgb: u32, all: bool) {
-        self.set_face(copy, widget, all, |f| f.set_solid(rgb));
+    /// Orden de Studio: un color liso (0xRRGGBB) en vez del cristal, o el
+    /// degradado que empieza en él. Como [`Self::set_opacity`].
+    pub fn set_panel(
+        &mut self,
+        copy: usize,
+        widget: &str,
+        rgb: u32,
+        fade: Option<Fade>,
+        all: bool,
+    ) {
+        self.set_face(copy, widget, all, |f| f.set_solid(rgb, fade));
     }
 
     /// Cambia el aspecto del panel de una copia, o de todas. Repinta y
@@ -1467,6 +1641,10 @@ impl App {
                     "opacity": self.desk[i.copy].face.opacity,
                     "tone": desk::tone_name(self.desk[i.copy].face.light),
                     "panel": self.desk[i.copy].face.solid.map(desk::color_text),
+                    "fade": self.desk[i.copy].face.fade.map(Fade::to_json),
+                    // Con qué colores se pinta de verdad (ver `view::fade_ends`).
+                    "ends": crate::view::panel_ends(self.desk[i.copy].face)
+                        .map(|e| e.map(desk::color_text)),
                 })
             })
             .collect();
@@ -1487,6 +1665,7 @@ impl App {
             "same_opacity": self.same_opacity,
             "color": desk::color_text(crate::view::accent_rgb()),
             "search_look": self.search_look.name(),
+            "animations": !self.still,
             "default_color": desk::color_text(crate::view::DEFAULT_ACCENT),
             "game": GAME.load(Ordering::Relaxed),
             "autostart": crate::autostart::enabled(),
@@ -1509,6 +1688,7 @@ impl App {
                 same_opacity: self.same_opacity,
                 color: crate::view::accent_rgb(),
                 search_look: self.search_look,
+                still: self.still,
             };
             let _ = desk::write(p, &self.desk, &self.hotkeys, self.desk_scale, prefs);
         }
@@ -1867,15 +2047,20 @@ impl App {
     }
 
     /// Pone o quita el aviso de cambio de ventana activa. Hace falta con un
-    /// fondo animado (ver `arm_live`) y con widgets de acción (modo juego).
+    /// fondo animado (ver `arm_live`), con widgets de acción (modo juego) y con
+    /// imágenes animadas.
     /// Windows solo avisa cuando el usuario cambia de ventana: en reposo no
     /// despierta.
     fn arm_hook(&mut self) {
         let game = !self.actions.is_empty();
         HOOK_LIVE.store(self.live, Ordering::Relaxed);
         HOOK_GAME.store(game, Ordering::Relaxed);
+        HOOK_ANIM.store(self.anims.is_some(), Ordering::Relaxed);
         unsafe {
-            match (self.live || game, self.foreground_hook) {
+            match (
+                self.live || game || self.anims.is_some(),
+                self.foreground_hook,
+            ) {
                 (true, None) => {
                     FOREGROUND_HOST.store(self.host.0 as isize, Ordering::Relaxed);
                     let hook = SetWinEventHook(
@@ -2142,6 +2327,7 @@ static DESKTOP_SHOWN: AtomicBool = AtomicBool::new(false);
 /// Para qué se vigila la ventana activa (ver `App::arm_hook`).
 static HOOK_LIVE: AtomicBool = AtomicBool::new(false);
 static HOOK_GAME: AtomicBool = AtomicBool::new(false);
+static HOOK_ANIM: AtomicBool = AtomicBool::new(false);
 
 /// `h` ocupa su monitor entero y no es el escritorio ni una ventana
 /// maximizada normal (con la barra de tareas oculta, también ocupan todo).
@@ -2198,6 +2384,11 @@ unsafe extern "system" fn foreground_changed(
             let _ = PostMessageW(Some(host), GAME_MSG, WPARAM(0), LPARAM(0));
         }
     }
+    if HOOK_ANIM.load(Ordering::Relaxed) {
+        unsafe {
+            let _ = PostMessageW(Some(host), ANIM_MSG, WPARAM(0), LPARAM(0));
+        }
+    }
     if !HOOK_LIVE.load(Ordering::Relaxed) {
         return;
     }
@@ -2206,6 +2397,23 @@ unsafe extern "system" fn foreground_changed(
     }
     unsafe {
         SetTimer(Some(host), BACKDROP_TIMER_ID, BACKDROP_DELAY_MS, None);
+    }
+}
+
+/// Se soltó una ventana tras moverla o cambiar su tamaño: puede haber dejado
+/// a la vista una imagen animada.
+unsafe extern "system" fn window_moved(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _object: i32,
+    _child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    let host = HWND(FOREGROUND_HOST.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(host), ANIM_MSG, WPARAM(0), LPARAM(0));
     }
 }
 
@@ -2410,7 +2618,7 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                     sub,
                     on,
                     CMD_COLOR as usize,
-                    crate::lang::t(w!("Color…"), w!("Color…")),
+                    crate::lang::t(w!("Color or gradient…"), w!("Color o degradado…")),
                 )
             });
             ok = ok.and_then(|_| AppendMenuW(sub, MF_SEPARATOR, 0, None));

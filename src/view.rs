@@ -35,8 +35,8 @@ use windows::core::*;
 use windows_numerics::Vector2;
 
 use crate::backdrop::{self, Backdrop};
-use crate::desk::Face;
-use crate::image::{Crop, Image};
+use crate::desk::{Face, Toward};
+use crate::image::{Anim, Crop, Image};
 use crate::widget::{Ink, Node, Pos, Style, Surface, Widget};
 
 // --- Tema global (en DIP; se escalan con los ppp) ---------------------------
@@ -137,14 +137,63 @@ const LIGHT: Theme = Theme {
 /// los del tono que toca ajustados para que se lean sobre él.
 fn theme(face: Face) -> Theme {
     let mut t = if face.light { LIGHT } else { DARK };
-    if let Some(bg) = face.solid {
-        t.bg = hex(bg, 1.0);
+    if let Some(bg) = shades(face) {
+        t.bg = hex(bg[1], 1.0);
         t.text[Style::Caption as usize] = hex(muted_on(bg), 1.0);
         for c in &mut t.status {
             *c = hex(legible(to_rgb(*c), bg), 1.0);
         }
     }
     t
+}
+
+/// Los colores por los que pasa un degradado, de punta a punta.
+fn along([a, b]: [u32; 2]) -> impl Iterator<Item = u32> {
+    (0..=10).map(move |k| mix(a, b, k * 10))
+}
+
+/// Las puntas con las que se pinta un degradado de `a` a `b`: las suyas si el
+/// mismo texto, claro u oscuro, se lee en todo él; si no, una se queda y la
+/// otra se le acerca lo justo (la que menos tenga que cambiar).
+pub fn fade_ends(a: u32, b: u32) -> [u32; 2] {
+    let same_ink = |ends: [u32; 2]| {
+        let first = dark_text_on(ends[0]);
+        along(ends).all(|c| dark_text_on(c) == first)
+    };
+    // Cuánto hay que acercar `c` a `fixed`, de 0 a 100.
+    let pull = |fixed, c| {
+        (0..100)
+            .step_by(2)
+            .find(|&p| same_ink([fixed, mix(c, fixed, p)]))
+            .unwrap_or(100)
+    };
+    let (pull_a, pull_b) = (pull(b, a), pull(a, b));
+    // A igual cambio se queda la más oscura: invertir los colores no los
+    // cambia.
+    if pull_b < pull_a || pull_b == pull_a && luminance(a) <= luminance(b) {
+        [a, mix(b, a, pull_b)]
+    } else {
+        [mix(a, b, pull_a), b]
+    }
+}
+
+/// Las puntas con las que se pinta el panel, si no es de cristal: las dos
+/// iguales con un color liso.
+pub fn panel_ends(face: Face) -> Option<[u32; 2]> {
+    let a = face.solid?;
+    Some(fade_ends(a, face.fade.map_or(a, |f| f.to)))
+}
+
+/// Lo que hay que mirar para que algo se lea en todo el panel, si no es de
+/// cristal: su color más oscuro, el de en medio y el más claro.
+pub fn shades(face: Face) -> Option<[u32; 3]> {
+    let ends = panel_ends(face)?;
+    let by = |a: &u32, b: &u32| luminance(*a).total_cmp(&luminance(*b));
+    Some([
+        along(ends).min_by(by)?,
+        mix(ends[0], ends[1], 50),
+        along(ends).max_by(by)?,
+    ])
 }
 
 /// Texto oscuro y claro, los de [`LIGHT`] y [`DARK`].
@@ -184,25 +233,29 @@ fn mix(a: u32, b: u32, percent: u32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// El texto tenue sobre un panel de color `bg`: tan apagado como en el
-/// cristal, o menos si no se leería.
-pub fn muted_on(bg: u32) -> u32 {
-    let ink = text_on(bg);
+/// El texto tenue sobre un panel con esos colores (ver [`shades`]): tan
+/// apagado como en el cristal, o menos si no se leería.
+pub fn muted_on(bg: [u32; 3]) -> u32 {
+    let ink = text_on(bg[1]);
     (62..100)
         .step_by(2)
-        .map(|p| mix(bg, ink, p))
-        .find(|&c| contrast(c, bg) >= MIN_TEXT)
+        .map(|p| mix(bg[1], ink, p))
+        .find(|&c| stands_out(c, bg, MIN_TEXT))
         .unwrap_or(ink)
 }
 
+fn stands_out(c: u32, bg: [u32; 3], min: f32) -> bool {
+    bg.iter().all(|&b| contrast(c, b) >= min)
+}
+
 /// `c` acercado al color del texto lo justo para que se distinga sobre un
-/// panel de color `bg`.
-fn legible(c: u32, bg: u32) -> u32 {
-    let ink = text_on(bg);
+/// panel con esos colores (ver [`shades`]).
+fn legible(c: u32, bg: [u32; 3]) -> u32 {
+    let ink = text_on(bg[1]);
     (0..100)
         .step_by(5)
         .map(|p| mix(c, ink, p))
-        .find(|&c| contrast(c, bg) >= MIN_SHAPE)
+        .find(|&c| stands_out(c, bg, MIN_SHAPE))
         .unwrap_or(ink)
 }
 
@@ -240,7 +293,7 @@ pub(crate) fn accent(a: f32) -> D2D1_COLOR_F {
 /// sobre un color liso, ver [`legible`].
 pub fn accent_on(face: Face) -> u32 {
     let mut c = accent_rgb();
-    if let Some(bg) = face.solid {
+    if let Some(bg) = shades(face) {
         return legible(c, bg);
     }
     while face.light && luminance(c) > 0.18 {
@@ -802,6 +855,8 @@ pub struct View {
     radius: f32,
     /// Aspecto del panel.
     face: Face,
+    /// El pincel de su degradado, si lo tiene.
+    fade: Option<ID2D1Brush>,
     /// Ancho máximo de cada nodo: el del panel, el de su celda en una
     /// cuadrícula o el de su sitio en `free`. Es el ancho de lo que lo ocupa
     /// todo; un texto que no cabe acaba en «…».
@@ -824,6 +879,10 @@ pub struct View {
     /// qué tamaño se leyó (para no leerla otra vez si no cambia).
     images: Vec<Option<Image>>,
     image_keys: Vec<Option<ImageKey>>,
+    /// Los demás fotogramas de las imágenes animadas, por nodo.
+    anims: Vec<Option<Anim>>,
+    /// Lo que hay debajo de cada una, ya compuesto (ver [`Self::advance`]).
+    unders: Vec<Option<Under>>,
     /// Mes de cada nodo `calendar`, o `None` si aún no hay fecha.
     cals: Vec<Option<Month>>,
     /// Últimos valores de cada `sparkline`, del más antiguo al más nuevo.
@@ -838,6 +897,13 @@ pub struct View {
     hover: Option<usize>,
     /// Botón que se está pulsando y dónde empezó el clic.
     pressed: Option<(usize, i32, i32)>,
+}
+
+/// Un trozo de la ventana, con el panel y el fondo, pero sin la imagen
+/// animada que va encima.
+struct Under {
+    rect: D2D_RECT_F,
+    px: Vec<u32>,
 }
 
 /// De dónde sale una imagen ya leída: archivo, caja en píxeles y recorte.
@@ -909,6 +975,7 @@ impl View {
             panel,
             radius,
             face,
+            fade: None,
             text_w: text_widths(widget, max_text_w, gfx.px(CELL_GAP), gfx.scale),
             frames: vec![Frame::default(); n],
             old_frames: vec![Frame::default(); n],
@@ -918,6 +985,8 @@ impl View {
             inks: vec![Ink::Default; n],
             images: (0..n).map(|_| None).collect(),
             image_keys: vec![None; n],
+            anims: (0..n).map(|_| None).collect(),
+            unders: (0..n).map(|_| None).collect(),
             cals: (0..n).map(|_| None).collect(),
             series: (0..n).map(|_| VecDeque::new()).collect(),
             scrolled: vec![0.0; n],
@@ -927,6 +996,7 @@ impl View {
             pressed: None,
         };
         view.c.t.set_colors(face);
+        view.fade = view.fade_brush();
         view.set_backdrop(backdrop);
         Ok(view)
     }
@@ -950,6 +1020,61 @@ impl View {
         had || self.glass.is_some()
     }
 
+    /// El degradado del panel, a la medida de la ventana. Sin él (o si no se
+    /// puede crear), se pinta liso.
+    fn fade_brush(&self) -> Option<ID2D1Brush> {
+        let toward = self.face.fade?.toward;
+        let mut ends = panel_ends(self.face)?;
+        if toward == Toward::In {
+            ends.reverse();
+        }
+        let stop = |position, rgb| D2D1_GRADIENT_STOP {
+            position,
+            color: hex(rgb, 1.0),
+        };
+        let (w, h) = (self.c.size.cx as f32, self.c.size.cy as f32);
+        let center = Vector2 {
+            x: w / 2.0,
+            y: h / 2.0,
+        };
+        let rt = &self.c.t.rt;
+        unsafe {
+            let stops = rt
+                .CreateGradientStopCollection(
+                    &[stop(0.0, ends[0]), stop(1.0, ends[1])],
+                    D2D1_GAMMA_2_2,
+                    D2D1_EXTEND_MODE_CLAMP,
+                )
+                .ok()?;
+            match toward {
+                Toward::Side(x, y) => {
+                    let (x, y) = (f32::from(x) * center.x, f32::from(y) * center.y);
+                    let at = |s: f32| Vector2 {
+                        x: center.x + x * s,
+                        y: center.y + y * s,
+                    };
+                    let line = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: at(-1.0),
+                        endPoint: at(1.0),
+                    };
+                    let brush = rt.CreateLinearGradientBrush(&line, None, &stops).ok()?;
+                    brush.cast().ok()
+                }
+                // La elipse que pasa por las esquinas.
+                Toward::Out | Toward::In => {
+                    let ellipse = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                        center,
+                        gradientOriginOffset: Vector2::default(),
+                        radiusX: center.x * std::f32::consts::SQRT_2,
+                        radiusY: center.y * std::f32::consts::SQRT_2,
+                    };
+                    let brush = rt.CreateRadialGradientBrush(&ellipse, None, &stops).ok()?;
+                    brush.cast().ok()
+                }
+            }
+        }
+    }
+
     /// Toma el color de Harusaka actual (ver [`set_accent_rgb`]). No repinta.
     pub fn refresh_accent(&self) {
         self.c.t.set_colors(self.face);
@@ -963,6 +1088,7 @@ impl View {
         }
         let before = std::mem::replace(&mut self.face, face);
         self.c.t.set_colors(face);
+        self.fade = self.fade_brush();
         if face.opacity != before.opacity || face.solid.is_some() != before.solid.is_some() {
             self.set_backdrop(backdrop);
         }
@@ -1165,9 +1291,116 @@ impl View {
         if self.image_keys[node] == key {
             return false;
         }
-        self.images[node] = file.and_then(|f| crate::image::load(f, bw, bh, crop.as_ref()).ok());
+        // Primero se suelta la de antes: su memoria cuenta para la nueva.
+        self.anims[node] = None;
+        (self.images[node], self.anims[node]) = file
+            .and_then(|f| crate::image::load(f, bw, bh, crop.as_ref()).ok())
+            .map_or((None, None), |(img, anim)| (Some(img), anim));
         self.image_keys[node] = key;
         true
+    }
+
+    /// Tiene alguna imagen que se mueve.
+    pub fn animated(&self) -> bool {
+        self.anims.iter().any(Option::is_some)
+    }
+
+    /// Suelta los fotogramas: la ventana se va a cerrar.
+    pub fn stop(&mut self) {
+        self.anims.fill_with(|| None);
+        self.unders.fill_with(|| None);
+    }
+
+    /// Dónde está cada imagen que se mueve, en píxeles de la ventana.
+    pub fn moving(&self) -> impl Iterator<Item = RECT> + '_ {
+        let boxes = self.anims.iter().zip(&self.frames);
+        boxes.filter(|(a, _)| a.is_some()).map(|(_, f)| RECT {
+            left: f.x as i32,
+            top: f.y as i32,
+            right: (f.x + f.w) as i32,
+            bottom: (f.y + f.h) as i32,
+        })
+    }
+
+    /// Avanza las imágenes animadas hasta `now`; en `changed`, los nodos que
+    /// cambiaron. Devuelve cuándo toca el siguiente cambio.
+    pub fn step(&mut self, now: u64, changed: &mut Vec<usize>) -> Option<u64> {
+        let mut next: Option<u64> = None;
+        for (i, (anim, img)) in self.anims.iter_mut().zip(&mut self.images).enumerate() {
+            if let (Some(anim), Some(img)) = (anim, img) {
+                let (moved, due) = anim.step(now, img);
+                if moved {
+                    changed.push(i);
+                }
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
+        }
+        next
+    }
+
+    /// Repinta las imágenes animadas de `changed`, que ya tienen puesto su
+    /// fotograma. Si nada más ocupa su sitio, no pasa por Direct2D: copia lo
+    /// que hay debajo, que se guarda la primera vez, y pone el fotograma.
+    pub fn advance(&mut self, gfx: &Gfx, widget: &Widget, changed: &[usize]) -> Result<()> {
+        let mut slow = Vec::new();
+        for &i in changed {
+            let alone = |r: &D2D_RECT_F| {
+                widget.nodes.iter().enumerate().all(|(k, n)| {
+                    // Lo que contiene a los demás no pinta en su sitio.
+                    k == i
+                        || self
+                            .node_rect(n, k, &self.frames[k])
+                            .is_none_or(|o| !intersects(&o, r))
+                })
+            };
+            let rect = self
+                .node_rect(&widget.nodes[i], i, &self.frames[i])
+                .filter(|_| self.band(i).is_none())
+                .filter(alone);
+            let Some(rect) = rect else {
+                slow.push(i);
+                continue;
+            };
+            if self.unders[i].is_none() {
+                let img = self.images[i].take();
+                let res = self.compose(gfx, widget, rect);
+                self.images[i] = img;
+                res?;
+                let mut px = Vec::new();
+                self.rows(rect, |row| px.extend_from_slice(row));
+                self.unders[i] = Some(Under { rect, px });
+            }
+            if let Some(u) = &self.unders[i] {
+                let w = (u.rect.right - u.rect.left) as usize;
+                let mut from = u.px.chunks_exact(w.max(1));
+                self.rows(u.rect, |row| {
+                    if let Some(f) = from.next() {
+                        row.copy_from_slice(f);
+                    }
+                });
+            }
+            self.draw_images(widget, &rect, false);
+            self.c.present(Some(to_rect(rect)))?;
+        }
+        if slow.is_empty() {
+            return Ok(());
+        }
+        self.update(gfx, widget, &slow, false)
+    }
+
+    /// Las filas de `r` (en píxeles enteros, dentro de la ventana) en la DIB.
+    fn rows(&self, r: D2D_RECT_F, mut each: impl FnMut(&mut [u32])) {
+        let w = self.c.size.cx as usize;
+        let n = w * self.c.size.cy as usize;
+        let dst = unsafe {
+            let _ = GdiFlush();
+            // SAFETY: la DIB es de `size` píxeles de 32 bits y vive tanto
+            // como la vista; nadie más la toca mientras tanto.
+            std::slice::from_raw_parts_mut(self.c.bits, n)
+        };
+        for y in r.top as usize..r.bottom as usize {
+            each(&mut dst[y * w + r.left as usize..y * w + r.right as usize]);
+        }
     }
 
     /// Cambia la fecha de un nodo `calendar` (año, mes y día; `None` sin
@@ -1385,6 +1618,13 @@ impl View {
                 None => return Ok(()), // nada visible cambió
             }
         };
+        for u in &mut self.unders {
+            if u.as_ref()
+                .is_some_and(|u| dirty.as_ref().is_none_or(|d| intersects(&u.rect, d)))
+            {
+                *u = None;
+            }
+        }
         self.paint(gfx, widget, dirty)
     }
 
@@ -1731,6 +1971,12 @@ impl View {
             right: self.c.size.cx as f32,
             bottom: self.c.size.cy as f32,
         });
+        self.compose(gfx, widget, clip)?;
+        self.c.present(dirty.map(to_rect))
+    }
+
+    /// Dibuja en la DIB lo que cae en `clip`, sin enseñarlo.
+    fn compose(&self, gfx: &Gfx, widget: &Widget, clip: D2D_RECT_F) -> Result<()> {
         let (tg, rt) = (&self.c.t, &self.c.t.rt);
         unsafe {
             rt.BeginDraw();
@@ -1740,9 +1986,14 @@ impl View {
             // el widget se tiene que poder arrastrar y abrir su menú también
             // sin panel. Con `MIN_HIT` no se ve.
             let o = panel_opacity(self.face.opacity);
-            tg.bg.SetOpacity(o.max(MIN_HIT));
             tg.edge.SetOpacity(o);
-            rt.FillGeometry(&self.panel, &tg.bg, None);
+            if let Some(fade) = &self.fade {
+                fade.SetOpacity(o.max(MIN_HIT));
+                rt.FillGeometry(&self.panel, fade, None);
+            } else {
+                tg.bg.SetOpacity(o.max(MIN_HIT));
+                rt.FillGeometry(&self.panel, &tg.bg, None);
+            }
             rt.DrawGeometry(&self.panel, &tg.edge, 1.0, None);
             // Las imágenes van entre el panel y lo demás: un texto encima de
             // una foto se lee. Solo quien las tiene paga la pasada de más.
@@ -1853,12 +2104,7 @@ impl View {
             rt.EndDraw(None, None)?;
             res?;
         }
-        let rect = RECT {
-            left: clip.left as i32,
-            top: clip.top as i32,
-            right: clip.right as i32,
-            bottom: clip.bottom as i32,
-        };
+        let rect = to_rect(clip);
         // Direct2D dibuja directamente en la DIB. Encima, los iconos de los
         // botones, a mano; debajo, el fondo. Las dos cosas, solo en lo
         // repintado (fuera, la DIB conserva la composición anterior).
@@ -1873,7 +2119,7 @@ impl View {
                 backdrop::compose_under(dst, glass, self.c.size.cx as usize, rect);
             }
         }
-        self.c.present(dirty.map(|_| rect))
+        Ok(())
     }
 
     /// Hay imágenes (`icons`: iconos de botones; si no, las de `image`) que
@@ -2241,6 +2487,15 @@ fn union(a: Option<D2D_RECT_F>, b: D2D_RECT_F) -> D2D_RECT_F {
     }
 }
 
+fn to_rect(r: D2D_RECT_F) -> RECT {
+    RECT {
+        left: r.left as i32,
+        top: r.top as i32,
+        right: r.right as i32,
+        bottom: r.bottom as i32,
+    }
+}
+
 fn intersects(a: &D2D_RECT_F, b: &D2D_RECT_F) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
@@ -2511,12 +2766,55 @@ mod tests {
             assert_eq!(look(&mut view), before);
             // Un color liso tapa del todo y elige el texto que se lee.
             let mut solid = dark;
-            solid.set_solid(0xF6D3DF);
+            solid.set_solid(0xF6D3DF, None);
             assert!(view.set_face(solid, None));
             let (bg, text) = look(&mut view);
             assert!(bg == 0xDF && text > 300, "{bg:x} {text}");
             let middle = (size.cy / 2 * size.cx + 6) as usize;
             assert_eq!(*view.c.bits.add(middle) >> 24, 255);
+            // Un degradado empieza y acaba donde dice.
+            for (toward, from, to) in [
+                (Toward::Side(0, 1), (0.5, 0.03), (0.5, 0.97)),
+                (Toward::Side(0, -1), (0.5, 0.97), (0.5, 0.03)),
+                (Toward::Side(1, 0), (0.02, 0.5), (0.98, 0.5)),
+                (Toward::Side(-1, 0), (0.98, 0.5), (0.02, 0.5)),
+                (Toward::Side(1, 1), (0.04, 0.06), (0.96, 0.94)),
+                (Toward::Side(-1, -1), (0.96, 0.94), (0.04, 0.06)),
+                (Toward::Side(-1, 1), (0.96, 0.06), (0.04, 0.94)),
+                (Toward::Side(1, -1), (0.04, 0.94), (0.96, 0.06)),
+                (Toward::Out, (0.5, 0.5), (0.04, 0.06)),
+                (Toward::In, (0.96, 0.94), (0.5, 0.5)),
+            ] {
+                let mut face = dark;
+                face.set_solid(
+                    0x102030,
+                    Some(crate::desk::Fade {
+                        to: 0x104070,
+                        toward,
+                    }),
+                );
+                assert!(view.set_face(face, None));
+                // Solo el panel, sin el texto.
+                let clip = D2D_RECT_F {
+                    left: 0.0,
+                    top: 0.0,
+                    right: size.cx as f32,
+                    bottom: size.cy as f32,
+                };
+                let texts = std::mem::take(&mut view.texts);
+                view.texts = texts.iter().map(|_| None).collect();
+                view.compose(&gfx, &widget, clip).unwrap();
+                view.texts = texts;
+                let blue = |(x, y): (f32, f32)| {
+                    let at = (y * size.cy as f32) as i32 * size.cx + (x * size.cx as f32) as i32;
+                    (*view.c.bits.add(at as usize) & 0xFF) as i32
+                };
+                let (a, b) = (blue(from), blue(to));
+                assert!(
+                    (a - 0x30).abs() < 8 && (b - 0x70).abs() < 8,
+                    "{toward:?} {a} {b}"
+                );
+            }
             assert!(view.set_face(dark, None));
             assert_eq!(look(&mut view), before);
             drop(view);
@@ -2537,22 +2835,62 @@ mod tests {
                 for b in steps {
                     let bg = r << 16 | g << 8 | b;
                     let mut face = Face::default();
-                    face.set_solid(bg);
-                    let ink = text_on(bg);
-                    assert!(contrast(ink, bg) >= 4.0, "{bg:06X}");
-                    assert!(
-                        muted_on(bg) == ink || contrast(muted_on(bg), bg) >= MIN_TEXT,
-                        "{bg:06X}"
-                    );
-                    assert!(contrast(accent_on(face), bg) >= MIN_SHAPE, "{bg:06X}");
-                    for c in theme(face).status {
-                        assert!(contrast(to_rgb(c), bg) >= MIN_SHAPE, "{bg:06X}");
-                    }
+                    face.set_solid(bg, None);
+                    assert_eq!(panel_ends(face), Some([bg; 2]));
+                    assert_legible(face);
                 }
             }
         }
         // Donde ya se lee, el color de Harusaka no cambia.
-        assert_eq!(legible(DEFAULT_ACCENT, 0x1B1D22), DEFAULT_ACCENT);
+        assert_eq!(legible(DEFAULT_ACCENT, [0x1B1D22; 3]), DEFAULT_ACCENT);
+    }
+
+    fn assert_legible(face: Face) {
+        let ink = if face.light { INK_DARK } else { INK_LIGHT };
+        let muted = muted_on(shades(face).unwrap());
+        for bg in along(panel_ends(face).unwrap()) {
+            assert!(contrast(ink, bg) >= 4.0, "{face:?} {bg:06X}");
+            assert!(
+                muted == ink || contrast(muted, bg) >= MIN_TEXT,
+                "{face:?} {bg:06X}"
+            );
+            assert!(
+                contrast(accent_on(face), bg) >= MIN_SHAPE,
+                "{face:?} {bg:06X}"
+            );
+            for c in theme(face).status {
+                assert!(contrast(to_rgb(c), bg) >= MIN_SHAPE, "{face:?} {bg:06X}");
+            }
+        }
+    }
+
+    /// Lo mismo en cualquier punto de cualquier degradado.
+    #[test]
+    fn fades_stay_legible() {
+        let steps = [0u32, 0x55, 0x80, 0xAA, 0xFF];
+        let all: Vec<u32> = (0..125usize)
+            .map(|k| steps[k / 25] << 16 | steps[k / 5 % 5] << 8 | steps[k % 5])
+            .collect();
+        // Son 15.625: repartidos entre hilos.
+        std::thread::scope(|t| {
+            for part in all.chunks(16) {
+                let all = &all;
+                t.spawn(move || {
+                    for (&a, &to) in part.iter().flat_map(|a| all.iter().map(move |b| (a, b))) {
+                        let mut face = Face::default();
+                        let toward = Toward::Out;
+                        face.set_solid(a, Some(crate::desk::Fade { to, toward }));
+                        assert_legible(face);
+                    }
+                });
+            }
+        });
+        // Donde ya se lee, los colores no cambian; donde no, se acercan.
+        assert_eq!(fade_ends(0x1F2A44, 0x4A2B57), [0x1F2A44, 0x4A2B57]);
+        let [a, b] = fade_ends(0x000000, 0xFFFFFF);
+        assert!(contrast(a, b) > 3.5, "{a:06X} {b:06X}");
+        assert!([a, b] != [0x000000, 0xFFFFFF]);
+        assert_eq!(fade_ends(0xFFFFFF, 0x000000), [b, a]);
     }
 
     /// Una nota larga se recorre hasta su última línea, siempre por líneas

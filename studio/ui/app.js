@@ -54,8 +54,10 @@ const isQuick = (w) => !!w.hotkey && !w.desktop;
 const copiesOf = (folder) => state ? state.copies.filter((c) => c.widget === folder) : [];
 const mb = (bytes) => (bytes / 1048576).toLocaleString(LANG, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " MB";
 
-function preview(w, cls) {
-  const img = el("img", { src: previewUrl(w), alt: "", class: cls });
+// `panel`: "light" o un color sin #, para verlo con ese panel.
+function preview(w, cls, panel) {
+  const url = previewUrl(w);
+  const img = el("img", { src: panel ? url + (url.includes("?") ? "&" : "?") + "panel=" + panel : url, alt: "", class: cls });
   img.addEventListener("error", () => img.replaceWith(el("span", { class: "noart", text: w.name })));
   return img;
 }
@@ -631,13 +633,15 @@ function renderDesk() {
     if (cx < screen.x || cy < screen.y || cx > screen.x + screen.w || cy > screen.y + screen.h) continue;
     const isSel = selected && selected.copy === c.copy && selected.widget === c.widget;
     const mini = el("div", {
-      class: "mini" + (c.tone === "claro" ? " light" : "") + (c.panel ? " solid" : "") + (isSel ? " selected" : ""),
+      class: "mini" + (c.tone === "claro" ? " light" : "") + (isSel ? " selected" : ""),
       role: "button",
       tabindex: "0",
       "aria-label": w.name,
       "aria-pressed": isSel ? "true" : "false",
-    }, preview(w));
-    if (c.panel) mini.style.backgroundColor = c.panel;
+    }, preview(w, null, c.fade ? [c.panel.slice(1), c.fade.hasta.slice(1), c.fade.hacia].join("-") : c.panel ? c.panel.slice(1) : c.tone === "claro" ? "light" : null));
+    // Asoma por los bordes, si el dibujo no llena la miniatura del todo.
+    if (c.fade) mini.style.background = cssFade(WAYS.find(([id]) => id === c.fade.hacia)[1], ...c.ends);
+    else if (c.panel) mini.style.backgroundColor = c.panel;
     mini.style.left = (c.x - screen.x) / screen.w * 100 + "%";
     mini.style.top = (c.y - screen.y) / screen.h * 100 + "%";
     mini.style.width = c.w / screen.w * 100 + "%";
@@ -820,6 +824,63 @@ const PANELS = [
 // El último color liso de cada copia, para volver a él desde el cristal.
 const lastPanel = new Map();
 
+// Degradados ya combinados: de qué color a cuál. En todos se lee el texto.
+const FADES = [
+  ["#1F2A44", "#4A2B57", tr("Dusk", "Anochecer")], ["#14284B", "#1F6A85", tr("Ocean", "Océano")], ["#123038", "#2B6857", "Aurora"],
+  ["#2A1B3D", "#6B2A5F", tr("Grape", "Uva")], ["#3A1420", "#8A3B2A", tr("Ember", "Brasa")], ["#17191E", "#3D4350", tr("Graphite", "Grafito")],
+  ["#FBE9EF", "#F0A9C2", "Sakura"], ["#FCE7CB", "#F3B0B8", tr("Dawn", "Amanecer")], ["#FFE6D6", "#F7AF92", tr("Peach", "Melocotón")],
+  ["#F1E9FC", "#C8B1EC", tr("Lavender", "Lavanda")], ["#E2EEFB", "#A9C4F0", tr("Breeze", "Brisa")], ["#E9F5E6", "#A3D9C6", tr("Mint", "Menta")],
+];
+// Hacia dónde va, por su nombre en Harusaka, con el degradado de CSS que lo
+// enseña y su flecha.
+const WAYS = [
+  ["abajo", "to bottom", "↓", tr("From top to bottom", "De arriba abajo")], ["arriba", "to top", "↑", tr("From bottom to top", "De abajo arriba")],
+  ["derecha", "to right", "→", tr("From left to right", "De izquierda a derecha")], ["izquierda", "to left", "←", tr("From right to left", "De derecha a izquierda")],
+  ["afuera", "out", "", tr("From the inside out", "De dentro afuera")],
+  ["abajo-derecha", "to bottom right", "↘", tr("Diagonal, down to the right", "En diagonal, abajo a la derecha")], ["abajo-izquierda", "to bottom left", "↙", tr("Diagonal, down to the left", "En diagonal, abajo a la izquierda")],
+  ["arriba-derecha", "to top right", "↗", tr("Diagonal, up to the right", "En diagonal, arriba a la derecha")], ["arriba-izquierda", "to top left", "↖", tr("Diagonal, up to the left", "En diagonal, arriba a la izquierda")],
+  ["adentro", "in", "", tr("From the outside in", "De fuera adentro")],
+];
+const cssFade = (way, a, b) => way === "out" ? `radial-gradient(${a}, ${b})` : way === "in" ? `radial-gradient(${b}, ${a})` : `linear-gradient(${way}, ${a}, ${b})`;
+// El último degradado de cada copia, para volver a él.
+const lastFade = new Map();
+
+const fadeCommand = (c, from, to, way) => ({ cmd: "panel", copy: c.copy, widget: c.widget, value: from.toUpperCase(), fade: { hasta: to.toUpperCase(), hacia: way } });
+
+function fadeField(c) {
+  const [from, to, way] = [c.panel, c.fade.hasta, c.fade.hacia];
+  const set = (a, b, w) => { if (a.toUpperCase() !== from || b.toUpperCase() !== to || w !== way) send(fadeCommand(c, a, b, w)); };
+  const css = WAYS.find(([id]) => id === way)[1];
+  const presets = el("div", { class: "swatches panels", role: "group", "aria-label": tr("Ready-made gradients", "Degradados ya hechos") },
+    ...FADES.map(([a, b, name], i) => {
+      const on = a === from && b === to;
+      const s = el("button", { id: `fade-${i}`, class: "swatch", title: name, "aria-label": name, "aria-pressed": on ? "true" : "false", onclick: () => set(a, b, way) });
+      s.style.background = cssFade(css, a, b);
+      return s;
+    }));
+  const pick = (id, label, value, change) => {
+    const input = el("input", { type: "color", id, value: value.toLowerCase(), "aria-label": label,
+      // Sin el foco: con él, el panel de Studio no se vuelve a pintar.
+      onchange: (e) => { const v = e.target.value; e.target.blur(); change(v); } });
+    return el("label", { class: "fade-end" }, input, el("span", { text: label }));
+  };
+  const ways = el("div", { class: "ways", role: "group", "aria-label": tr("Direction", "Dirección") },
+    ...WAYS.map(([id, w, arrow, name]) => {
+      const b = el("button", { id: `way-${id}`, text: arrow, title: name, "aria-label": name, "aria-pressed": id === way ? "true" : "false", onclick: () => set(from, to, id) });
+      b.style.background = cssFade(w, c.ends[0], c.ends[1]);
+      b.style.color = c.tone === "claro" ? INK_DARK : INK_LIGHT;
+      return b;
+    }));
+  const softer = c.ends[0] !== from || c.ends[1] !== to;
+  return el("div", { class: "fade" }, presets,
+    el("div", { class: "fade-ends" },
+      pick("fade-from", tr("From", "Desde"), from, (v) => set(v, to, way)),
+      pick("fade-to", tr("To", "Hasta"), to, (v) => set(from, v, way)),
+      el("button", { id: "fade-swap", class: "btn small", text: tr("Swap", "Invertir"), title: tr("Swaps the two colors", "Cambia un color por el otro"), onclick: () => set(to, from, way) })),
+    ways,
+    softer ? el("div", { class: "field-help", id: "fade-softer", text: tr("These two colors are very different: one is shown closer to the other, so the text can be read everywhere.", "Son dos colores muy distintos: uno se ve más parecido al otro, para que el texto se lea en todo el widget.") }) : null);
+}
+
 function panelSwatches(c) {
   const choose = (hex) => {
     if (hex.toUpperCase() !== c.panel) send({ cmd: "panel", copy: c.copy, widget: c.widget, value: hex.toUpperCase() });
@@ -878,17 +939,24 @@ function opacityField(c) {
   });
   const help = state.same_opacity
     ? tr("The same on all widgets: changing it here changes them all.", "Igual en todos los widgets: al cambiarlo aquí, cambia en todos.")
+    : c.fade
+      ? tr("A gradient that stays still. The slider sets the transparency.", "Un degradado fijo. La barra es la transparencia.")
     : c.panel
       ? tr("Solid color, no glass. The slider sets the transparency: lower it to see the desktop behind.", "Color liso, sin cristal. La barra es la transparencia: al bajarla, se ve el escritorio detrás.")
       : tr("Light works best with light wallpapers. The slider sets the transparency: the content always stays sharp.", "El claro va mejor con fondos de escritorio claros. La barra es la transparencia: el contenido se ve siempre nítido.");
-  if (c.panel) lastPanel.set(`${c.copy}/${c.widget}`, c.panel);
-  const look = c.panel ? "color" : c.tone ?? "oscuro";
-  // La orden que pone el aspecto `id` (cristal oscuro, cristal claro o color).
-  const lookCommand = (id) => id === "color"
-    ? { cmd: "panel", copy: c.copy, widget: c.widget, value: c.panel ?? lastPanel.get(`${c.copy}/${c.widget}`) ?? PANELS[0][0] }
+  const key = `${c.copy}/${c.widget}`;
+  if (c.fade) lastFade.set(key, [c.panel, c.fade.hasta, c.fade.hacia]);
+  else if (c.panel) lastPanel.set(key, c.panel);
+  const look = c.fade ? "degradado" : c.panel ? "color" : c.tone ?? "oscuro";
+  // La orden que pone el aspecto `id` (cristal oscuro o claro, color o
+  // degradado).
+  const lookCommand = (id) => id === "degradado"
+    ? fadeCommand(c, ...(lastFade.get(key) ?? [FADES[0][0], FADES[0][1], "abajo"]))
+    : id === "color"
+    ? { cmd: "panel", copy: c.copy, widget: c.widget, value: (c.fade ? null : c.panel) ?? lastPanel.get(key) ?? PANELS[0][0] }
     : { cmd: "tone", copy: c.copy, widget: c.widget, value: id };
-  const looks = el("div", { class: "segmented", role: "group", "aria-label": tr("Widget background", "Fondo del widget") },
-    ...[["oscuro", tr("Dark", "Oscuro"), tr("Dark glass", "Cristal oscuro")], ["claro", tr("Light", "Claro"), tr("Light glass", "Cristal claro")], ["color", "Color", tr("Solid color", "Color liso")]]
+  const looks = el("div", { class: "segmented backs", role: "group", "aria-label": tr("Widget background", "Fondo del widget") },
+    ...[["oscuro", tr("Dark", "Oscuro"), tr("Dark glass", "Cristal oscuro")], ["claro", tr("Light", "Claro"), tr("Light glass", "Cristal claro")], ["color", "Color", tr("Solid color", "Color liso")], ["degradado", tr("Gradient", "Degradado"), tr("Two colors", "Dos colores")]]
       .map(([id, text, title]) => el("button", {
         id: `look-${id}`, text, title, "aria-pressed": id === look ? "true" : "false",
         onclick: () => { if (id !== look) send(lookCommand(id)); },
@@ -896,7 +964,7 @@ function opacityField(c) {
   return el("div", { class: "field" },
     el("div", { class: "field-head" }, el("label", { class: "field-label", for: "opacity", text: tr("Background", "Fondo") }), shown),
     looks,
-    c.panel ? panelSwatches(c) : null,
+    c.fade ? fadeField(c) : c.panel ? panelSwatches(c) : null,
     range,
     el("div", { class: "field-help muted", text: help }),
     el("div", { class: "opacity-actions" },
@@ -1205,6 +1273,7 @@ function renderSettings() {
   renderColor();
   $("language").value = LANG;
   $("autostart").checked = !!state.autostart;
+  $("animations").checked = state.animations !== false;
   $("dir").textContent = state.dir ?? "—";
   $("open-dir").disabled = !state.dir;
   const parts = [tr(`Version ${state.version}`, `Versión ${state.version}`), tr("running", "en marcha")];
@@ -1434,6 +1503,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("open-dir").addEventListener("click", () => send({ cmd: "folder" }));
   $("open-repo").addEventListener("click", () => send({ cmd: "open", url: "https://github.com/darieeldl/harusaka" }));
   $("autostart").addEventListener("change", (e) => send({ cmd: "autostart", on: e.target.checked }));
+  $("animations").addEventListener("change", (e) => send({ cmd: "animations", on: e.target.checked }));
   $("auto-update").addEventListener("change", (e) => send({ cmd: "auto-update", on: e.target.checked }));
   $("update-btn").addEventListener("click", () => {
     const u = state?.update;

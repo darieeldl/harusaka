@@ -719,6 +719,27 @@ fn serve(_id: wry::WebViewId, req: Request<Vec<u8>>, responder: RequestAsyncResp
         });
         return;
     }
+    // Una miniatura del escritorio con el panel claro o de color.
+    if let (Some(folder), Some(panel)) = (
+        path.strip_prefix("/preview/").and_then(percent_decode),
+        req.uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("panel="))),
+    ) {
+        let panel = panel.to_owned();
+        std::thread::spawn(move || {
+            let (dir, color) = KNOWN.lock().map_or((None, None), |k| {
+                let dir = k.widgets.iter().find(|(f, _)| *f == folder);
+                (dir.map(|(_, p)| p.clone()), k.color.clone())
+            });
+            let png = dir
+                .and_then(|d| maker::look(&d, &panel, color.as_deref()))
+                // Mejor la de siempre que un hueco.
+                .or_else(|| preview(&folder));
+            responder.respond(response(png.map(|p| ("image/png", Cow::Owned(p)))));
+        });
+        return;
+    }
     responder.respond(response(serve_now(path)));
 }
 

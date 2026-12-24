@@ -23,6 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
+use crate::desk::Fade;
 use crate::lang::Lang;
 use crate::search::Look;
 
@@ -107,11 +108,12 @@ pub enum Command {
         all: bool,
     },
     /// Un color liso para el panel de una copia, 0xRRGGBB (de `"#RRGGBB"`), en
-    /// vez del cristal; con `all`, de todas.
+    /// vez del cristal, o el degradado que empieza en él; con `all`, de todas.
     Panel {
         copy: usize,
         widget: String,
         rgb: u32,
+        fade: Option<Fade>,
         all: bool,
     },
     /// «Sincronizar» el fondo y el tono de todas las copias; al encenderlo,
@@ -125,6 +127,8 @@ pub enum Command {
     Color(u32),
     /// El estilo del buscador.
     SearchLook(Look),
+    /// Las imágenes animadas se mueven.
+    Animations(bool),
     /// El idioma de Harusaka (`"en"` o `"es"`).
     Language(Lang),
 }
@@ -194,10 +198,15 @@ pub fn parse_command(data: &[u8]) -> Option<Command> {
             copy: index("copy")?,
             widget: text("widget")?,
             rgb: crate::desk::parse_color(v.get("value")?.as_str()?)?,
+            fade: match v.get("fade") {
+                None => None,
+                Some(f) => Some(Fade::parse(f)?),
+            },
             all: all()?,
         },
         "color" => Command::Color(crate::desk::parse_color(v.get("value")?.as_str()?)?),
         "search-look" => Command::SearchLook(Look::parse(v.get("value")?.as_str()?)?),
+        "animations" => Command::Animations(v.get("on")?.as_bool()?),
         "language" => Command::Language(Lang::parse(v.get("value")?.as_str()?)?),
         "same-opacity" => Command::SameOpacity {
             on: v.get("on")?.as_bool()?,
@@ -320,6 +329,10 @@ mod tests {
             Some(Command::Autostart(false))
         );
         assert_eq!(p(r#"{"cmd": "autostart", "on": "sí"}"#), None);
+        assert_eq!(
+            p(r#"{"cmd": "animations", "on": false}"#),
+            Some(Command::Animations(false))
+        );
         assert_eq!(p(r#"{"cmd": "check-update"}"#), Some(Command::CheckUpdate));
         assert_eq!(
             p(r#"{"cmd": "auto-update", "on": false}"#),
@@ -417,10 +430,28 @@ mod tests {
                 copy: 1,
                 widget: "clock".into(),
                 rgb: 0xF6D3DF,
+                fade: None,
                 all: true
             })
         );
+        assert_eq!(
+            p(
+                r##"{"cmd": "panel", "copy": 1, "widget": "clock", "value": "#1F2A44",
+                "fade": {"hasta": "#4A2B57", "hacia": "arriba"}}"##
+            ),
+            Some(Command::Panel {
+                copy: 1,
+                widget: "clock".into(),
+                rgb: 0x1F2A44,
+                fade: Some(Fade {
+                    to: 0x4A2B57,
+                    toward: crate::desk::Toward::Side(0, -1),
+                }),
+                all: false
+            })
+        );
         for bad in [
+            r##"{"cmd": "panel", "copy": 1, "widget": "clock", "value": "#1F2A44", "fade": {"hasta": "#4A2B57"}}"##,
             r#"{"cmd": "panel", "copy": 1, "widget": "clock", "value": "rosa"}"#,
             r#"{"cmd": "panel", "copy": 1, "widget": "clock"}"#,
             r#"{"cmd": "tone", "copy": 1, "widget": "clock", "value": true}"#,

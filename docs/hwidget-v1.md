@@ -107,7 +107,11 @@ esté vacía) no la toca.
   siempre entero. `tono` (opcional, en cada copia: `"oscuro"`, el de por
   defecto, o `"claro"`) es el tema de su panel (§5). `panel` (opcional, en cada
   copia, `"#RRGGBB"`) es un color liso en vez del cristal; con él, `tono` no
-  cuenta. `fondo_igual` (opcional)
+  cuenta. `degradado` (opcional, con `panel`; desde Harusaka 0.19.0:
+  `{"hasta": "#RRGGBB", "hacia": "abajo"}`) pasa de ese color a otro. `hacia` es
+  `abajo`, `arriba`, `derecha`, `izquierda`, `abajo-derecha`,
+  `abajo-izquierda`, `arriba-derecha`, `arriba-izquierda`, `afuera` (del centro
+  al borde) o `adentro`. `fondo_igual` (opcional)
   hace que cambiar el fondo, el tono o el color en una copia los cambie en todas. `nota`
   (en las copias de un widget con `note`, §3) es el número de su nota. `color` (opcional, `"#RRGGBB"`) es el color de
   Harusaka, el de barras y anillos; sin él, Sakura (`#E0709A`). Un widget sin ninguna copia es uno recién instalado y
@@ -311,6 +315,18 @@ avisa de que el componente es desconocido y pide actualizar Harusaka).
   - `zoom` (1–4, 1 si falta): 1 es lo justo para llenar la caja.
   - `radius` (0–128 px lógicos, 12 si falta): las esquinas de `rounded`.
 - Dentro de un `row`, se centra en vertical, como un anillo.
+- **Animadas** (desde Harusaka 0.19.0; un motor anterior enseña la primera
+  imagen): un PNG animado (APNG), con la extensión `.png`. Harusaka Studio
+  convierte los GIF al añadirlos; un `.gif` no vale en el paquete.
+  - Hasta 256 × 256 píxeles y 120 fotogramas; si no, es un error.
+  - Se mueven a 25 fotogramas por segundo como mucho: los más seguidos se
+    juntan y la animación dura lo mismo. Se repite siempre.
+  - Los fotogramas de una imagen ocupan hasta 8 MB de memoria, y los de todos
+    los widgets, 12 MB. Si no caben, se ven menos fotogramas; sin sitio, la
+    imagen se queda quieta en el primero.
+  - Solo se mueven mientras se ven: se paran si una ventana las tapa, aunque
+    sea en parte, y con la pantalla apagada. El usuario puede dejarlas quietas
+    (Studio > Ajustes > Animaciones).
 - PNG de hasta 1 MB y 512 × 512 píxeles. Cuentan para el límite de `assets/`
   (§7).
 
@@ -813,7 +829,9 @@ oscuro; las demás imágenes, tal cual.
 
 En vez del cristal, el usuario puede elegir un **color liso** (en Studio). El
 texto se pone oscuro o claro, el que mejor se lea sobre ese color, y los colores
-con nombre se acercan al del texto lo justo para distinguirse.
+con nombre se acercan al del texto lo justo para distinguirse. También puede
+elegir un **degradado** fijo de dos colores: si el mismo texto no se leería en
+todo él, uno de los colores se pinta más parecido al otro.
 
 Sin `style`, un `text` usa `body`.
 
@@ -856,7 +874,7 @@ Superar un límite es un error de carga (o, en ejecución, el dato se descarta):
 | Intervalo mínimo de cada proveedor  | ver §4 |
 | `value` de `bar` y `ring`           | 0–100 |
 | `color.when`                        | 1–8 reglas; umbrales de ±1.000.000.000 |
-| `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px |
+| `image`                             | caja `w`, `h` de 8–256 px lógicos; PNG de hasta 1 MB y 512 × 512 px; animado, 256 × 256 px y 120 fotogramas |
 | `size` de `button`                  | 24–96 px lógicos |
 | `columns` de `grid`                 | 1–12 |
 | `note`                              | una por widget; `h` 40–1200 px lógicos; `placeholder` de 120 caracteres; 10.000 caracteres escritos |

@@ -87,6 +87,45 @@ pub fn template(name: &str, accent: Option<&str>) -> Option<Vec<u8>> {
     res.ok().map(|(_, png)| png)
 }
 
+/// Las miniaturas ya dibujadas: la página las pide otra vez a cada cambio del
+/// escritorio, y cada dibujo es un proceso.
+static LOOKS: Mutex<Vec<(String, Vec<u8>)>> = Mutex::new(Vec::new());
+const MAX_LOOKS: usize = 64;
+
+/// El widget de `dir` con el panel que tiene esa copia: `"light"` (cristal
+/// claro), un color, `"RRGGBB"`, o un degradado, `"RRGGBB-RRGGBB-abajo"`. La
+/// vista previa es del panel oscuro.
+pub fn look(dir: &Path, panel: &str, accent: Option<&str>) -> Option<Vec<u8>> {
+    let mut opts = json!({ "scale": 1.5, "accent": accent });
+    if panel == "light" {
+        opts["light"] = json!(true);
+    } else {
+        let mut parts = panel.splitn(3, '-');
+        opts["panel"] = json!(format!("#{}", parts.next()?));
+        if let (Some(to), Some(toward)) = (parts.next(), parts.next()) {
+            opts["fade"] = json!({ "hasta": format!("#{to}"), "hacia": toward });
+        }
+    }
+    let time = std::fs::metadata(dir.join("widget.json")).ok()?.modified();
+    let key = format!(
+        "{}|{opts}|{:?}|{}",
+        dir.display(),
+        time.ok(),
+        crate::lang::get().code()
+    );
+    let looks = || LOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, png)) = looks().iter().find(|(k, _)| *k == key) {
+        return Some(png.clone());
+    }
+    let png = engine("--render", dir, &opts).ok()?.1;
+    let mut all = looks();
+    if all.len() >= MAX_LOOKS {
+        all.remove(0);
+    }
+    all.push((key, png.clone()));
+    Some(png)
+}
+
 fn write_files(dir: &Path, files: &[(String, &[u8])]) -> Result<(), String> {
     let io = |e: std::io::Error| e.to_string();
     let _ = std::fs::remove_dir_all(dir);
