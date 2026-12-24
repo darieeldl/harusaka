@@ -251,6 +251,7 @@ async function shareDesk() {
     listOf(tr("Included", "Se lleva"), "", n === 1 ? tr("Your widget, in its place", "Tu widget, en su sitio") : tr(`Your ${n} widgets, in their place`, `Tus ${n} widgets, en su sitio`), tr("Their backgrounds and colors", "Sus fondos y colores")),
     wallRow,
     listOf(tr("Never included", "Nunca se lleva"), "no", tr("What you wrote in your notes", "Lo que escribiste en tus notas"), tr("The city or time zone you chose", "La ciudad o la zona horaria que elegiste"), tr("Your apps and files", "Tus apps y archivos")),
+    el("div", { class: "sheet-help", text: tr("It’s saved to a file, with the widgets inside. Nothing is published.", "Se guarda en un archivo, con los widgets dentro. No se publica en ningún sitio.") }),
     error,
     el("div", { class: "modal-buttons" }, el("button", { class: "btn", text: tr("Cancel", "Cancelar"), onclick: () => closeSheet() }), ok)));
   name.focus();

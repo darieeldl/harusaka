@@ -2,8 +2,8 @@
 
 ## Dónde lo dejamos (24-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
-- **Última versión:** 0.19.0 (GIF y degradado en los widgets, y arreglos del mejiro, 24-12-2026). El catálogo no cambió.
-- **Estado al cerrar:** nada a medias. El usuario probó los GIF y el degradado antes de publicar.
+- **Última versión:** 0.20.0 (escritorios: guardar varios y compartirlos en un archivo, 24-12-2026). El catálogo no cambió.
+- **Estado al cerrar:** nada a medias. El usuario la tuvo instalada antes de publicar.
 - **Rumbo decidido con el usuario (24-12-2026): creativos en el diseño, estrictos en el acceso al equipo.**
   - **0.20.0, «Escritorios»** (programada el 24-12-2026; formato en `docs/hdesk-v1.md`): compartir el escritorio entero en un archivo y ponérselo con un clic. Lleva los widgets, su posición, fondos y colores, y el fondo de pantalla solo si se marca. Nunca lleva notas, ciudad ni accesos. El escritorio anterior se guarda. Solo clases 1 y 2, con las comprobaciones de un widget suelto; antes de aceptar se ven las webs a las que se conecta cada widget, y se puede quitar cualquiera. Con el fondo propio, los colores se adaptan a él.
   - **0.21.0, «Tus accesos»:** los elige el usuario, nunca el widget; uno descargado llega con los huecos vacíos.
