@@ -443,3 +443,9 @@ select.input { appearance: auto; }
   .modal.wide { grid-template-columns: minmax(0, 1fr) 310px; }
   .sheet-view { padding: 16px; }
 }
+/* En una ventana baja, los botones se ven sin tener que bajar. */
+@media (max-height: 640px) {
+  .sheet-side { padding: 14px 24px; gap: 9px; }
+  .sheet-side .ticks { gap: 3px; }
+  .sheet-side .sheet-label { margin-bottom: 4px; }
+}
