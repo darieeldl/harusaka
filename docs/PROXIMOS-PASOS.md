@@ -5,7 +5,7 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión:** 0.20.0 (escritorios: guardar varios y compartirlos en un archivo, 24-12-2026). El catálogo no cambió.
 - **Estado al cerrar:** nada a medias. El usuario la tuvo instalada antes de publicar.
 - **Rumbo decidido con el usuario (24-12-2026): creativos en el diseño, estrictos en el acceso al equipo.**
-  - **0.20.0, «Escritorios»** (programada el 24-12-2026; formato en `docs/hdesk-v1.md`): compartir el escritorio entero en un archivo y ponérselo con un clic. Lleva los widgets, su posición, fondos y colores, y el fondo de pantalla solo si se marca. Nunca lleva notas, ciudad ni accesos. El escritorio anterior se guarda. Solo clases 1 y 2, con las comprobaciones de un widget suelto; antes de aceptar se ven las webs a las que se conecta cada widget, y se puede quitar cualquiera. Con el fondo propio, los colores se adaptan a él.
+  - **0.20.0, «Escritorios»** (**publicada el 24-12-2026**; formato en `docs/hdesk-v1.md`): compartir el escritorio entero en un archivo y ponérselo con un clic. Lleva los widgets, su posición, fondos y colores, y el fondo de pantalla solo si se marca. Nunca lleva notas, ciudad ni accesos. El escritorio anterior se guarda. Solo clases 1 y 2, con las comprobaciones de un widget suelto; antes de aceptar se ven las webs a las que se conecta cada widget, y se puede quitar cualquiera. Con el fondo propio, los colores se adaptan a él.
   - **0.21.0, «Tus accesos»:** los elige el usuario, nunca el widget; uno descargado llega con los huecos vacíos.
   - **Experimento «Lienzo»**, sin publicar: código del autor en una caja sin archivos, programas ni red, solo con lo que Harusaka le pasa. Antes de decidir nada, medir memoria y CPU con un solo widget. Choca con «sin scripts»: `CLAUDE.md` no se toca hasta entonces.
   - **La clase 4 no se abre:** la sustituiría «Lienzo». **La 3, si se pide,** solo para uso personal: al compartir viaja el diseño, nunca el script.
@@ -19,7 +19,7 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Preguntas que el usuario no ha contestado** (hechas dos veces; recordárselas una vez, sin insistir):
   1. ¿Envió la solicitud de la firma a SignPath? `docs/FIRMA.md` dice que está pedida; más abajo consta solo como propuesta.
   2. ¿Quiere un mensaje corto y una lista de qué mirar para 5–10 probadores (alguno con portátil o dos pantallas)? Es lo recomendado antes de darlo a conocer a lo grande.
-- **Lo siguiente, a elegir con el usuario:** más widgets en el catálogo (15–20), un vídeo corto, y el formato en inglés.
+- **Lo siguiente:** la 0.21.0, «Tus accesos», empezando por la maqueta: el usuario decide el aspecto antes de programar. También, a elegir con el usuario: una galería de escritorios en Studio (idea del 24-12-2026; habría que revisar lo que se sube), más widgets en el catálogo (15–20), un vídeo corto, y el formato en inglés.
 - **Sin medir todavía:** el consumo mientras se gira la rueda, y la prueba larga del montón con música, red, notas y el buscador (para cuando el usuario deje el equipo).
 - **Herramientas de prueba:** en la carpeta `harusaka-pruebas`, junto a la del repositorio (solo en el equipo del usuario), con su `LEEME.md`: Studio con el motor de verdad, Harusaka aislado y medición de dos versiones.
 - **La 0.19.0: GIF en los widgets** (pedido por el usuario). Decisiones técnicas:
