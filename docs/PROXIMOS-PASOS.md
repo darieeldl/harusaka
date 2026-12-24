@@ -3,7 +3,14 @@
 ## Dónde lo dejamos (23-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión publicada:** 0.18.0 (recortar imágenes, recorrer con la rueda y el mejiro en Studio, 23-12-2026; PR #70). El catálogo no cambió.
-- **La anterior:** 0.16.0 («Inglés y español», 23-12-2026): los dos idiomas, Studio con una sola página de widgets y el Reloj mundial de cuatro ciudades.
+- **Estado al cerrar:** nada a medias. El usuario tiene instalada la 0.18.0 pública. La probó en versión de prueba y dijo de publicarla, sin comentar detalles: preguntarle qué tal la rueda con su ratón y si el mejiro habla demasiado.
+- **Rama:** `tras-0.18` (= `main` + estas notas), solo en local. La próxima versión sale de ella.
+- **Preguntas que el usuario no ha contestado** (hechas dos veces; recordárselas una vez, sin insistir):
+  1. ¿Envió la solicitud de la firma a SignPath? `docs/FIRMA.md` dice que está pedida; más abajo consta solo como propuesta.
+  2. ¿Quiere un mensaje corto y una lista de qué mirar para 5–10 probadores (alguno con portátil o dos pantallas)? Es lo recomendado antes de darlo a conocer a lo grande.
+- **Lo siguiente, a elegir con el usuario:** más widgets en el catálogo (15–20), un vídeo corto, y el formato en inglés.
+- **Sin medir todavía:** el consumo mientras se gira la rueda, y la prueba larga del montón con música, red, notas y el buscador (para cuando el usuario deje el equipo).
+- **Herramientas de prueba:** en la carpeta `harusaka-pruebas`, junto a la del repositorio (solo en el equipo del usuario), con su `LEEME.md`: Studio con el motor de verdad, Harusaka aislado y medición de dos versiones.
 - **La 0.18.0** (pedida por el usuario el 23-12-2026). **Publicada:**
   1. **Recortar imágenes, hecho:** `crop` en `image` (recta, redondeada, círculo, flor de cuatro pétalos y hexágono), con proporción, acercar y mover. El recorte se hace una vez, al leer el PNG: no cuesta nada al repintar.
   2. **El mejiro, compañero en Studio, hecho** (`studio/ui/mejiro.js`): el usuario eligió las maquetas A y B. En el menú lateral saluda; en el editor se posa sobre el widget, celebra al guardar (como mucho una vez por minuto: se guarda a cada cambio), busca si hay un error y se duerme a los 2 minutos sin tocar nada. Un clic, un consejo; en el editor sale uno solo a los 25 s y luego cada 5 min como mucho. Se quita en Ajustes. Nunca hay dos a la vez. Solo en Studio, nunca en el residente.
@@ -68,7 +75,6 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
     - Quien venga de la 0.15.0 sin pasar por el instalador empieza en inglés. El README, la guía «Tu primer widget» y el catálogo están en inglés, con la versión en español al lado; siguen solo en español el formato (`hwidget-v1.md`) y los documentos internos.
   - **Orden al publicar la 0.16.0:** primero Harusaka y después, en el catálogo, los ocho widgets oficiales (en inglés con su traducción; el Reloj mundial no carga en una versión anterior y pide actualizar Harusaka), con dos ramas ya preparadas en local en `harusaka-widgets`: `ingles` (portada y herramientas, que copian `translations` de `--check` al índice) y, encima, `widgets-0.16` (los ocho widgets). La integración del catálogo compila Harusaka desde `main`: antes tiene que estar ahí la 0.16.0. El Reloj mundial pasa de 260 × 140 a 380 × 200: al actualizarlo puede pisar a un vecino.
 - **Pendientes, sin versión asignada:**
-  - **Cambiar la fuente del texto**, solo si cabe: 4 o 5 fuentes elegidas, no todas las de Windows (cada una ocupa distinto y puede cortar textos). Hay que medirla.
   - **Residuos de color en el cristal con fondos animados** (visto por el usuario el 23-12-2026). No es un fallo: el cristal es una captura que se renueva cada minuto (`LIVE_RETRY_MS`), y si el fondo cambia de paleta quedan los colores de antes. El fondo de color es la salida para quien le moleste. Ideas sin probar: mezclar cada captura con la anterior, capturar más a menudo si los colores cambian mucho, o que desenfoque Windows.
 - **Después:** el formato (`docs/hwidget-v1.md`) en inglés. Antes del lanzamiento grande, además: la firma y una beta con 5 a 10 personas, alguna con dos monitores. El «tema» del escritorio (guardar y compartir) queda para más adelante.
 - **Recomendado no hacer:** pasar Studio «a Rust». Ya lo está; solo la interfaz es web. Obligaría a rehacer todas las pantallas para ahorrar memoria solo mientras está abierto.
