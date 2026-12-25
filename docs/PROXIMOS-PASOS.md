@@ -3,8 +3,11 @@
 ## Dónde lo dejamos (24-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión:** 0.20.0 (escritorios: guardar varios y compartirlos en un archivo, 24-12-2026). El catálogo no cambió.
-- **Estado (25-12-2026):** la portada nueva se publica con el visto bueno del usuario: los README en los dos idiomas, tres fotos en `docs/img` y tres escritorios en `desktops/`.
-  - **Siguiente:** elegir con el usuario dónde buscar probadores, leer antes las normas de cada comunidad, y repasar con él `harusaka-pruebas/lanzamiento/mensaje.md` (dice que el código se escribe con IA: lo decide él). En comunidades internacionales, en inglés. Lo publica él, no Claude.
+- **Estado al cerrar (25-12-2026):** portada nueva y tres escritorios **publicados** (#73); las descargas, comprobadas. El usuario se toma un descanso: sin prisa al volver.
+  - **Vídeo de presentación en español, hecho** (26 s, vertical, para TikTok): `harusaka-pruebas/lanzamiento/video`. Dijo «ya está», sin aclarar si lo ha subido: preguntárselo, y qué respuesta tuvo. Falta la versión en inglés, si la quiere.
+  - **Orden hablado:** amigos (dos o tres), Microsoft Store y después Reddit (r/desktops; faltan sus normas, que Reddit no deja leer de forma automática: las tiene que pegar él).
+  - **Microsoft Store, sin empezar y sin su visto bueno todavía:** en MSIX la firma Microsoft gratis; con el instalador actual haría falta un certificado. Antes de crear la cuenta, aclarar con él si será individual o de empresa.
+  - La línea que dice que el código está escrito con IA se queda en los mensajes: decidido por él.
 - **Ahora: pausa de funciones y darlo a conocer (25-12-2026).** Casi nadie lo ha probado todavía. Solo arreglos y widgets hasta tener opiniones de fuera. La frase que guía: «la forma más fácil y ligera de tener un escritorio bonito, y de pasárselo a un amigo».
   1. Doce widgets oficiales nuevos, **publicados** (el catálogo tiene 20).
   2. Tres escritorios para las fotos, **hechos por Claude a petición del usuario** (solo usa Wallpaper Engine): fondos originales dibujados por código, y solo widgets y funciones que existen, condición suya. Se rehacen con `node fotos.mjs` en `harusaka-pruebas/lanzamiento`; los widgets, con `node hacer.mjs` en `harusaka-pruebas/widgets-nuevos`. El cambio de fondo de Windows sigue sin probar: que lo mire un probador con fondo fijo.
