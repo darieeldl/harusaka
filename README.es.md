@@ -7,14 +7,35 @@
 
 [English](README.md) · **Español**
 
-Widgets de escritorio para Windows 11, bonitos y casi gratis en recursos.
+**La forma más fácil y ligera de tener un escritorio bonito en Windows 11, y de pasárselo a un amigo.**
 
-![Reloj, reloj mundial, calendario, monitor del sistema y clima en el escritorio](docs/img/widgets-es.png)
+![Un escritorio de noche con un reloj sakura, la fecha, una frase y un reproductor de música](docs/img/pink-night-es.jpg)
+
+**[Descargar para Windows 11](https://github.com/darieeldl/harusaka/releases/latest)** · Gratis y de código abierto · Sin anuncios, cuentas ni seguimiento
 
 Harusaka pone widgets sobre tu escritorio: relojes, el monitor del sistema, el
 clima o un buscador de apps que se abre con un atajo. Funciona con el fondo que
 tengas, también con fondos animados (Wallpaper Engine, Lively…), y los paneles
 se ven a través, con el fondo desenfocado.
+
+- **Veinte widgets** para empezar, que se instalan con un clic.
+- **Crea los tuyos** en un editor visual, sin código.
+- **Comparte tu escritorio entero** en un archivo. Quien lo abre lo ve antes de
+  usarlo, y el suyo queda guardado.
+- **Seguro por diseño:** los widgets no ejecutan código, y ves a qué webs se
+  conecta cada uno antes de usarlo.
+
+## Prueba uno de estos
+
+Instala Harusaka, descarga uno y haz doble clic. El fondo de pantalla va
+incluido.
+
+| ![Noche rosa](docs/img/pink-night-es.jpg) | ![Bosque tranquilo](docs/img/quiet-forest-es.jpg) | ![Luz suave](docs/img/soft-light-es.jpg) |
+|:---:|:---:|:---:|
+| [Noche rosa](https://github.com/darieeldl/harusaka/raw/main/desktops/pink-night.hdesk) | [Bosque tranquilo](https://github.com/darieeldl/harusaka/raw/main/desktops/quiet-forest.hdesk) | [Luz suave](https://github.com/darieeldl/harusaka/raw/main/desktops/soft-light.hdesk) |
+
+Las fotos enseñan lo que lleva cada archivo: widgets publicados, dibujados por
+Harusaka con una canción y un clima de muestra.
 
 ## Ligero de verdad
 
@@ -25,7 +46,7 @@ en pantalla:
 |---|---|
 | Memoria (conjunto de trabajo privado) | unos 4,6 MB |
 | CPU en reposo | menos de 0,1 % de un núcleo |
-| Tamaño de Harusaka y Studio | 1,8 MB (más el desinstalador) |
+| Tamaño de Harusaka y Studio | 2,3 MB (más el desinstalador) |
 
 Cada widget más cuesta unos cientos de KB. Las mediciones completas, con el
 método, están en [CLAUDE.md](CLAUDE.md#mediciones-base).
