@@ -4,6 +4,12 @@
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión:** 0.20.0 (escritorios: guardar varios y compartirlos en un archivo, 24-12-2026). El catálogo no cambió.
 - **Estado al cerrar:** nada a medias. El usuario la tuvo instalada antes de publicar.
+- **Ahora: pausa de funciones y darlo a conocer (25-12-2026).** Casi nadie lo ha probado todavía. Solo arreglos y widgets hasta tener opiniones de fuera. La frase que guía: «la forma más fácil y ligera de tener un escritorio bonito, y de pasárselo a un amigo».
+  1. Doce widgets oficiales nuevos, **publicados** (el catálogo tiene 20).
+  2. El usuario monta tres escritorios bonitos para las fotos (uno con fondo fijo, que sirve para probar el cambio de fondo).
+  3. Portada de GitHub nueva con esas fotos, y mensaje para buscar probadores (borrador en `harusaka-pruebas/lanzamiento`). Lo publica el usuario, tras verlo.
+  4. De 5 a 10 probadores. Si a las dos semanas lo siguen usando al menos 4 de 10, lanzamiento; si no, averiguar por qué.
+  - Después: la firma, la Microsoft Store y la 0.21, según lo que pidan. Sin monetización por ahora, y sin tocar la barra de tareas de Windows.
 - **Rumbo decidido con el usuario (24-12-2026): creativos en el diseño, estrictos en el acceso al equipo.**
   - **0.20.0, «Escritorios»** (**publicada el 24-12-2026**; formato en `docs/hdesk-v1.md`): compartir el escritorio entero en un archivo y ponérselo con un clic. Lleva los widgets, su posición, fondos y colores, y el fondo de pantalla solo si se marca. Nunca lleva notas, ciudad ni accesos. El escritorio anterior se guarda. Solo clases 1 y 2, con las comprobaciones de un widget suelto; antes de aceptar se ven las webs a las que se conecta cada widget, y se puede quitar cualquiera. Con el fondo propio, los colores se adaptan a él.
   - **0.21.0, «Tus accesos»:** los elige el usuario, nunca el widget; uno descargado llega con los huecos vacíos.
@@ -17,7 +23,7 @@ Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
   - Con un fondo animado (Wallpaper Engine) no se comparte ni se cambia el fondo: se perdería el suyo.
   - **Sin probar en un equipo con fondo fijo:** cambiar el fondo de Windows al cambiar de escritorio. El del usuario es animado.
 - **Preguntas que el usuario no ha contestado** (hechas dos veces; recordárselas una vez, sin insistir):
-  1. ¿Envió la solicitud de la firma a SignPath? `docs/FIRMA.md` dice que está pedida; más abajo consta solo como propuesta.
+  1. La firma: **no está pedida** (25-12-2026), y el usuario prefiere no hacerlo por ahora. Se verá después de los probadores.
   2. ¿Quiere un mensaje corto y una lista de qué mirar para 5–10 probadores (alguno con portátil o dos pantallas)? Es lo recomendado antes de darlo a conocer a lo grande.
 - **Lo siguiente:** la 0.21.0, «Tus accesos», empezando por la maqueta: el usuario decide el aspecto antes de programar. También, a elegir con el usuario: una galería de escritorios en Studio (idea del 24-12-2026; habría que revisar lo que se sube), más widgets en el catálogo (15–20), un vídeo corto, y el formato en inglés.
 - **Sin medir todavía:** el consumo mientras se gira la rueda, y la prueba larga del montón con música, red, notas y el buscador (para cuando el usuario deje el equipo).
