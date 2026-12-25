@@ -3,11 +3,14 @@
 ## Dónde lo dejamos (24-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
 - **Última versión:** 0.20.0 (escritorios: guardar varios y compartirlos en un archivo, 24-12-2026). El catálogo no cambió.
-- **Estado al cerrar:** nada a medias. El usuario la tuvo instalada antes de publicar.
+- **Estado al cerrar (noche del 24 al 25-12-2026):** la portada nueva está hecha y **sin publicar**, en la rama local `portada` (sin subir). Lleva los README en los dos idiomas, tres fotos en `docs/img` y tres escritorios en `desktops/`.
+  - **Pendiente del usuario:** se le preguntó «¿Publico la portada nueva y los tres escritorios en GitHub?» y se fue a dormir sin contestar. Volver a preguntárselo, y si cambiaría colores, posiciones o algún widget.
+  - Los enlaces de descarga de la portada apuntan a `main`: no funcionan hasta unir la rama. Al publicar, comprobarlos.
+  - **Después:** elegir con el usuario dónde buscar probadores, leer antes las normas de cada comunidad, y repasar con él `harusaka-pruebas/lanzamiento/mensaje.md` (dice que el código se escribe con IA: lo decide él). Lo publica él, no Claude.
 - **Ahora: pausa de funciones y darlo a conocer (25-12-2026).** Casi nadie lo ha probado todavía. Solo arreglos y widgets hasta tener opiniones de fuera. La frase que guía: «la forma más fácil y ligera de tener un escritorio bonito, y de pasárselo a un amigo».
   1. Doce widgets oficiales nuevos, **publicados** (el catálogo tiene 20).
-  2. El usuario monta tres escritorios bonitos para las fotos (uno con fondo fijo, que sirve para probar el cambio de fondo).
-  3. Portada de GitHub nueva con esas fotos, y mensaje para buscar probadores (borrador en `harusaka-pruebas/lanzamiento`). Lo publica el usuario, tras verlo.
+  2. Tres escritorios para las fotos, **hechos por Claude a petición del usuario** (solo usa Wallpaper Engine): fondos originales dibujados por código, y solo widgets y funciones que existen, condición suya. Se rehacen con `node fotos.mjs` en `harusaka-pruebas/lanzamiento`; los widgets, con `node hacer.mjs` en `harusaka-pruebas/widgets-nuevos`. El cambio de fondo de Windows sigue sin probar: que lo mire un probador con fondo fijo.
+  3. Portada de GitHub nueva con esas fotos (hecha, sin publicar), y mensaje para buscar probadores (borrador en `harusaka-pruebas/lanzamiento`). Lo publica el usuario, tras verlo.
   4. De 5 a 10 probadores. Si a las dos semanas lo siguen usando al menos 4 de 10, lanzamiento; si no, averiguar por qué.
   - Después: la firma, la Microsoft Store y la 0.21, según lo que pidan. Sin monetización por ahora, y sin tocar la barra de tareas de Windows.
 - **Rumbo decidido con el usuario (24-12-2026): creativos en el diseño, estrictos en el acceso al equipo.**
