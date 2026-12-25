@@ -7,14 +7,34 @@
 
 **English** · [Español](README.es.md)
 
-Desktop widgets for Windows 11: good-looking, and almost free to run.
+**A beautiful Windows 11 desktop, the easy and light way. And you can pass it on to a friend.**
 
-![Clock, world clock, calendar, system monitor and weather on the desktop](docs/img/widgets.png)
+![A night desktop with a sakura clock, the date, a phrase and a music player](docs/img/pink-night.jpg)
+
+**[Download for Windows 11](https://github.com/darieeldl/harusaka/releases/latest)** · Free and open source · No ads, no accounts, no tracking
 
 Harusaka puts widgets on your desktop: clocks, a system monitor, the weather,
 or an app search that opens with a shortcut. It works with whatever wallpaper
 you have, animated ones included (Wallpaper Engine, Lively…), and the panels
 are see-through, with the wallpaper blurred behind them.
+
+- **Twenty widgets** to start with, installed with one click.
+- **Make your own** in a visual editor, with no code.
+- **Share your whole desktop** as a file. Whoever opens it sees it first, and
+  their own is saved.
+- **Safe by design:** widgets run no code, and you see which websites each one
+  connects to before you use it.
+
+## Try one of these
+
+Install Harusaka, download one and double-click it. The wallpaper is included.
+
+| ![Pink night](docs/img/pink-night.jpg) | ![Quiet forest](docs/img/quiet-forest.jpg) | ![Soft light](docs/img/soft-light.jpg) |
+|:---:|:---:|:---:|
+| [Pink night](https://github.com/darieeldl/harusaka/raw/main/desktops/pink-night.hdesk) | [Quiet forest](https://github.com/darieeldl/harusaka/raw/main/desktops/quiet-forest.hdesk) | [Soft light](https://github.com/darieeldl/harusaka/raw/main/desktops/soft-light.hdesk) |
+
+The pictures show what’s in each file: published widgets, drawn by Harusaka with
+sample song and weather.
 
 ## Actually lightweight
 
@@ -25,7 +45,7 @@ clock and a system monitor on screen:
 |---|---|
 | Memory (private working set) | about 4.6 MB |
 | CPU when idle | under 0.1% of one core |
-| Size of Harusaka and Studio | 1.8 MB (plus the uninstaller) |
+| Size of Harusaka and Studio | 2.3 MB (plus the uninstaller) |
 
 Each extra widget costs a few hundred KB. The full measurements and how they
 were taken are in [CLAUDE.md](CLAUDE.md#mediciones-base) (in Spanish).
