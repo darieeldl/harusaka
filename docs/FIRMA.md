@@ -1,11 +1,9 @@
 # Política de firma de código
 
-Free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org).
-
-> Estado: solicitada la firma gratuita para proyectos de código abierto de
-> SignPath Foundation. Hasta que se apruebe, las versiones se publican sin
-> firmar.
+> Estado: las versiones se publican **sin firmar**. La firma aún no se ha
+> solicitado. La opción prevista es la gratuita para proyectos de código
+> abierto de [SignPath Foundation](https://signpath.org). Lo que sigue es cómo
+> se firmaría.
 
 ## Qué se firma
 
@@ -14,7 +12,7 @@ certificate by [SignPath Foundation](https://signpath.org).
 
 Todo sale de la compilación de GitHub Actions de este repositorio
 (`.github/workflows/compilar.yml`), a partir de una etiqueta `v*` de la rama
-`main`. Nada compilado en un equipo personal se firma.
+`main`. Nada compilado en un equipo personal se firmaría.
 
 ## Funciones
 
