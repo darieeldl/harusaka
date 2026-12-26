@@ -83,6 +83,7 @@ mod tests {
         assert!(serve("w/../x.png", b"", None, None).is_none_or(|(k, _)| k == "application/json"));
         assert!(serve("otro.jpg", b"", None, None).is_none());
         let (_, v) = serve("otra", b"{}", None, None).unwrap();
-        assert!(v.starts_with(b"{\"ok\":false"));
+        let v: serde_json::Value = serde_json::from_slice(&v).unwrap();
+        assert_eq!(v["ok"], false);
     }
 }
