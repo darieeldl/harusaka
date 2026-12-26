@@ -21,6 +21,12 @@
 
 ### Siguiente versión y más adelante (sin fecha)
 - **0.21.0, «Tus accesos»:** maquetas hechas (25-12) en el lienzo «Harusaka: Tus accesos (maquetas 0.21.0)»: A, en el buscador; B, una página en Studio con doce huecos. Elegida la A (26-12, recomendada por Claude): más rápida de usar y dentro del buscador, que ya es la lista de apps. La B queda como alternativa si la fila resulta demasiado llena.
+  - **Plan (26-12), en orden, en una rama nueva `tus-accesos`:**
+    1. **Datos:** `%APPDATA%\Harusaka\accesos.json`, una lista de hasta 8 entradas `{nombre, tipo: app|web, destino}`. `app` guarda el identificador de `shell:AppsFolder` (el hijo `--open-app` solo abre uno que encuentre igual); `web` guarda una URL `https://` (la abre `--open-web`). Validación en el residente, como el resto.
+    2. **Residente, buscador (`src/search.rs`):** con la búsqueda vacía, una fila de accesos encima de la lista; las flechas la recorren; Enter abre. Al escribir, la fila desaparece. Sin coste en reposo: se dibuja solo al abrir el buscador.
+    3. **Studio, Ajustes:** una sección «Accesos» para añadir y quitar (una web, o una app de la lista que ya ofrece el buscador). Protocolo nuevo con `WM_COPYDATA` validado por el residente, como las demás órdenes.
+    4. **Pruebas:** validación del archivo, límite de 8, rechazo de identificadores que no estén en la lista de apps, y una prueba de que una web sin `https://` no se guarda.
+    5. **Medida:** tanda alterna main / rama con el buscador cerrado y abierto, como en los pasos anteriores.
 - **Galería de escritorios en Studio**; más widgets en el catálogo (15–20); vídeo corto en inglés.
 - **«Explorar»: categorías y búsqueda** (`tags`), desde 21-12.
 - **Sugerencias sin decidir** (desde 21-12): escritorio en miniatura con el fondo real; «Usar mi ubicación» para el clima; peso de cada widget en Instalados; JSON Schema del formato.
