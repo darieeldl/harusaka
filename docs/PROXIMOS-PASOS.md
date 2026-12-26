@@ -2,6 +2,9 @@
 
 ## Dónde lo dejamos (24-12-2026)
 Para la próxima sesión, si el usuario pregunta «¿en qué nos quedamos?»:
+- **Pendiente (25-12-2026): la memoria sube con las horas.** Tras reiniciar, Harusaka marcó 8,8 MB de conjunto de trabajo privado (la cifra de Studio). Antes, la misma instancia, encendida desde el 24-12 con los mismos widgets, marcó unos 15 MB en Studio (y el usuario vio 17 MB). Puede ser fragmentación del montón, como en las pruebas largas, o algo de los widgets (el GIF de «Mi widget» pesa unos 6 MB al descomprimirse, 74 fotogramas de 194 × 110 px).
+  - **Aún no está confirmado:** las cifras de bytes privados que se midieron antes no son comparables con el conjunto de trabajo. Hace falta una medida de varias horas (y de un día) con la misma cifra de Studio, de preferencia lanzada cuando el usuario deje el equipo.
+  - **Si se confirma, es algo que hay que arreglar** (CLAUDE.md pide una memoria estable). Antes de tocar código, separar fragmentación de fuga con el método del montón (`HeapWalk`, ver la prueba de 3 h del P5).
 - **Última versión:** 0.20.0 (escritorios: guardar varios y compartirlos en un archivo, 24-12-2026). El catálogo no cambió.
 - **Estado al cerrar (25-12-2026):** portada nueva y tres escritorios **publicados** (#73); las descargas, comprobadas. El usuario se toma un descanso: sin prisa al volver.
   - **Vídeo de presentación en español, hecho** (26 s, vertical, para TikTok): `harusaka-pruebas/lanzamiento/video`. Dijo «ya está», sin aclarar si lo ha subido: preguntárselo, y qué respuesta tuvo. Falta la versión en inglés, si la quiere.
