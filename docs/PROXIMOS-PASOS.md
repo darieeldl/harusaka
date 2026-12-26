@@ -1,8 +1,7 @@
 # Próximos pasos
 
 ## Estado para retomar (25-12-2026)
-- **Última versión publicada:** 0.20.0 («Escritorios», 24-12-2026). Portada y tres escritorios publicados (#73).
-- **En preparación (26-12): 0.21.0**, con «Abrir en Harusaka Studio» en el menú del clic derecho de un widget (abre Studio con esa copia elegida).
+- **Última versión publicada:** 0.21.0 (26-12-2026, abrir Studio desde el menú del widget). Antes, 0.20.0 («Escritorios», 24-12-2026).
 - **Rama de trabajo:** `relevo-25-12`, árbol limpio. Revisión de 25-12: clippy sin avisos en el residente y en Studio; 176 pruebas pasan.
 - **Historial** de las versiones y de las decisiones de cada una: al final, en el apéndice «Historial».
 
