@@ -2007,7 +2007,7 @@ impl App {
                 self.set_tone(copy, &c.widget, cmd == CMD_LIGHT, false);
                 return CopyAction::None;
             }
-            CMD_COLOR => {
+            CMD_COLOR | CMD_OPEN_STUDIO => {
                 return CopyAction::Studio {
                     widget: c.widget,
                     copy,
@@ -2662,6 +2662,8 @@ pub const CMD_DARK: u32 = 6;
 pub const CMD_SAME_FACE: u32 = 7;
 /// Un color liso: se elige en Studio, en la gama de esa copia.
 pub const CMD_COLOR: u32 = 8;
+/// «Abrir en Harusaka Studio»: Studio enseña esta copia.
+pub const CMD_OPEN_STUDIO: u32 = 9;
 pub const CMD_OPACITY: u32 = 100;
 /// Cuánto se ve el fondo: opacidad y texto en inglés y en español.
 const OPACITIES: [(u8, PCWSTR, PCWSTR); 5] = [
@@ -2906,6 +2908,17 @@ pub fn show_copy_menu(owner: HWND, x: i32, y: i32, m: &CopyMenu) -> u32 {
                 )
             })
             .and_then(|_| AppendMenuW(menu, MF_SEPARATOR, 0, None))
+            .and_then(|_| {
+                AppendMenuW(
+                    menu,
+                    MF_STRING,
+                    CMD_OPEN_STUDIO as usize,
+                    crate::lang::t(
+                        w!("Open in Harusaka Studio"),
+                        w!("Abrir en Harusaka Studio"),
+                    ),
+                )
+            })
             .and_then(|_| AppendMenuW(menu, lock_flag(m.locked), CMD_LOCK as usize, lock_text()));
         let mut cmd = 0;
         if ok.is_ok() {

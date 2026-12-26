@@ -2,6 +2,7 @@
 
 ## Estado para retomar (25-12-2026)
 - **Última versión publicada:** 0.20.0 («Escritorios», 24-12-2026). Portada y tres escritorios publicados (#73).
+- **En preparación (26-12): 0.21.0**, con «Abrir en Harusaka Studio» en el menú del clic derecho de un widget (abre Studio con esa copia elegida).
 - **Rama de trabajo:** `relevo-25-12`, árbol limpio. Revisión de 25-12: clippy sin avisos en el residente y en Studio; 176 pruebas pasan.
 - **Historial** de las versiones y de las decisiones de cada una: al final, en el apéndice «Historial».
 
@@ -20,7 +21,7 @@
 - **Inglés:** el formato (`docs/hwidget-v1.md`), Studio y el README (pendiente desde 23-12).
 
 ### Siguiente versión y más adelante (sin fecha)
-- **0.21.0, «Tus accesos»:** maquetas hechas (25-12) en el lienzo «Harusaka: Tus accesos (maquetas 0.21.0)»: A, en el buscador; B, una página en Studio con doce huecos. Elegida la A (26-12, recomendada por Claude): más rápida de usar y dentro del buscador, que ya es la lista de apps. La B queda como alternativa si la fila resulta demasiado llena.
+- **0.22.0, «Tus accesos» (pendiente):** maquetas hechas (25-12) en el lienzo «Harusaka: Tus accesos (maquetas 0.21.0)»: A, en el buscador; B, una página en Studio con doce huecos. Elegida la A (26-12, recomendada por Claude): más rápida de usar y dentro del buscador, que ya es la lista de apps. La B queda como alternativa si la fila resulta demasiado llena.
   - **Plan (26-12), en orden, en una rama nueva `tus-accesos`:**
     1. **Datos:** `%APPDATA%\Harusaka\accesos.json`, una lista de hasta 8 entradas `{nombre, tipo: app|web, destino}`. `app` guarda el identificador de `shell:AppsFolder` (el hijo `--open-app` solo abre uno que encuentre igual); `web` guarda una URL `https://` (la abre `--open-web`). Validación en el residente, como el resto.
     2. **Residente, buscador (`src/search.rs`):** con la búsqueda vacía, una fila de accesos encima de la lista; las flechas la recorren; Enter abre. Al escribir, la fila desaparece. Sin coste en reposo: se dibuja solo al abrir el buscador.
