@@ -6,20 +6,21 @@
 - **Historial** de las versiones y de las decisiones de cada una: al final, en el apéndice «Historial».
 
 ### Pendiente ahora
-1. **Memoria con las horas.** Confirmar o descartar que el conjunto de trabajo sube con el tiempo (15 MB en Studio tras un día encendido frente a 8,8 MB tras reiniciar). Se mide cuando el usuario deje el equipo sin usar. Si se confirma, es un arreglo (ver «Dónde lo dejamos» del historial, 25-12).
+1. **Memoria con las horas.** Confirmar o descartar que el conjunto de trabajo sube con el tiempo (15 MB en Studio tras un día encendido frente a 8,8 MB tras reiniciar). Previsto para la noche del 26-12, cuando el usuario deje el equipo sin usar. Si se confirma, es un arreglo (ver «Dónde lo dejamos» del historial, 25-12).
 2. **Lanzamiento, por el orden del usuario:** amigos, después Microsoft Store y después Reddit (r/desktops; sus normas las tiene que pegar el usuario).
-3. **Vídeo:** confirmar si el de 26 s en español ya se subió y qué respuesta tuvo. La versión en inglés queda a decidir.
+3. **Vídeo:** subido; 9 «me gusta» y 1 guardado (25-12). La versión en inglés queda a decidir.
 4. **Residuos de color en el cristal** con fondos animados (visto 23-12). Son una captura que se renueva cada minuto; ideas sin probar en «Pendientes, sin versión asignada» del historial.
+5. **Botón de apoyo (26-12):** en Studio > Ajustes, «Apoyar Harusaka», deshabilitado con «Próximamente» (no hace nada todavía). Falta elegir la plataforma (GitHub Sponsors o Ko-fi, por comprobar qué cobra en su país) y poner su enlace; entonces se activa en `studio/ui/index.html` y `studio/ui/app.js`. El enlace a GitHub ya estaba en la misma sección, «Código abierto» → «Ver en GitHub».
 
 ### Decisiones que son del usuario (sin contestar)
-- **Mensaje corto y lista de qué mirar para 5–10 probadores** (preguntado dos veces).
-- **Firma y Microsoft Store:** no pedida; antes de crear la cuenta, si será individual o de empresa (25-12).
+- **Probadores:** el usuario no tiene a nadie a quien enviar todavía (25-12). El mensaje corto y la lista de qué mirar quedan en espera de destinatarios.
+- **Microsoft Store:** cuenta individual (decidido 25-12). Sin firma de código por ahora.
 - **INDECOPI:** comprobar la marca «Harusaka» (pendiente desde 20-12).
 - **Donaciones:** qué plataformas permiten cobrar en su país (pendiente desde 22-12).
 - **Inglés:** el formato (`docs/hwidget-v1.md`), Studio y el README (pendiente desde 23-12).
 
 ### Siguiente versión y más adelante (sin fecha)
-- **0.21.0, «Tus accesos»:** empezar por la maqueta, que decide el usuario antes de programar.
+- **0.21.0, «Tus accesos»:** maquetas hechas (25-12) en el lienzo «Harusaka: Tus accesos (maquetas 0.21.0)»: A, en el buscador; B, una página en Studio con doce huecos. Elegida la A (26-12, recomendada por Claude): más rápida de usar y dentro del buscador, que ya es la lista de apps. La B queda como alternativa si la fila resulta demasiado llena.
 - **Galería de escritorios en Studio**; más widgets en el catálogo (15–20); vídeo corto en inglés.
 - **«Explorar»: categorías y búsqueda** (`tags`), desde 21-12.
 - **Sugerencias sin decidir** (desde 21-12): escritorio en miniatura con el fondo real; «Usar mi ubicación» para el clima; peso de cada widget en Instalados; JSON Schema del formato.
